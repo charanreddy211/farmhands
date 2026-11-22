@@ -5,6 +5,7 @@ import Text from './AppText';
 import AppTextInput from './AppTextInput';
 import { Ionicons } from '@expo/vector-icons';
 import PlaceAutocompleteField from './PlaceAutocompleteField';
+import FullScreenLoader from './FullScreenLoader';
 import { FarmLocation, updateProfile } from '../api/profile';
 import { PlaceDetails } from '../api/places';
 import { fetchWorkers, saveWorkerSearchAlert, WorkerProfile, WorkerSearchParams, WorkerSearchResponse } from '../api/workers';
@@ -28,6 +29,7 @@ type Props = {
 const DISTANCE_RANGES = [3, 5, 7, 10, 15, 20] as const;
 const QUICK_DISTANCE_RANGES = [3, 5] as const;
 const DISTANCE_PREFERENCE_KEY = 'farmhands.worker-distance';
+let initialWorkerLoaderUserId: string | null = null;
 
 type LocatedFarm = FarmLocation & { latitude: number; longitude: number };
 
@@ -142,6 +144,7 @@ export default function FindWorkersScreen({
   const [distanceStorageWarning, setDistanceStorageWarning] = useState('');
   const [result, setResult] = useState<WorkerSearchResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [showInitialLoader, setShowInitialLoader] = useState(false);
   const [error, setError] = useState('');
   const [offlineResults, setOfflineResults] = useState(false);
   const [cacheWarning, setCacheWarning] = useState('');
@@ -186,11 +189,16 @@ export default function FindWorkersScreen({
     let active = true;
     if (!distanceReady || !location) {
       setLoading(false);
+      setShowInitialLoader(false);
       setResult(null);
       setError('');
       return () => { active = false; };
     }
     setLoading(true);
+    if (!result && initialWorkerLoaderUserId !== farmerId) {
+      initialWorkerLoaderUserId = farmerId;
+      setShowInitialLoader(true);
+    }
     setError('');
     setOfflineResults(false);
     setCacheWarning('');
@@ -229,7 +237,12 @@ export default function FindWorkersScreen({
           }
           if (active) setError(loadError instanceof Error ? loadError.message : 'Could not load worker profiles.');
         })
-        .finally(() => { if (active) setLoading(false); });
+        .finally(() => {
+          if (active) {
+            setLoading(false);
+            setShowInitialLoader(false);
+          }
+        });
     }, 250);
     return () => { active = false; clearTimeout(timer); };
   }, [searchParams, retryAttempt, distanceReady, location]);
@@ -326,12 +339,12 @@ export default function FindWorkersScreen({
     setEditingFarmId(farm.id);
     setOriginQuery(farm.address || farm.name);
     setLocation(null);
-    setOriginError('Search and select this farm’s village to save its location.');
+    setOriginError('Search and select this farm’s location to save it.');
   }
 
   async function chooseSearchedLocation(place: PlaceDetails) {
     const coordinates = { latitude: place.latitude, longitude: place.longitude };
-    const selectedLabel = place.area ?? place.address;
+    const selectedLabel = place.address;
     if (editingFarmId) {
       const selectedFarm = farms.find((farm) => farm.id === editingFarmId);
       if (!selectedFarm) {
@@ -447,6 +460,15 @@ export default function FindWorkersScreen({
   const tomorrowDate = dateFromKey(today);
   tomorrowDate.setDate(tomorrowDate.getDate() + 1);
   const tomorrow = dateKey(tomorrowDate);
+
+  if (showInitialLoader && loading && !result && location) {
+    return <FullScreenLoader
+      title="Finding nearby farmhands…"
+      subtitle="Checking who’s available near your location."
+      slowTitle="Waking up the server, one moment…"
+      slowSubtitle="The first connection can take up to a minute."
+    />;
+  }
 
   if (pickingDates) {
     return <View style={styles.page}>
@@ -601,7 +623,7 @@ export default function FindWorkersScreen({
             setEditingFarmId(null);
             setOriginPickerOpen(true);
             setOriginError('');
-          }} accessibilityRole="button" accessibilityLabel={location ? `Search location: ${originLabel}` : 'Choose a village or farm'}>
+          }} accessibilityRole="button" accessibilityLabel={location ? `Search location: ${originLabel}` : 'Choose a location or farm'}>
             <Icon name={location ? 'location' : 'search-outline'} size={22} />
           </Pressable>
         </View>
@@ -644,7 +666,7 @@ export default function FindWorkersScreen({
               setOriginError('');
             }} accessibilityRole="button">
               <Icon name="location-outline" size={16} color={colors.primary} />
-              <Text style={styles.originButtonText} numberOfLines={1}>{location ? `From ${originLabel || 'selected location'}` : 'Choose a farm or village'}</Text>
+              <Text style={styles.originButtonText} numberOfLines={1}>{location ? `From ${originLabel || 'selected location'}` : 'Choose a farm or location'}</Text>
               <Icon name="chevron-down" size={15} color={colors.muted} />
             </Pressable>
           </View>
@@ -821,9 +843,9 @@ export default function FindWorkersScreen({
                   style={styles.searchInput}
                   value={query}
                   onChangeText={setQuery}
-                  placeholder="Worker, skill, or village"
+                  placeholder="Worker, skill, or location"
                   placeholderTextColor={colors.muted}
-                  accessibilityLabel="Search workers, skills, or villages"
+                  accessibilityLabel="Search workers, skills, or locations"
                   returnKeyType="search"
                 />
                 {!!query && <Pressable onPress={() => setQuery('')} accessibilityRole="button" accessibilityLabel="Clear search">
@@ -911,7 +933,7 @@ export default function FindWorkersScreen({
               value={originQuery}
               onChangeText={(value) => { setOriginQuery(value); setOriginError(''); }}
               onSelect={chooseSearchedLocation}
-              hint={editingFarmId ? 'Choose this farm’s village to save its location.' : 'Search and select a village or area.'}
+              hint={editingFarmId ? 'Choose this farm’s location to save it.' : 'Search and select a location.'}
             />
             {!!farms.length && <>
               <Text style={styles.filterSectionTitle}>Your farms</Text>
@@ -926,7 +948,7 @@ export default function FindWorkersScreen({
                 </Pressable>
               ))}
             </>}
-            <Text style={styles.originHelp}>Select a saved farm or search for the village you want to use.</Text>
+            <Text style={styles.originHelp}>Select a saved farm or search for a location.</Text>
             {!!originError && <Text style={styles.errorText} accessibilityRole="alert">{originError}</Text>}
           </ScrollView>
         </View>

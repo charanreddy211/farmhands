@@ -4,6 +4,7 @@ import { User } from '../users/user.entity';
 import { WorkersController } from './workers.controller';
 import { WorkersService } from './workers.service';
 import { WorkerReview } from './worker-review.entity';
+import { FarmerReview } from './farmer-review.entity';
 import { WorkerSearchAlert } from './worker-search-alert.entity';
 import { Booking } from '../requests/booking.entity';
 import { RequestRecipient } from '../requests/request-recipient.entity';
@@ -12,7 +13,7 @@ import { LabourGroup } from '../groups/labour-group.entity';
 import { PlacesModule } from '../places/places.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([User, WorkerReview, WorkerSearchAlert, Booking, SavedWorker, RequestRecipient, LabourGroup]), PlacesModule],
+  imports: [TypeOrmModule.forFeature([User, WorkerReview, FarmerReview, WorkerSearchAlert, Booking, SavedWorker, RequestRecipient, LabourGroup]), PlacesModule],
   controllers: [WorkersController],
   providers: [WorkersService],
 })

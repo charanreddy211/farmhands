@@ -10,8 +10,9 @@ import { BookingCancellationReasonDto } from './dto/cancel-booking.dto';
 import { User } from '../users/user.entity';
 import { labourAvailabilityRangeCapacity } from '../groups/group-capacity';
 import type { Coordinates } from '../common/distance';
-import { currentFarmDate, isSameDayAvailabilityOpen } from '../common/farm-time';
+import { currentFarmDate, isReviewReminderDue, isSameDayAvailabilityOpen } from '../common/farm-time';
 import { PlacesService } from '../places/places.service';
+import { FarmerReview } from '../workers/farmer-review.entity';
 
 export type RequestStatus = RequestEntity['status'];
 export type WorkerRequestBucket = 'new' | 'accepted' | 'past';
@@ -40,6 +41,8 @@ export class RequestsService {
     private readonly bookings: Repository<Booking>,
     @InjectRepository(User)
     private readonly users: Repository<User>,
+    @InjectRepository(FarmerReview)
+    private readonly farmerReviews: Repository<FarmerReview>,
     private readonly dataSource: DataSource,
     private readonly places: PlacesService,
   ) {}
@@ -145,6 +148,7 @@ export class RequestsService {
     if (!worker.roles.includes('labour')) throw new ForbiddenException('Only labour profiles can view worker requests.');
 
     await this.expirePendingRequests();
+    await this.completePastBookings();
     await this.recipients.query(`
       INSERT INTO "request_recipients" ("requestId", "workerId")
       SELECT request."id", $1::uuid
@@ -158,8 +162,19 @@ export class RequestsService {
       order: { respondedAt: 'DESC' },
     });
     const requestIds = [...new Set(recipients.map(({ requestId }) => requestId))];
-    const bookings = requestIds.length ? await this.bookings.find({ where: { workerId } }) : [];
+    const bookings = requestIds.length ? await this.bookings.find({ where: { workerId }, relations: { request: true } }) : [];
     const bookingByRequestId = new Map(bookings.map((booking) => [booking.requestId, booking]));
+    const dueReviewBookings = bookings.filter((booking) =>
+      booking.status === 'completed' && isReviewReminderDue(booking.request.endDate));
+    const submittedFarmerReviews = dueReviewBookings.length
+      ? new Set((await this.farmerReviews.find({
+        where: { workerId, requestId: In(dueReviewBookings.map((booking) => booking.requestId)) },
+        select: { requestId: true },
+      })).map((review) => review.requestId))
+      : new Set<string>();
+    const reviewReminderRequestIds = new Set(dueReviewBookings
+      .filter((booking) => !submittedFarmerReviews.has(booking.requestId))
+      .map((booking) => booking.requestId));
     const confirmedBookings = requestIds.length ? await this.bookings.find({
       where: { requestId: In(requestIds), status: 'confirmed' },
     }) : [];
@@ -243,6 +258,7 @@ export class RequestsService {
         ),
         respondedAt: recipient.respondedAt,
         bookingStatus: bookingByRequestId.get(recipient.requestId)?.status ?? null,
+        reviewReminderDue: reviewReminderRequestIds.has(recipient.requestId),
         expiresAt: recipient.request.expiresAt,
         farmer: farmer ? {
           id: farmer.id,

@@ -7,15 +7,17 @@ import { RequestRecipient } from '../requests/request-recipient.entity';
 import { RequestEntity } from '../requests/request.entity';
 import { CreateWorkerSearchAlertDto } from './dto/create-worker-search-alert.dto';
 import { CreateWorkerReviewDto } from './dto/create-worker-review.dto';
+import { CreateFarmerReviewDto } from './dto/create-farmer-review.dto';
 import { SaveWorkerDto } from './dto/save-worker.dto';
 import { WorkerReview } from './worker-review.entity';
+import { FarmerReview } from './farmer-review.entity';
 import { WorkerSearchAlert } from './worker-search-alert.entity';
 import { SavedWorker } from './saved-worker.entity';
 import { LabourGroup } from '../groups/labour-group.entity';
 import { labourAvailabilityCapacity, labourAvailabilityRangeCapacity, labourGroupCapacity } from '../groups/group-capacity';
 import { distanceInKm } from '../common/distance';
 import { PlacesService } from '../places/places.service';
-import { currentFarmDate, filterCurrentAvailabilityDates, isSameDayAvailabilityOpen } from '../common/farm-time';
+import { currentFarmDate, filterCurrentAvailabilityDates, isReviewReminderDue, isSameDayAvailabilityOpen } from '../common/farm-time';
 
 type WorkerSearchInput = {
   from?: string;
@@ -74,6 +76,7 @@ export class WorkersService {
   constructor(
     @InjectRepository(User) private readonly users: Repository<User>,
     @InjectRepository(WorkerReview) private readonly reviews: Repository<WorkerReview>,
+    @InjectRepository(FarmerReview) private readonly farmerReviews: Repository<FarmerReview>,
     @InjectRepository(WorkerSearchAlert) private readonly alerts: Repository<WorkerSearchAlert>,
     @InjectRepository(Booking) private readonly bookings: Repository<Booking>,
     @InjectRepository(SavedWorker) private readonly savedWorkers: Repository<SavedWorker>,
@@ -99,8 +102,8 @@ export class WorkersService {
     if (!booking || booking.farmerId !== input.farmerId) {
       throw new ForbiddenException('This booking does not belong to this farmer.');
     }
-    if (booking.status !== 'completed' || booking.request.endDate >= currentFarmDate()) {
-      throw new BadRequestException('Workers can be rated after the booking has ended.');
+    if (booking.status !== 'completed' || !isReviewReminderDue(booking.request.endDate)) {
+      throw new BadRequestException('Feedback is available after 5 a.m. the day after the booking ends.');
     }
     if (input.peopleAttended > booking.peopleCount) {
       throw new BadRequestException('People who attended cannot exceed the number requested.');
@@ -121,8 +124,9 @@ export class WorkersService {
         where: { requestId: input.requestId, workerId: input.workerId },
         lock: { mode: 'pessimistic_write' },
       });
-      if (!lockedBooking || lockedBooking.farmerId !== input.farmerId || lockedBooking.status !== 'completed') {
-        throw new BadRequestException('This booking is not available for rating.');
+      if (!lockedBooking || lockedBooking.farmerId !== input.farmerId || lockedBooking.status !== 'completed'
+        || !isReviewReminderDue(booking.request.endDate)) {
+        throw new BadRequestException('This booking is not available for feedback yet.');
       }
       if (await manager.getRepository(WorkerReview).exist({
         where: { requestId: input.requestId, workerId: input.workerId },
@@ -165,12 +169,12 @@ export class WorkersService {
 
   async getBookingReview(requestId: string, workerId: string, farmerId: string) {
     await this.completePastBookings();
-    const booking = await this.bookings.findOne({ where: { requestId, workerId } });
+    const booking = await this.bookings.findOne({ where: { requestId, workerId }, relations: { request: true } });
     if (!booking) throw new NotFoundException('Booking not found.');
     if (booking.farmerId !== farmerId) throw new ForbiddenException('This booking does not belong to this farmer.');
     const review = await this.reviews.findOne({ where: { requestId, workerId, farmerId } });
     return {
-      canRate: booking.status === 'completed',
+      canRate: booking.status === 'completed' && isReviewReminderDue(booking.request.endDate),
       review: review ? {
         id: review.id,
         rating: review.rating,
@@ -181,6 +185,91 @@ export class WorkersService {
         createdAt: review.createdAt,
       } : null,
     };
+  }
+
+  async submitFarmerReview(input: CreateFarmerReviewDto) {
+    await this.completePastBookings();
+    const [worker, farmer, booking] = await Promise.all([
+      this.users.findOne({ where: { id: input.workerId } }),
+      this.users.findOne({ where: { id: input.farmerId } }),
+      this.bookings.findOne({
+        where: { requestId: input.requestId, workerId: input.workerId },
+        relations: { request: true },
+      }),
+    ]);
+    if (!worker || !worker.roles.includes('labour')) throw new ForbiddenException('Only labour profiles can review farmers.');
+    if (!farmer || !farmer.roles.includes('farmer')) throw new NotFoundException('Farmer profile not found.');
+    if (!booking || booking.farmerId !== input.farmerId) {
+      throw new ForbiddenException('This booking does not belong to this worker.');
+    }
+    if (booking.status !== 'completed' || !isReviewReminderDue(booking.request.endDate)) {
+      throw new BadRequestException('Feedback is available after 5 a.m. the day after the booking ends.');
+    }
+
+    return this.dataSource.transaction(async (manager) => {
+      const lockedBooking = await manager.getRepository(Booking).findOne({
+        where: { requestId: input.requestId, workerId: input.workerId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!lockedBooking || lockedBooking.farmerId !== input.farmerId || lockedBooking.status !== 'completed'
+        || !isReviewReminderDue(booking.request.endDate)) {
+        throw new BadRequestException('This booking is not available for feedback yet.');
+      }
+      const repository = manager.getRepository(FarmerReview);
+      if (await repository.exist({ where: { requestId: input.requestId, workerId: input.workerId } })) {
+        throw new BadRequestException('Feedback for this booking has already been submitted.');
+      }
+      const review = repository.create({
+        requestId: input.requestId,
+        workerId: input.workerId,
+        farmerId: input.farmerId,
+        rating: input.rating,
+        comment: input.comment?.trim() ?? '',
+      });
+      await repository.save(review);
+      return { id: review.id };
+    });
+  }
+
+  async getBookingFarmerReview(requestId: string, workerId: string, actorId: string) {
+    await this.completePastBookings();
+    const booking = await this.bookings.findOne({ where: { requestId, workerId }, relations: { request: true } });
+    if (!booking) throw new NotFoundException('Booking not found.');
+    if (actorId !== booking.workerId) throw new ForbiddenException('This booking does not belong to this worker.');
+    const review = await this.farmerReviews.findOne({ where: { requestId, workerId, farmerId: booking.farmerId } });
+    return {
+      canRate: booking.status === 'completed' && isReviewReminderDue(booking.request.endDate),
+      review: review ? { id: review.id, rating: review.rating, comment: review.comment, createdAt: review.createdAt } : null,
+    };
+  }
+
+  async getFarmerRatingSummary(farmerId: string) {
+    const farmer = await this.users.findOne({ where: { id: farmerId } });
+    if (!farmer || !farmer.roles.includes('farmer')) throw new NotFoundException('Farmer profile not found.');
+    const [stats, reviews] = await Promise.all([
+      this.farmerReviews.createQueryBuilder('review')
+        .select('AVG(review.rating)', 'averageRating')
+        .addSelect('COUNT(review.id)', 'reviewCount')
+        .where('review.farmerId = :farmerId', { farmerId })
+        .getRawOne<{ averageRating: string | null; reviewCount: string }>(),
+      this.farmerReviews.createQueryBuilder('review')
+        .innerJoin(User, 'worker', 'worker.id = review.workerId')
+        .select([
+          'review.id AS "id"',
+          'review.rating AS "rating"',
+          'review.comment AS "comment"',
+          'review.createdAt AS "createdAt"',
+          `TRIM(CONCAT(worker."firstName", ' ', worker."lastName")) AS "workerName"`,
+        ])
+        .where('review.farmerId = :farmerId', { farmerId })
+        .orderBy('review.createdAt', 'DESC')
+        .take(5)
+        .getRawMany<{ id: string; rating: number; comment: string; createdAt: Date; workerName: string }>(),
+    ]);
+    const average = stats?.averageRating === null || stats?.averageRating === undefined
+      ? null
+      : Math.round(Number(stats.averageRating) * 10) / 10;
+    return { averageRating: average, reviewCount: Number(stats?.reviewCount ?? 0), reviews };
   }
 
   async listSavedWorkers(farmerId: string, freeTodayOnly = false) {
@@ -371,11 +460,12 @@ export class WorkersService {
   }
 
   async listAlerts(farmerId: string) {
+    await this.completePastBookings();
     const farmer = await this.users.findOne({ where: { id: farmerId } });
     if (!farmer) throw new NotFoundException('Farmer profile not found.');
     if (!farmer.roles.includes('farmer')) throw new ForbiddenException('Only farmer profiles can view alerts.');
 
-    const [bookings, expiredRecipients, savedSearches] = await Promise.all([
+    const [bookings, expiredRecipients, savedSearches, completedBookings] = await Promise.all([
       this.bookings.find({
         where: { farmerId },
         relations: { worker: true, request: true },
@@ -389,11 +479,17 @@ export class WorkersService {
         take: 30,
       }),
       this.alerts.find({ where: { farmerId }, order: { createdAt: 'DESC' }, take: 10 }),
+      this.bookings.find({
+        where: { farmerId, status: 'completed' },
+        relations: { worker: true, request: true },
+        order: { confirmedAt: 'DESC' },
+        take: 50,
+      }),
     ]);
 
     const events: Array<{
       id: string;
-      type: 'accepted' | 'cancelled' | 'completed' | 'expired' | 'availability';
+      type: 'accepted' | 'cancelled' | 'completed' | 'expired' | 'availability' | 'review';
       title: string;
       message: string;
       createdAt: string;
@@ -422,6 +518,28 @@ export class WorkersService {
         workerId: booking.workerId,
       };
     });
+
+    const dueReviewBookings = completedBookings.filter((booking) =>
+      booking.status === 'completed' && isReviewReminderDue(booking.request.endDate));
+    const ratedRequestIds = dueReviewBookings.length
+      ? new Set((await this.reviews.find({
+        where: { farmerId, requestId: In(dueReviewBookings.map((booking) => booking.requestId)) },
+        select: { requestId: true },
+      })).map((review) => review.requestId))
+      : new Set<string>();
+    for (const booking of dueReviewBookings) {
+      if (ratedRequestIds.has(booking.requestId)) continue;
+      const workerName = `${booking.worker.firstName} ${booking.worker.lastName}`.trim();
+      events.push({
+        id: `review:${booking.requestId}:${booking.workerId}`,
+        type: 'review',
+        title: `Rate ${workerName}`,
+        message: `${booking.request.workType} · Feedback is ready.`,
+        createdAt: new Date(`${booking.request.endDate.slice(0, 10)}T23:30:00.000Z`).toISOString(),
+        requestId: booking.requestId,
+        workerId: booking.workerId,
+      });
+    }
 
     for (const recipient of expiredRecipients) {
       const workerName = `${recipient.worker.firstName} ${recipient.worker.lastName}`.trim();

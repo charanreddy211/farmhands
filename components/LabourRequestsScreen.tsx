@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, Image, Linking, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, AppState, Image, Linking, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import Text from './AppText';
 import { Ionicons } from '@expo/vector-icons';
 import {
@@ -13,6 +13,13 @@ import {
   WorkerRequest,
   WorkerRequestBucket,
 } from '../api/requests';
+import {
+  BookingFarmerReview,
+  FarmerRatingSummary,
+  fetchBookingFarmerReview,
+  fetchFarmerRatingSummary,
+} from '../api/workers';
+import RateFarmerScreen from './RateFarmerScreen';
 import { colors } from '../theme';
 
 type Props = {
@@ -84,6 +91,9 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
   });
   const [selectedRequest, setSelectedRequest] = useState<WorkerRequest | null>(null);
   const [bookingDetails, setBookingDetails] = useState<BookingDetails | null>(null);
+  const [bookingFarmerReview, setBookingFarmerReview] = useState<BookingFarmerReview | null>(null);
+  const [farmerRatingSummary, setFarmerRatingSummary] = useState<FarmerRatingSummary | null>(null);
+  const [ratingFarmer, setRatingFarmer] = useState(false);
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [acceptOpen, setAcceptOpen] = useState(false);
   const [declineOpen, setDeclineOpen] = useState(false);
@@ -93,9 +103,12 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
   const [loading, setLoading] = useState(true);
   const [responding, setResponding] = useState(false);
   const [error, setError] = useState('');
+  const refreshingRequests = useRef(false);
 
-  async function loadRequests() {
-    setLoading(true);
+  async function loadRequests(showSpinner = true) {
+    if (refreshingRequests.current) return;
+    refreshingRequests.current = true;
+    if (showSpinner) setLoading(true);
     setError('');
     try {
       const [newRequests, acceptedRequests, pastRequests] = await Promise.all(
@@ -105,26 +118,66 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : 'Could not load requests. Please try again.');
     } finally {
-      setLoading(false);
+      if (showSpinner) setLoading(false);
+      refreshingRequests.current = false;
     }
   }
 
   useEffect(() => {
     void loadRequests();
+    const interval = setInterval(() => {
+      if (AppState.currentState === 'active') void loadRequests(false);
+    }, 60000);
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void loadRequests(false);
+    });
+    return () => {
+      clearInterval(interval);
+      subscription.remove();
+    };
   }, [workerId]);
 
   async function openRequestDetails(request: WorkerRequest) {
     setSelectedRequest(request);
     setBookingDetails(null);
+    setBookingFarmerReview(null);
+    setFarmerRatingSummary(null);
     setError('');
-    if (request.responseStatus !== 'accepted' || request.bookingStatus !== 'confirmed') return;
+    const hasBooking = request.responseStatus === 'accepted'
+      && (request.bookingStatus === 'confirmed' || request.bookingStatus === 'completed');
+    if (!request.farmer && !hasBooking) return;
     setDetailsLoading(true);
     try {
-      setBookingDetails(await fetchBookingDetails(request.request.id, workerId, workerId));
+      const [ratingSummary, details, review] = await Promise.all([
+        request.farmer ? fetchFarmerRatingSummary(request.farmer.id) : Promise.resolve(null),
+        hasBooking ? fetchBookingDetails(request.request.id, workerId, workerId) : Promise.resolve(null),
+        hasBooking && request.bookingStatus === 'completed'
+          ? fetchBookingFarmerReview(request.request.id, workerId, workerId)
+          : Promise.resolve(null),
+      ]);
+      setFarmerRatingSummary(ratingSummary);
+      setBookingDetails(details);
+      setBookingFarmerReview(review);
     } catch (detailsError) {
-      setError(detailsError instanceof Error ? detailsError.message : 'Could not load booking contact details.');
+      setError(detailsError instanceof Error ? detailsError.message : 'Could not load booking details.');
     } finally {
       setDetailsLoading(false);
+    }
+  }
+
+  async function refreshFarmerReview() {
+    if (!selectedRequest || !bookingDetails) return;
+    setRatingFarmer(false);
+    try {
+      const [review, ratingSummary] = await Promise.all([
+        fetchBookingFarmerReview(selectedRequest.request.id, workerId, workerId),
+        bookingDetails.farmer.id ? fetchFarmerRatingSummary(bookingDetails.farmer.id) : Promise.resolve(null),
+      ]);
+      setBookingFarmerReview(review);
+      setFarmerRatingSummary(ratingSummary);
+      await loadRequests();
+    } catch (reviewError) {
+      setError(reviewError instanceof Error ? reviewError.message : 'Could not refresh feedback.');
     }
   }
 
@@ -207,6 +260,18 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
   const detail = selectedRequest;
   const acceptingPeopleCount = selectedRequest?.maxAcceptingPeople ?? 0;
 
+  if (ratingFarmer && detail?.farmer && bookingDetails?.booking.status === 'completed') {
+    return <RateFarmerScreen
+      requestId={detail.request.id}
+      workerId={workerId}
+      farmerId={detail.farmer.id}
+      farmerName={detail.farmer.name}
+      workType={detail.request.workType}
+      onBack={() => setRatingFarmer(false)}
+      onSubmitted={() => { void refreshFarmerReview(); }}
+    />;
+  }
+
   return <View style={styles.page}>
     <View style={styles.header}>
       <Pressable
@@ -243,6 +308,9 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
             : detail.responseStatus === 'accepted' ? 'You accepted this request'
               : detail.responseStatus === 'expired' ? 'This request expired'
                 : detail.responseStatus === 'cancelled' ? 'This request was cancelled' : 'You declined this request'}</Text>
+          {!!farmerRatingSummary?.reviewCount && <Text style={styles.farmerRating}>
+            ★ {farmerRatingSummary.averageRating?.toFixed(1) ?? '—'} · {farmerRatingSummary.reviewCount} {farmerRatingSummary.reviewCount === 1 ? 'rating' : 'ratings'}
+          </Text>}
         </View>
       </View>
       {detailsLoading && <View style={styles.loadingRow}><ActivityIndicator color={colors.primary} /><Text style={styles.helperText}>Loading booking contact…</Text></View>}
@@ -256,6 +324,13 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
         <DetailRow icon="navigate-outline" label="Distance to farm" value={distanceLabel(detail.distanceKm)} last={!bookingDetails?.farmer.phone} />
         {bookingDetails?.farmer.phone && <DetailRow icon="call-outline" label="Farmer phone" value={bookingDetails.farmer.phone} />}
       </View>
+      {!!farmerRatingSummary?.reviews.length && <View style={styles.farmerReviewsCard}>
+        <Text style={styles.farmerReviewsTitle}>Worker feedback</Text>
+        {farmerRatingSummary.reviews.map((review) => <View key={review.id} style={styles.farmerReviewRow}>
+          <Text style={styles.farmerReviewByline}>★ {review.rating} · {review.workerName}</Text>
+          {!!review.comment && <Text style={styles.farmerReviewComment}>{review.comment}</Text>}
+        </View>)}
+      </View>}
       {detail.responseStatus === 'pending' && <View style={styles.detailActions}>
         <PrimaryButton label="Accept" onPress={() => beginAccept(detail)} disabled={responding} />
         <SecondaryButton label="Decline" onPress={() => { setDeclineReason(null); setDeclineOpen(true); }} disabled={responding} />
@@ -265,6 +340,12 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
         {!!bookingDetails?.farmer.farmMapLink && <SecondaryButton label="Open in Maps" onPress={() => { void openFarmMap(); }} disabled={false} />}
         <SecondaryButton label="Cancel job" onPress={() => { setCancelReason(null); setCancelOpen(true); }} disabled={responding} />
       </View>}
+      {detail.responseStatus === 'accepted' && detail.bookingStatus === 'completed' && bookingFarmerReview?.canRate
+        && !bookingFarmerReview.review && <View style={styles.detailActions}>
+          <PrimaryButton label="Rate farmer" onPress={() => setRatingFarmer(true)} disabled={detailsLoading} />
+        </View>}
+      {detail.responseStatus === 'accepted' && detail.bookingStatus === 'completed' && bookingFarmerReview?.review
+        && <Text style={styles.helperText}>Your feedback is submitted. Thank you.</Text>}
       {detail.responseStatus === 'declined' && detail.declineReason && <Text style={styles.helperText}>
         Reason: {declineReasonLabel(detail.declineReason)}
       </Text>}
@@ -436,6 +517,11 @@ function RequestCard({ item, bucket, onOpen, onAccept, onCall, onDecline, respon
     <Text style={styles.requestSummary}>
       {formatDateRange(item.request.startDate, item.request.endDate)} · <Text style={styles.payText}>₹{item.request.payPerDay.toLocaleString('en-IN')}/day</Text>
     </Text>
+    {item.reviewReminderDue && <Pressable style={styles.reviewReminder} onPress={onOpen} accessibilityRole="button">
+      <Icon name="star-outline" color={colors.primary} size={17} />
+      <Text style={styles.reviewReminderText}>Feedback due · Rate farmer</Text>
+      <Icon name="chevron-forward" color={colors.primary} size={16} />
+    </Pressable>}
     {bucket === 'new' && <Text style={styles.helperText}>{countdown(item.expiresAt)}</Text>}
     {bucket === 'new' ? <View style={styles.actionRow}>
       <Pressable style={[styles.acceptButton, responding && styles.buttonDisabled]} onPress={onAccept} disabled={responding} accessibilityRole="button">
@@ -521,6 +607,8 @@ const styles = StyleSheet.create({
   farmerName: { color: colors.text, fontSize: 19, lineHeight: 25, fontWeight: '700' },
   cardMeta: { color: colors.muted, fontSize: 15, lineHeight: 21 },
   requestSummary: { color: colors.muted, fontSize: 16, lineHeight: 24, marginTop: 14, marginBottom: 14 },
+  reviewReminder: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12, paddingHorizontal: 12, borderRadius: 16, backgroundColor: colors.primarySoft },
+  reviewReminderText: { flex: 1, color: colors.primary, fontSize: 14, fontWeight: '700' },
   payText: { color: colors.text, fontWeight: '700' },
   actionRow: { flexDirection: 'row', gap: 12 },
   acceptButton: { minHeight: 54, flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 28, backgroundColor: colors.primary },
@@ -535,7 +623,13 @@ const styles = StyleSheet.create({
   detailActions: { gap: 10, marginTop: 4 },
   farmerHeader: { minHeight: 76, flexDirection: 'row', alignItems: 'center', gap: 14 },
   statusText: { color: colors.muted, fontSize: 15, marginTop: 3 },
+  farmerRating: { color: colors.primary, fontSize: 14, fontWeight: '700', marginTop: 4 },
   detailsCard: { paddingHorizontal: 16, paddingVertical: 4, borderWidth: 1, borderColor: colors.border, borderRadius: 24, backgroundColor: colors.surface },
+  farmerReviewsCard: { gap: 9, padding: 16, borderWidth: 1, borderColor: colors.border, borderRadius: 22, backgroundColor: colors.surface },
+  farmerReviewsTitle: { color: colors.text, fontSize: 17, fontWeight: '800' },
+  farmerReviewRow: { gap: 4, paddingTop: 9, borderTopWidth: 1, borderTopColor: colors.border },
+  farmerReviewByline: { color: colors.primary, fontSize: 14, fontWeight: '700' },
+  farmerReviewComment: { color: colors.muted, fontSize: 14, lineHeight: 20 },
   detailRow: { minHeight: 62, flexDirection: 'row', alignItems: 'center', gap: 13, borderBottomWidth: 1, borderBottomColor: colors.border },
   detailRowLast: { borderBottomWidth: 0 },
   detailLabel: { flex: 1, color: colors.muted, fontSize: 16 },

@@ -22,6 +22,7 @@ import MyWorkersScreen from './components/MyWorkersScreen';
 import ProfileScreen from './components/ProfileScreen';
 import OnboardingScreen from './components/OnboardingScreen';
 import MakeGroupScreen from './components/MakeGroupScreen';
+import FullScreenLoader from './components/FullScreenLoader';
 import BrandLogo from './components/BrandLogo';
 import Text from './components/AppText';
 import AppTextInput from './components/AppTextInput';
@@ -377,7 +378,12 @@ export default function App() {
             <Text style={authStyles.publishText}>{authLoading ? 'Please wait…' : otpRequested ? 'Verify' : 'Continue'}</Text>
           </Pressable>
         </View>
-      </ScrollView> : profileLoading ? <View style={authStyles.restoringSession}><ActivityIndicator color="#2563EB" /><Text style={authStyles.restoringText}>Loading your profile…</Text></View> : profileError ? <View style={authStyles.restoringSession}><Text style={styles.authError}>{profileError}</Text><Pressable style={authStyles.publishButton} onPress={() => setProfileLoadAttempt((attempt) => attempt + 1)} accessibilityRole="button"><Text style={authStyles.publishText}>Retry</Text></Pressable><Pressable style={authStyles.publishButton} onPress={() => { void signOut(); }} accessibilityRole="button"><Text style={authStyles.publishText}>Sign in again</Text></Pressable></View> : profile && (profile.roles.length === 0 || (profile.roles.includes('farmer') && !profile.onboardingComplete)) && userId ? <OnboardingScreen
+      </ScrollView> : profileLoading ? <FullScreenLoader
+        title="Loading your profile…"
+        subtitle="Getting your Farmhands account ready."
+        slowTitle="Waking up the server, one moment…"
+        slowSubtitle="The first connection can take up to a minute."
+      /> : profileError ? <View style={authStyles.restoringSession}><Text style={styles.authError}>{profileError}</Text><Pressable style={authStyles.publishButton} onPress={() => setProfileLoadAttempt((attempt) => attempt + 1)} accessibilityRole="button"><Text style={authStyles.publishText}>Retry</Text></Pressable><Pressable style={authStyles.publishButton} onPress={() => { void signOut(); }} accessibilityRole="button"><Text style={authStyles.publishText}>Sign in again</Text></Pressable></View> : profile && (profile.roles.length === 0 || (profile.roles.includes('farmer') && !profile.onboardingComplete)) && userId ? <OnboardingScreen
         key={`onboarding-${userId}`}
         userId={userId}
         profile={profile}

@@ -299,7 +299,7 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
               : farm),
           })}
           onSelect={(place) => {
-            const homeAddress = place.area ?? place.address;
+            const homeAddress = place.address;
             setDraft({
               ...draft,
               homeAddress,
@@ -315,7 +315,7 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
                 : farm),
             });
           }}
-          hint={draft.homeAddressMapLink ? 'Location selected.' : 'Search and select your village.'}
+          hint={draft.homeAddressMapLink ? 'Location selected.' : 'Search and select your location.'}
         />
         <Field label="Email" value={draft.email ?? ''} onChangeText={(email) => setDraft({ ...draft, email })} keyboardType="email-address" autoCapitalize="none" />
         <Text style={styles.fieldLabel}>I am a</Text>

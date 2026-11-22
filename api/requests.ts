@@ -42,6 +42,7 @@ export type WorkerRequest = {
   maxAcceptingPeople: number;
   respondedAt: string | null;
   bookingStatus: 'confirmed' | 'cancelled' | 'completed' | null;
+  reviewReminderDue: boolean;
   expiresAt: string;
   farmer: { id: string; name: string; profileImageUrl: string | null } | null;
 };

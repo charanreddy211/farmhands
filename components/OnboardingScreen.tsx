@@ -124,10 +124,10 @@ export default function OnboardingScreen({ userId, profile, onProfileChange }: P
         value={address}
         onChangeText={(value) => { setAddress(value); setMapLink(null); }}
         onSelect={(place) => {
-          setAddress(place.area ?? place.address);
+          setAddress(place.address);
           setMapLink(place.mapLink);
         }}
-        hint={mapLink ? 'Location selected.' : 'Search and select your village.'}
+        hint={mapLink ? 'Location selected.' : 'Search and select your location.'}
       />
     </>}
 

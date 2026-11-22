@@ -65,6 +65,25 @@ export type WorkerReviewInput = {
   saveWorker: boolean;
 };
 
+export type FarmerReviewInput = {
+  requestId: string;
+  workerId: string;
+  farmerId: string;
+  rating: number;
+  comment: string;
+};
+
+export type BookingFarmerReview = {
+  canRate: boolean;
+  review: { id: string; rating: number; comment: string; createdAt: string } | null;
+};
+
+export type FarmerRatingSummary = {
+  averageRating: number | null;
+  reviewCount: number;
+  reviews: Array<{ id: string; rating: number; comment: string; createdAt: string; workerName: string }>;
+};
+
 export type BookingWorkerReview = {
   canRate: boolean;
   review: {
@@ -88,7 +107,7 @@ export type SavedWorkerProfile = WorkerProfile & {
 
 export type FarmerAlert = {
   id: string;
-  type: 'accepted' | 'cancelled' | 'completed' | 'expired' | 'availability';
+  type: 'accepted' | 'cancelled' | 'completed' | 'expired' | 'availability' | 'review';
   title: string;
   message: string;
   createdAt: string;
@@ -151,6 +170,32 @@ export async function submitWorkerReview(input: WorkerReviewInput): Promise<{ id
     body: JSON.stringify(input),
   });
   return readResponse<{ id: string; saved: boolean }>(response);
+}
+
+export async function fetchBookingFarmerReview(
+  requestId: string,
+  workerId: string,
+  actorId: string,
+): Promise<BookingFarmerReview> {
+  const query = new URLSearchParams({ workerId: actorId });
+  const response = await fetch(
+    `${API_URL}/workers/farmer-reviews/booking/${encodeURIComponent(requestId)}/${encodeURIComponent(workerId)}?${query}`,
+  );
+  return readResponse<BookingFarmerReview>(response);
+}
+
+export async function submitFarmerReview(input: FarmerReviewInput): Promise<{ id: string }> {
+  const response = await fetch(`${API_URL}/workers/farmer-reviews`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  return readResponse<{ id: string }>(response);
+}
+
+export async function fetchFarmerRatingSummary(farmerId: string): Promise<FarmerRatingSummary> {
+  const response = await fetch(`${API_URL}/workers/farmer-reviews/${encodeURIComponent(farmerId)}/summary`);
+  return readResponse<FarmerRatingSummary>(response);
 }
 
 export async function fetchSavedWorkers(farmerId: string, freeToday = false): Promise<SavedWorkerProfile[]> {

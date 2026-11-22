@@ -10,6 +10,7 @@ import { UsersModule } from './users/users.module';
 import { PlacesModule } from './places/places.module';
 import { WorkersModule } from './workers/workers.module';
 import { WorkerReview } from './workers/worker-review.entity';
+import { FarmerReview } from './workers/farmer-review.entity';
 import { WorkerSearchAlert } from './workers/worker-search-alert.entity';
 import { SavedWorker } from './workers/saved-worker.entity';
 import { LabourGroup } from './groups/labour-group.entity';
@@ -35,7 +36,7 @@ if (isProduction && !databaseUrl) {
             password: process.env.DB_PASSWORD ?? 'farmhands',
             database: process.env.DB_DATABASE ?? 'farmhands',
           }),
-      entities: [User, RequestEntity, RequestRecipient, Booking, WorkerReview, WorkerSearchAlert, SavedWorker, LabourGroup],
+      entities: [User, RequestEntity, RequestRecipient, Booking, WorkerReview, FarmerReview, WorkerSearchAlert, SavedWorker, LabourGroup],
       migrations: [__dirname + '/**/migrations/*{.js,.ts}'],
       migrationsRun: isProduction,
       synchronize: !isProduction,

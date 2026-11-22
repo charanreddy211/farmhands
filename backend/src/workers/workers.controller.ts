@@ -1,6 +1,7 @@
 import { BadRequestException, Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import { CreateWorkerSearchAlertDto } from './dto/create-worker-search-alert.dto';
 import { CreateWorkerReviewDto } from './dto/create-worker-review.dto';
+import { CreateFarmerReviewDto } from './dto/create-farmer-review.dto';
 import { SaveWorkerDto } from './dto/save-worker.dto';
 import { WorkersService } from './workers.service';
 
@@ -30,6 +31,25 @@ export class WorkersController {
     @Query('farmerId', new ParseUUIDPipe()) farmerId: string,
   ) {
     return this.workersService.getBookingReview(requestId, workerId, farmerId);
+  }
+
+  @Post('farmer-reviews')
+  submitFarmerReview(@Body() input: CreateFarmerReviewDto) {
+    return this.workersService.submitFarmerReview(input);
+  }
+
+  @Get('farmer-reviews/booking/:requestId/:workerId')
+  getBookingFarmerReview(
+    @Param('requestId', new ParseUUIDPipe()) requestId: string,
+    @Param('workerId', new ParseUUIDPipe()) workerId: string,
+    @Query('workerId', new ParseUUIDPipe()) actorId: string,
+  ) {
+    return this.workersService.getBookingFarmerReview(requestId, workerId, actorId);
+  }
+
+  @Get('farmer-reviews/:farmerId/summary')
+  getFarmerRatingSummary(@Param('farmerId', new ParseUUIDPipe()) farmerId: string) {
+    return this.workersService.getFarmerRatingSummary(farmerId);
   }
 
   @Get(':farmerId/saved')

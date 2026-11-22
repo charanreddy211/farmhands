@@ -30,7 +30,7 @@ export default function PlaceAutocompleteField({
   value,
   onChangeText,
   onSelect,
-  placeholder = 'Village, town or area',
+  placeholder = 'Location, town or area',
   hint = 'Select a suggestion to save its map location.',
   inputStyle,
   containerStyle,
@@ -84,7 +84,7 @@ export default function PlaceAutocompleteField({
     setSearchError('');
     try {
       const place = await fetchPlaceDetails(prediction.placeId);
-      const selectedText = (place.area ?? place.address).trim();
+      const selectedText = place.address.trim();
       selectedValue.current = selectedText;
       await onSelect(place);
       setPredictions([]);

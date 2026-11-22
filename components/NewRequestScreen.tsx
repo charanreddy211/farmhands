@@ -337,7 +337,7 @@ export default function NewRequestScreen({ farmerId, profile, selectedWorkers, i
           </Pressable>)}
         </View>}
         <Field
-          label={options.farms.length ? 'Farm location' : 'Farm village or location'}
+          label="Farm location"
           value={area}
           onChangeText={(value) => { setArea(value); setFarmLocationId(null); }}
           placeholder="Enter farm location"

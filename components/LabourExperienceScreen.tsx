@@ -190,16 +190,19 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
       if (!active || refreshing || AppState.currentState !== 'active') return;
       refreshing = true;
       try {
-        const newRequests = await fetchWorkerRequests(userId, 'new');
+        const [newRequests, pastRequests] = await Promise.all([
+          fetchWorkerRequests(userId, 'new'),
+          fetchWorkerRequests(userId, 'past'),
+        ]);
         if (active) {
-          setNewRequestCount(newRequests.length);
+          setNewRequestCount(newRequests.length + pastRequests.filter((item) => item.reviewReminderDue).length);
           setRequestCountError('');
         }
       } catch (requestError) {
         if (active) {
           setRequestCountError(requestError instanceof Error
-            ? `Could not check new requests: ${requestError.message}`
-            : 'Could not check new requests.');
+            ? `Could not refresh requests and feedback: ${requestError.message}`
+            : 'Could not refresh requests and feedback.');
         }
       } finally {
         refreshing = false;
@@ -283,11 +286,11 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
     const radius = Number(travelRadius);
 
     if (!firstName || !area.trim() || !skills.length) {
-      setError('Add your name, village, and at least one skill to continue.');
+      setError('Add your name, location, and at least one skill to continue.');
       return;
     }
     if (firstName.length > 80 || lastName.length > 80 || area.trim().length > 120) {
-      setError('Keep your name under 80 characters and village under 120 characters.');
+      setError('Keep your name under 80 characters and location under 120 characters.');
       return;
     }
     if (!Number.isInteger(dailyRate) || dailyRate < 1 || dailyRate > 100000 || !Number.isInteger(radius) || radius < 1 || radius > 500) {
@@ -493,27 +496,7 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
       : screen === 'skills'
         ? 'నా పని నైపుణ్యాలు'
         : 'మీ పని, మీ ఇష్టం.';
-  const profileInitials = `${profile.firstName.charAt(0)}${profile.lastName.charAt(0)}`.toUpperCase() || 'F';
-
   return <View style={styles.page}>
-    {screen === 'profile' && <View style={styles.profileAppHeader}>
-      <View style={styles.profileBrand}>
-        <View style={styles.profileBrandIcon}><Icon name="leaf-outline" size={20} color={colors.primary} /></View>
-        <View>
-          <Text style={styles.profileBrandName}>Farmhands</Text>
-          <Text style={styles.profileBrandSubtitle}>Profile &amp; Account</Text>
-        </View>
-      </View>
-      <Pressable style={styles.profileNotification} onPress={onOpenRequests} accessibilityRole="button" accessibilityLabel="Open work requests">
-        <Icon name="notifications-outline" size={20} color={colors.muted} />
-        {newRequestCount > 0 && <View style={styles.requestBadge}><Text style={styles.requestBadgeText}>{newRequestCount > 9 ? '9+' : newRequestCount}</Text></View>}
-      </Pressable>
-      <View style={styles.profileHeaderAvatar}>
-        {profile.profileImageUrl
-          ? <Image source={{ uri: profile.profileImageUrl }} style={styles.profileHeaderAvatarImage} />
-          : <Text style={styles.profileHeaderAvatarText}>{profileInitials}</Text>}
-      </View>
-    </View>}
     <ScrollView contentContainerStyle={[styles.content, screen === 'profile' && styles.profileContent]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
       {screen === 'profile' ? <View style={styles.profileHeadingRow}>
         <Pressable style={styles.profileHeaderButton} onPress={goBack} accessibilityRole="button" accessibilityLabel="Back to worker home">
@@ -555,15 +538,15 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
         </Pressable>
         <SkillChips skills={skills} onRemove={(skill) => setSkills((current) => current.filter((item) => item !== skill))} />
         <PlaceAutocompleteField
-          label="Village"
+          label="Location"
           value={area}
           onChangeText={(value) => { setArea(value); setLocationCoordinates(null); setLocationDirty(true); }}
           onSelect={(place) => {
-            setArea(place.area ?? place.address);
+            setArea(place.address);
             setLocationCoordinates({ latitude: place.latitude, longitude: place.longitude });
             setLocationDirty(true);
           }}
-          hint="Search and select your village."
+          hint="Search and select your location."
         />
         <Field label="How far can you travel? (km)" value={travelRadius} onChangeText={setTravelRadius} placeholder="Enter distance in km" keyboardType="number-pad" />
         <Field label="Your daily rate (₹ per day)" value={rate} onChangeText={setRate} placeholder="Enter your rate" keyboardType="number-pad" />
@@ -811,9 +794,9 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
             <Icon name="pencil-outline" size={18} color={colors.primary} />
           </Pressable>
           <View style={styles.profileLocationGrid}>
-            <Pressable style={styles.profileLocationCard} onPress={() => navigateScreen('setup')} accessibilityRole="button" accessibilityLabel="Edit village">
-              <View style={styles.locationLabelRow}><Icon name="location-outline" size={16} color={colors.primary} /><Text style={styles.locationLabel}>Village</Text></View>
-              <Text style={styles.locationValue} numberOfLines={1}>{profile.labourArea || 'Add village'}</Text>
+            <Pressable style={styles.profileLocationCard} onPress={() => navigateScreen('setup')} accessibilityRole="button" accessibilityLabel="Edit location">
+              <View style={styles.locationLabelRow}><Icon name="location-outline" size={16} color={colors.primary} /><Text style={styles.locationLabel}>Location</Text></View>
+              <Text style={styles.locationValue} numberOfLines={1}>{profile.labourArea || 'Add location'}</Text>
             </Pressable>
             <Pressable style={styles.profileLocationCard} onPress={() => navigateScreen('setup')} accessibilityRole="button" accessibilityLabel="Edit travel radius">
               <View style={styles.locationLabelRow}><Icon name="navigate-outline" size={16} color={colors.primary} /><Text style={styles.locationLabel}>Radius</Text><Icon name="search-outline" size={13} color={colors.muted} /></View>
@@ -1042,15 +1025,6 @@ const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.screenTop },
   content: { width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: 20, paddingTop: 22, paddingBottom: 24 },
   profileContent: { maxWidth: 480, paddingHorizontal: 16, paddingTop: 7, paddingBottom: 20 },
-  profileAppHeader: { minHeight: 66, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 18, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface },
-  profileBrand: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 9 },
-  profileBrandIcon: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 13, borderWidth: 1, borderColor: '#DBEAFE', backgroundColor: colors.primarySoft },
-  profileBrandName: { color: colors.text, fontSize: 14, fontWeight: '800' },
-  profileBrandSubtitle: { color: '#94A3B8', fontSize: 10, marginTop: 1 },
-  profileNotification: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 20, borderWidth: 1, borderColor: '#F1F5F9', backgroundColor: colors.screenTop },
-  profileHeaderAvatar: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 20, borderWidth: 1.5, borderColor: colors.primary, backgroundColor: colors.surface },
-  profileHeaderAvatarImage: { width: 35, height: 35, borderRadius: 18 },
-  profileHeaderAvatarText: { color: colors.primary, fontSize: 11, fontWeight: '700' },
   profileHeadingRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
   profileHeaderButton: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 15, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   profilePageHeading: { flex: 1, color: colors.text, fontSize: 16, fontWeight: '600', textAlign: 'center' },

@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, AppState, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import Text from './AppText';
 import { Ionicons } from '@expo/vector-icons';
 import { FarmerAlert, fetchFarmerAlerts } from '../api/workers';
@@ -28,13 +28,14 @@ function timeAgo(value: string): string {
 function alertIcon(type: FarmerAlert['type']): keyof typeof Ionicons.glyphMap {
   if (type === 'accepted') return 'checkmark';
   if (type === 'availability') return 'notifications-outline';
+  if (type === 'review') return 'star-outline';
   if (type === 'expired') return 'time-outline';
   if (type === 'cancelled') return 'close';
   return 'checkmark-done-outline';
 }
 
 function alertTone(type: FarmerAlert['type']): { background: string; foreground: string } {
-  if (type === 'accepted' || type === 'completed') return { background: colors.successSoft, foreground: colors.success };
+  if (type === 'accepted' || type === 'completed' || type === 'review') return { background: colors.successSoft, foreground: colors.success };
   if (type === 'availability') return { background: colors.primarySoft, foreground: colors.primary };
   return { background: colors.warningSoft, foreground: colors.warning };
 }
@@ -43,9 +44,12 @@ export default function AlertsScreen({ farmerId, onAlertsViewed, onBack, onFindW
   const [alerts, setAlerts] = useState<FarmerAlert[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const refreshingAlerts = useRef(false);
 
-  async function loadAlerts() {
-    setLoading(true);
+  async function loadAlerts(showSpinner = true) {
+    if (refreshingAlerts.current) return;
+    refreshingAlerts.current = true;
+    if (showSpinner) setLoading(true);
     setError('');
     try {
       const nextAlerts = await fetchFarmerAlerts(farmerId);
@@ -54,17 +58,29 @@ export default function AlertsScreen({ farmerId, onAlertsViewed, onBack, onFindW
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : 'Could not load alerts.');
     } finally {
-      setLoading(false);
+      if (showSpinner) setLoading(false);
+      refreshingAlerts.current = false;
     }
   }
 
   useEffect(() => {
     void loadAlerts();
+    const interval = setInterval(() => {
+      if (AppState.currentState === 'active') void loadAlerts(false);
+    }, 60000);
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void loadAlerts(false);
+    });
+    return () => {
+      clearInterval(interval);
+      subscription.remove();
+    };
   }, [farmerId, onAlertsViewed]);
 
   function openAlert(alert: FarmerAlert) {
     if (alert.type === 'availability') onFindWorkers(alert);
     else if (alert.type === 'expired') onFindWorkers();
+    else if (alert.type === 'review') onOpenBookings('past');
     else onOpenBookings(alert.type === 'accepted' ? 'upcoming' : 'past');
   }
 
@@ -89,6 +105,7 @@ export default function AlertsScreen({ farmerId, onAlertsViewed, onBack, onFindW
           const tone = alertTone(alert.type);
           const actionLabel = alert.type === 'availability' ? 'View workers'
             : alert.type === 'expired' ? 'Find another'
+              : alert.type === 'review' ? 'Rate worker'
               : alert.type === 'accepted' ? 'View booking' : 'View details';
           return <View key={alert.id} style={styles.card}>
             <View style={[styles.icon, { backgroundColor: tone.background }]}>
