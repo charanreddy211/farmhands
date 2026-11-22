@@ -1,4 +1,7 @@
-import { IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
+import { FarmerPaymentStatus, FarmerReviewTag } from '../farmer-review.entity';
+
+const farmerReviewTags: FarmerReviewTag[] = ['clear_instructions', 'good_farm', 'late_payment'];
 
 export class CreateFarmerReviewDto {
   @IsUUID()
@@ -19,4 +22,14 @@ export class CreateFarmerReviewDto {
   @IsString()
   @MaxLength(500)
   comment?: string;
+
+  @IsOptional()
+  @IsIn(['paid', 'not_paid'])
+  paymentStatus?: FarmerPaymentStatus;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(3)
+  @IsIn(farmerReviewTags, { each: true })
+  tags?: FarmerReviewTag[];
 }

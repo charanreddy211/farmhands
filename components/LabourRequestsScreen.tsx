@@ -266,6 +266,7 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
       workerId={workerId}
       farmerId={detail.farmer.id}
       farmerName={detail.farmer.name}
+      dateRange={formatDateRange(detail.request.startDate, detail.request.endDate)}
       workType={detail.request.workType}
       onBack={() => setRatingFarmer(false)}
       onSubmitted={() => { void refreshFarmerReview(); }}

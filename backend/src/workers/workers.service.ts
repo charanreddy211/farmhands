@@ -225,6 +225,8 @@ export class WorkersService {
         farmerId: input.farmerId,
         rating: input.rating,
         comment: input.comment?.trim() ?? '',
+        paymentStatus: input.paymentStatus ?? null,
+        tags: input.tags ?? [],
       });
       await repository.save(review);
       return { id: review.id };
@@ -239,7 +241,14 @@ export class WorkersService {
     const review = await this.farmerReviews.findOne({ where: { requestId, workerId, farmerId: booking.farmerId } });
     return {
       canRate: booking.status === 'completed' && isReviewReminderDue(booking.request.endDate),
-      review: review ? { id: review.id, rating: review.rating, comment: review.comment, createdAt: review.createdAt } : null,
+      review: review ? {
+        id: review.id,
+        rating: review.rating,
+        comment: review.comment,
+        paymentStatus: review.paymentStatus,
+        tags: review.tags,
+        createdAt: review.createdAt,
+      } : null,
     };
   }
 

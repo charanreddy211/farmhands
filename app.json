@@ -5,9 +5,11 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
+    "icon": "./assets/images/app_icon_screen.png",
     "splash": {
+      "image": "./assets/images/splash_screen.png",
       "resizeMode": "contain",
-      "backgroundColor": "#F6F1E8"
+      "backgroundColor": "#1B52BC"
     },
     "assetBundlePatterns": [
       "**/*"
@@ -23,7 +25,8 @@
     "android": {
       "package": "com.farmhands.app",
       "adaptiveIcon": {
-        "backgroundColor": "#F6F1E8"
+        "foregroundImage": "./assets/images/app_icon_screen.png",
+        "backgroundColor": "#1B52BC"
       }
     },
     "web": {

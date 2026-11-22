@@ -1,11 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Animated, Easing, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import Text from './AppText';
 import AppTextInput from './AppTextInput';
 import { Ionicons } from '@expo/vector-icons';
 import PlaceAutocompleteField from './PlaceAutocompleteField';
-import FullScreenLoader from './FullScreenLoader';
 import { FarmLocation, updateProfile } from '../api/profile';
 import { PlaceDetails } from '../api/places';
 import { fetchWorkers, saveWorkerSearchAlert, WorkerProfile, WorkerSearchParams, WorkerSearchResponse } from '../api/workers';
@@ -29,7 +28,6 @@ type Props = {
 const DISTANCE_RANGES = [3, 5, 7, 10, 15, 20] as const;
 const QUICK_DISTANCE_RANGES = [3, 5] as const;
 const DISTANCE_PREFERENCE_KEY = 'farmhands.worker-distance';
-let initialWorkerLoaderUserId: string | null = null;
 
 type LocatedFarm = FarmLocation & { latitude: number; longitude: number };
 
@@ -144,7 +142,8 @@ export default function FindWorkersScreen({
   const [distanceStorageWarning, setDistanceStorageWarning] = useState('');
   const [result, setResult] = useState<WorkerSearchResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [showInitialLoader, setShowInitialLoader] = useState(false);
+  const [slowNetwork, setSlowNetwork] = useState(false);
+  const [slowWarningDismissed, setSlowWarningDismissed] = useState(false);
   const [error, setError] = useState('');
   const [offlineResults, setOfflineResults] = useState(false);
   const [cacheWarning, setCacheWarning] = useState('');
@@ -187,25 +186,29 @@ export default function FindWorkersScreen({
 
   useEffect(() => {
     let active = true;
+    let slowTimer: ReturnType<typeof setTimeout> | null = null;
+    const controller = new AbortController();
     if (!distanceReady || !location) {
       setLoading(false);
-      setShowInitialLoader(false);
+      setSlowNetwork(false);
       setResult(null);
       setError('');
       return () => { active = false; };
     }
     setLoading(true);
-    if (!result && initialWorkerLoaderUserId !== farmerId) {
-      initialWorkerLoaderUserId = farmerId;
-      setShowInitialLoader(true);
-    }
+    setSlowNetwork(false);
+    setSlowWarningDismissed(false);
     setError('');
     setOfflineResults(false);
     setCacheWarning('');
     setAlertSaved(false);
     const timer = setTimeout(() => {
-      fetchWorkers(searchParams)
+      slowTimer = setTimeout(() => {
+        if (active) setSlowNetwork(true);
+      }, 10000);
+      fetchWorkers(searchParams, controller.signal)
         .then(async (response) => {
+          if (slowTimer) clearTimeout(slowTimer);
           if (active) setResult(response);
           try {
             await AsyncStorage.setItem(workerSearchCacheKey(searchParams), JSON.stringify({ params: searchParams, result: response }));
@@ -238,13 +241,19 @@ export default function FindWorkersScreen({
           if (active) setError(loadError instanceof Error ? loadError.message : 'Could not load worker profiles.');
         })
         .finally(() => {
+          if (slowTimer) clearTimeout(slowTimer);
           if (active) {
             setLoading(false);
-            setShowInitialLoader(false);
+            setSlowNetwork(false);
           }
         });
     }, 250);
-    return () => { active = false; clearTimeout(timer); };
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      if (slowTimer) clearTimeout(slowTimer);
+      controller.abort();
+    };
   }, [searchParams, retryAttempt, distanceReady, location]);
 
   useEffect(() => {
@@ -460,15 +469,6 @@ export default function FindWorkersScreen({
   const tomorrowDate = dateFromKey(today);
   tomorrowDate.setDate(tomorrowDate.getDate() + 1);
   const tomorrow = dateKey(tomorrowDate);
-
-  if (showInitialLoader && loading && !result && location) {
-    return <FullScreenLoader
-      title="Finding nearby farmhands…"
-      subtitle="Checking who’s available near your location."
-      slowTitle="Waking up the server, one moment…"
-      slowSubtitle="The first connection can take up to a minute."
-    />;
-  }
 
   if (pickingDates) {
     return <View style={styles.page}>
@@ -720,7 +720,26 @@ export default function FindWorkersScreen({
         {result.unlocatedCount} workers don’t have a saved location, so they can’t be measured for this search.
       </Text>}
 
-      {loading && <Message icon="people-outline" title="Finding local workers…" />}
+      {slowNetwork && !slowWarningDismissed && <View style={styles.slowNetworkCard} accessibilityRole="alert">
+        <View style={styles.slowNetworkHeading}>
+          <ActivityIndicator size="small" color={colors.primary} />
+          <Text style={styles.slowNetworkTitle}>{result ? 'This is taking longer than usual' : 'Waking up the server, one moment…'}</Text>
+        </View>
+        <Text style={styles.slowNetworkText}>The connection may be slow. You can try again or keep waiting.</Text>
+        <View style={styles.slowNetworkActions}>
+          <Pressable onPress={() => setRetryAttempt((attempt) => attempt + 1)} accessibilityRole="button">
+            <Text style={styles.retryText}>Try again</Text>
+          </Pressable>
+          <Pressable onPress={() => setSlowWarningDismissed(true)} accessibilityRole="button">
+            <Text style={styles.retryText}>Keep waiting</Text>
+          </Pressable>
+        </View>
+      </View>}
+      {loading && !result && !!location && <WorkerSearchSkeleton />}
+      {loading && !!result && <View style={styles.updatingIndicator} accessibilityLiveRegion="polite">
+        <ActivityIndicator size="small" color={colors.primary} />
+        <Text style={styles.updatingText}>Updating results for {distance} km…</Text>
+      </View>}
       {!location && !loading && <View style={styles.locationRequiredCard}>
         <View style={styles.emptyIcon}><Icon name="navigate-outline" size={30} color={colors.primary} /></View>
         <Text style={styles.emptyTitle}>Choose where to search from</Text>
@@ -774,7 +793,7 @@ export default function FindWorkersScreen({
         </View>}
       </View>}
 
-      {!loading && !error && !noWorkers && !noOneFree && <View style={styles.workerList}>
+      {!!result && !error && !noWorkers && !noOneFree && <View style={[styles.workerList, loading && styles.workerListUpdating]}>
         {result?.workers.filter((worker) => worker.available).map((worker) => {
           const selected = selectedWorkerIds.includes(worker.id);
           return <View key={worker.id} style={[styles.workerCard, selected && styles.workerCardSelected]}>
@@ -796,12 +815,12 @@ export default function FindWorkersScreen({
               </Text>
             </View>
             <Pressable
-              style={[styles.selectionBox, selected && styles.selectionBoxSelected, offlineResults && styles.selectionBoxDisabled]}
+              style={[styles.selectionBox, selected && styles.selectionBoxSelected, (offlineResults || loading) && styles.selectionBoxDisabled]}
               onPress={() => toggleWorker(worker)}
-              disabled={offlineResults}
+              disabled={offlineResults || loading}
               accessibilityRole="checkbox"
               accessibilityLabel={`Select ${worker.name}`}
-              accessibilityState={{ checked: selected, disabled: offlineResults }}
+              accessibilityState={{ checked: selected, disabled: offlineResults || loading }}
             >
               {selected && <Icon name="checkmark" size={20} color="#FFFFFF" />}
             </Pressable>
@@ -957,8 +976,32 @@ export default function FindWorkersScreen({
   </View>;
 }
 
-function Message({ icon, title }: { icon: keyof typeof Ionicons.glyphMap; title: string }) {
-  return <View style={styles.messageCard}><ActivityIndicator color={colors.primary} /><Icon name={icon} color={colors.muted} /><Text style={styles.messageText}>{title}</Text></View>;
+function WorkerSearchSkeleton() {
+  const opacity = useRef(new Animated.Value(0.72)).current;
+
+  useEffect(() => {
+    const pulse = Animated.loop(Animated.sequence([
+      Animated.timing(opacity, { toValue: 0.38, duration: 650, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
+      Animated.timing(opacity, { toValue: 0.72, duration: 650, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
+    ]));
+    pulse.start();
+    return () => pulse.stop();
+  }, [opacity]);
+
+  return <View style={styles.workerList} accessibilityRole="progressbar" accessibilityLabel="Loading workers">
+    {[0, 1, 2].map((item) => <Animated.View key={item} style={[styles.skeletonCard, { opacity }]}>
+      <View style={styles.skeletonAvatar} />
+      <View style={styles.skeletonCopy}>
+        <View style={styles.skeletonHeading}>
+          <View style={[styles.skeletonLine, styles.skeletonName]} />
+          <View style={[styles.skeletonLine, styles.skeletonBadge]} />
+        </View>
+        <View style={[styles.skeletonLine, styles.skeletonMeta]} />
+        <View style={[styles.skeletonLine, styles.skeletonRate]} />
+      </View>
+      <View style={styles.skeletonCheckbox} />
+    </Animated.View>)}
+  </View>;
 }
 
 function MonthButton({ label, icon, onPress }: { label: string; icon: keyof typeof Ionicons.glyphMap; onPress: () => void }) {
@@ -1063,6 +1106,24 @@ const styles = StyleSheet.create({
   offlineText: { color: '#4D4434', fontSize: 12, lineHeight: 17, flex: 1 },
   summaryEmphasis: { color: colors.text, fontWeight: '800' },
   workerList: { gap: 10 },
+  workerListUpdating: { opacity: 0.48 },
+  skeletonCard: { minHeight: 96, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 13, borderRadius: 21, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  skeletonAvatar: { width: 46, height: 46, borderRadius: 28, backgroundColor: colors.border },
+  skeletonCopy: { flex: 1, gap: 8 },
+  skeletonHeading: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  skeletonLine: { height: 11, borderRadius: 6, backgroundColor: colors.border },
+  skeletonName: { width: '43%', height: 15 },
+  skeletonBadge: { width: 66, height: 17 },
+  skeletonMeta: { width: '72%' },
+  skeletonRate: { width: '54%' },
+  skeletonCheckbox: { width: 27, height: 27, borderRadius: 7, backgroundColor: colors.surfaceMuted },
+  slowNetworkCard: { padding: 15, marginBottom: 12, borderWidth: 1, borderColor: colors.border, borderRadius: 18, backgroundColor: colors.surface },
+  slowNetworkHeading: { flexDirection: 'row', alignItems: 'center', gap: 9 },
+  slowNetworkTitle: { flex: 1, color: colors.text, fontSize: 15, fontWeight: '700' },
+  slowNetworkText: { color: colors.muted, fontSize: 13, lineHeight: 19, marginTop: 8 },
+  slowNetworkActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 14, marginTop: 4 },
+  updatingIndicator: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 9, marginBottom: 10 },
+  updatingText: { color: colors.muted, fontSize: 13, fontWeight: '600' },
   workerCard: { minHeight: 96, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 13, borderRadius: 21, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   workerCardSelected: { borderWidth: 1.5, borderColor: colors.primary },
   avatar: { width: 46, height: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 28, backgroundColor: colors.surfaceMuted },

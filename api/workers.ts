@@ -71,11 +71,23 @@ export type FarmerReviewInput = {
   farmerId: string;
   rating: number;
   comment: string;
+  paymentStatus: FarmerPaymentStatus;
+  tags: FarmerReviewTag[];
 };
+
+export type FarmerPaymentStatus = 'paid' | 'not_paid';
+export type FarmerReviewTag = 'clear_instructions' | 'good_farm' | 'late_payment';
 
 export type BookingFarmerReview = {
   canRate: boolean;
-  review: { id: string; rating: number; comment: string; createdAt: string } | null;
+  review: {
+    id: string;
+    rating: number;
+    comment: string;
+    paymentStatus: FarmerPaymentStatus | null;
+    tags: FarmerReviewTag[];
+    createdAt: string;
+  } | null;
 };
 
 export type FarmerRatingSummary = {
@@ -125,7 +137,7 @@ async function readResponse<T>(response: Response): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-export async function fetchWorkers(params: WorkerSearchParams): Promise<WorkerSearchResponse> {
+export async function fetchWorkers(params: WorkerSearchParams, signal?: AbortSignal): Promise<WorkerSearchResponse> {
   const query = new URLSearchParams({
     from: params.from,
     to: params.to,
@@ -138,7 +150,7 @@ export async function fetchWorkers(params: WorkerSearchParams): Promise<WorkerSe
     ...(params.farmerId ? { farmerId: params.farmerId } : {}),
     ...(params.workedWithMe ? { workedWithMe: 'true' } : {}),
   });
-  const response = await fetch(`${API_URL}/workers?${query}`);
+  const response = await fetch(`${API_URL}/workers?${query}`, { signal });
   return readResponse<WorkerSearchResponse>(response);
 }
 
