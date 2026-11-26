@@ -11,7 +11,6 @@ import {
   cancelRequest,
   fetchBookingDetails,
   fetchBookings,
-  repeatRequest,
 } from '../api/requests';
 import { BookingWorkerReview, fetchBookingWorkerReview } from '../api/workers';
 import RateWorkerScreen from './RateWorkerScreen';
@@ -168,22 +167,6 @@ export default function BookingsScreen({ farmerId, alertCount, alertCountError, 
       await loadBookings();
     } catch (cancelError) {
       setError(cancelError instanceof Error ? cancelError.message : 'Could not cancel this booking.');
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function sendAgain(item: BookingListItem) {
-    if (!item.worker) return;
-    setSaving(true);
-    setError('');
-    try {
-      await repeatRequest(item.request.id, farmerId, item.worker.id);
-      setSelectedItem(null);
-      await loadBookings();
-      setBucket('pending');
-    } catch (repeatError) {
-      setError(repeatError instanceof Error ? repeatError.message : 'Could not send this request again.');
     } finally {
       setSaving(false);
     }
@@ -388,11 +371,6 @@ export default function BookingsScreen({ farmerId, alertCount, alertCountError, 
           onPress={() => { setCancelReason(null); setCancelOpen(true); }}
         />}
         {selectedType === 'expired' && <PrimaryButton label="Find another worker" onPress={onFindWorkers} disabled={false} />}
-        {selectedType === 'expired' && <SecondaryButton
-          label={`Send again to ${selectedName}`}
-          onPress={() => { void sendAgain(selectedItem); }}
-          disabled={saving}
-        />}
       </View>
     </ScrollView>}
 

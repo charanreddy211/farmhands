@@ -14,3 +14,9 @@ export const colors = {
   danger: '#B91C1C',
   screenTop: '#F8FAFC',
 } as const;
+
+export const screenBackgroundGradient = {
+  colors: ['#DBEAFE', '#FFFFFF'] as const,
+  start: { x: 1, y: 0 },
+  end: { x: 0, y: 1 },
+} as const;

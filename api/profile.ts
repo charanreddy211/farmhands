@@ -21,6 +21,8 @@ export type UserProfile = {
   email: string | null;
   homeAddress: string;
   homeAddressMapLink: string | null;
+  homeLatitude: number | null;
+  homeLongitude: number | null;
   profileImageUrl: string | null;
   roles: Array<'farmer' | 'labour'>;
   preferredLanguage: 'en' | 'te';
@@ -40,7 +42,7 @@ export type UserProfile = {
   createdAt: string;
 };
 
-export type ProfileDetails = Pick<UserProfile, 'firstName' | 'lastName' | 'email' | 'homeAddress' | 'homeAddressMapLink' | 'profileImageUrl' | 'roles' | 'preferredLanguage' | 'onboardingComplete' | 'labourSkills' | 'labourArea' | 'labourDailyRate' | 'labourTravelRadius' | 'labourLatitude' | 'labourLongitude' | 'labourAvailable' | 'labourAvailableDates' | 'labourShift' | 'farms'> & {
+export type ProfileDetails = Pick<UserProfile, 'firstName' | 'lastName' | 'email' | 'homeAddress' | 'homeAddressMapLink' | 'homeLatitude' | 'homeLongitude' | 'profileImageUrl' | 'roles' | 'preferredLanguage' | 'onboardingComplete' | 'labourSkills' | 'labourArea' | 'labourDailyRate' | 'labourTravelRadius' | 'labourLatitude' | 'labourLongitude' | 'labourAvailable' | 'labourAvailableDates' | 'labourShift' | 'farms'> & {
   labourAvailablePeopleByDate?: Record<string, number>;
 };
 export type UpdateProfileInput = Partial<ProfileDetails>;

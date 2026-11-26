@@ -128,6 +128,16 @@ export class UpdateProfileDto {
   homeAddressMapLink?: string | null;
 
   @IsOptional()
+  @Type(() => Number)
+  @IsLatitude()
+  homeLatitude?: number | null;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsLongitude()
+  homeLongitude?: number | null;
+
+  @IsOptional()
   @IsUrl({ require_protocol: true, protocols: ['http', 'https'], require_tld: false })
   @MaxLength(2048)
   profileImageUrl?: string | null;

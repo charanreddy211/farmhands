@@ -1022,7 +1022,7 @@ function ShiftOption({ label, detail, selected, disabled, onPress }: {
 }
 
 const styles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: colors.screenTop },
+  page: { flex: 1, backgroundColor: 'transparent' },
   content: { width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: 20, paddingTop: 22, paddingBottom: 24 },
   profileContent: { maxWidth: 480, paddingHorizontal: 16, paddingTop: 7, paddingBottom: 20 },
   profileHeadingRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },

@@ -12,7 +12,6 @@ import {
   PlusJakartaSans_700Bold,
   PlusJakartaSans_800ExtraBold,
 } from '@expo-google-fonts/plus-jakarta-sans';
-import NewRequestScreen from './components/NewRequestScreen';
 import FindWorkersScreen from './components/FindWorkersScreen';
 import LabourExperienceScreen from './components/LabourExperienceScreen';
 import LabourRequestsScreen from './components/LabourRequestsScreen';
@@ -27,12 +26,11 @@ import BrandLogo from './components/BrandLogo';
 import Text from './components/AppText';
 import AppTextInput from './components/AppTextInput';
 import { fetchProfile, FarmLocation, UserProfile } from './api/profile';
-import { API_URL, createRequest, fetchRequests, LabourRequest } from './api/requests';
-import { fetchFarmerAlerts, type FarmerAlert, type WorkerProfile } from './api/workers';
-import { colors } from './theme';
+import { API_URL } from './api/requests';
+import { fetchFarmerAlerts, type FarmerAlert } from './api/workers';
+import { colors, screenBackgroundGradient } from './theme';
 
-type Tab = 'home' | 'post';
-type NetworkTab = 'requests' | 'find' | 'bookings' | 'alerts' | 'workers';
+type NetworkTab = 'find' | 'bookings' | 'alerts' | 'workers';
 type StoredSession = { userId: string; phone: string; expiresAt: number };
 
 const SESSION_STORAGE_KEY = 'farmhands.session';
@@ -51,20 +49,14 @@ export default function App() {
     PlusJakartaSans_700Bold,
     PlusJakartaSans_800ExtraBold,
   });
-  const [tab, setTab] = useState<Tab>('home');
   const [networkTab, setNetworkTab] = useState<NetworkTab>('find');
   const networkHistory = useRef<NetworkTab[]>([]);
-  const [requests, setRequests] = useState<LabourRequest[]>([]);
   const [farmerAlertCount, setFarmerAlertCount] = useState(0);
   const [farmerAlertError, setFarmerAlertError] = useState('');
   const [farmerAlertReadError, setFarmerAlertReadError] = useState('');
   const [farmerAlertSeenAt, setFarmerAlertSeenAt] = useState<{ userId: string; timestamp: number } | null>(null);
-  const [selectedWorkers, setSelectedWorkers] = useState<WorkerProfile[]>([]);
   const [initialWorkerDates, setInitialWorkerDates] = useState<{ from: string; to: string } | null>(null);
   const [initialBookingBucket, setInitialBookingBucket] = useState<'upcoming' | 'pending' | 'past'>('upcoming');
-  const [requestContext, setRequestContext] = useState<{ from: string; to: string; peopleNeeded: number } | null>(null);
-  const [requestsLoading, setRequestsLoading] = useState(false);
-  const [requestsError, setRequestsError] = useState('');
   const [phone, setPhone] = useState('');
   const [otp, setOtp] = useState('');
   const otpRefs = useRef<Array<NativeTextInput | null>>([]);
@@ -84,12 +76,11 @@ export default function App() {
   const [authLoading, setAuthLoading] = useState(false);
   const { width } = useWindowDimensions();
   const isWide = width >= 800;
-  const isNewWorkerSearch = tab === 'home' && networkTab === 'find' && !profileOpen;
-  const isNewRequest = tab === 'post' && !profileOpen;
-  const isBookingsScreen = tab === 'home' && networkTab === 'bookings' && !profileOpen;
+  const isNewWorkerSearch = networkTab === 'find' && !profileOpen;
+  const isBookingsScreen = networkTab === 'bookings' && !profileOpen;
   const isFarmer = Boolean(profile?.roles.includes('farmer'));
-  const isFullScreenFlow = isNewWorkerSearch || isNewRequest || isBookingsScreen
-    || (tab === 'home' && (networkTab === 'alerts' || networkTab === 'workers') && !profileOpen);
+  const isFullScreenFlow = isNewWorkerSearch || isBookingsScreen
+    || ((networkTab === 'alerts' || networkTab === 'workers') && !profileOpen);
 
   function navigateNetworkTab(nextTab: NetworkTab, rememberCurrent = true) {
     if (nextTab === networkTab) return;
@@ -220,18 +211,6 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!userPhone) return;
-    let active = true;
-    setRequestsLoading(true);
-    setRequestsError('');
-    fetchRequests()
-      .then((data) => { if (active) setRequests(data); })
-      .catch(() => { if (active) setRequestsError('Could not load requests. Check that the backend is running.'); })
-      .finally(() => { if (active) setRequestsLoading(false); });
-    return () => { active = false; };
-  }, [userPhone, tab]);
-
-  useEffect(() => {
     if (!userId) {
       setProfile(null);
       setProfileError('');
@@ -272,12 +251,6 @@ export default function App() {
       .finally(() => { if (active) setProfileLoading(false); });
     return () => { active = false; };
   }, [userId, profileLoadAttempt]);
-
-  async function publishRequest(input: Parameters<typeof createRequest>[0]) {
-    const createdRequest = await createRequest(input);
-    setRequests((current) => [createdRequest, ...current]);
-    return createdRequest;
-  }
 
   async function requestOtp() {
     if (!phone.trim()) return;
@@ -346,10 +319,7 @@ export default function App() {
     <SafeAreaView style={styles.safe}>
       <StatusBar style="dark" backgroundColor="#FFFFFF" translucent={false} />
       <LinearGradient
-        colors={[colors.screenTop, colors.primarySoft, colors.background]}
-        locations={[0, 0.28, 0.64]}
-        start={{ x: 0.72, y: 0 }}
-        end={{ x: 0.38, y: 1 }}
+        {...screenBackgroundGradient}
         style={StyleSheet.absoluteFill}
         pointerEvents="none"
       />
@@ -381,6 +351,7 @@ export default function App() {
       </ScrollView> : profileLoading ? <FullScreenLoader
         title="Loading your profile…"
         subtitle="Getting your Farmhands account ready."
+        statusLabel="Farmhands is getting things ready"
         slowTitle="Waking up the server, one moment…"
         slowSubtitle="The first connection can take up to a minute."
       /> : profileError ? <View style={authStyles.restoringSession}><Text style={styles.authError}>{profileError}</Text><Pressable style={authStyles.publishButton} onPress={() => setProfileLoadAttempt((attempt) => attempt + 1)} accessibilityRole="button"><Text style={authStyles.publishText}>Retry</Text></Pressable><Pressable style={authStyles.publishButton} onPress={() => { void signOut(); }} accessibilityRole="button"><Text style={authStyles.publishText}>Sign in again</Text></Pressable></View> : profile && (profile.roles.length === 0 || (profile.roles.includes('farmer') && !profile.onboardingComplete)) && userId ? <OnboardingScreen
@@ -413,7 +384,6 @@ export default function App() {
             style={styles.brandRow}
             onPress={() => {
               setProfileOpen(false);
-              setTab('home');
               resetNetworkTab('find');
             }}
             accessibilityRole="button"
@@ -444,32 +414,27 @@ export default function App() {
             navigateNetworkTab('workers');
           }}
         /> : <>
-          {tab === 'home' && !isFullScreenFlow && <View style={networkTabStyles.networkTabs} accessibilityRole="tablist">
-            <Pressable style={[networkTabStyles.networkTab, networkTab === 'find' && networkTabStyles.networkTabActive]} onPress={() => resetNetworkTab('find')} accessibilityRole="tab" accessibilityState={{ selected: networkTab === 'find' }}>
-              <Text style={[networkTabStyles.networkTabLabel, networkTab === 'find' && networkTabStyles.networkTabLabelActive]}>Find workers</Text>
-            </Pressable>
-            <Pressable style={[networkTabStyles.networkTab, networkTab === 'requests' && networkTabStyles.networkTabActive]} onPress={() => resetNetworkTab('requests')} accessibilityRole="tab" accessibilityState={{ selected: networkTab === 'requests' }}>
-              <Text style={[networkTabStyles.networkTabLabel, networkTab === 'requests' && networkTabStyles.networkTabLabelActive]}>Farmer requests</Text>
-            </Pressable>
-          </View>}
-          {tab === 'home' && networkTab === 'find' && <FindWorkersScreen
+          {networkTab === 'find' && <FindWorkersScreen
             farmerId={userId ?? ''}
             farms={profile?.farms ?? []}
+            homeLocation={{
+              address: profile?.homeAddress ?? '',
+              latitude: profile?.homeLatitude ?? null,
+              longitude: profile?.homeLongitude ?? null,
+            }}
             onFarmsChange={(farms: FarmLocation[]) => setProfile((current) => current ? { ...current, farms } : current)}
             alertCount={farmerAlertCount}
             alertCountError={farmerAlertError || farmerAlertReadError}
-            initialSelectedWorkers={selectedWorkers}
-            onPostRequest={(workers, details) => { setSelectedWorkers(workers); setRequestContext(details); setTab('post'); }}
             onOpenProfile={() => setProfileOpen(true)}
-            onOpenBookings={() => {
-              setInitialBookingBucket('upcoming');
+            onOpenBookings={(bucket = 'upcoming') => {
+              setInitialBookingBucket(bucket);
               navigateNetworkTab('bookings');
             }}
             onOpenAlerts={() => navigateNetworkTab('alerts')}
             onOpenSavedWorkers={() => navigateNetworkTab('workers')}
             initialSearchDates={initialWorkerDates}
           />}
-          {tab === 'home' && networkTab === 'bookings' && userId && <BookingsScreen
+          {networkTab === 'bookings' && userId && <BookingsScreen
             farmerId={userId}
             alertCount={farmerAlertCount}
             alertCountError={farmerAlertError || farmerAlertReadError}
@@ -479,7 +444,7 @@ export default function App() {
             onOpenAlerts={() => navigateNetworkTab('alerts')}
             onOpenProfile={() => setProfileOpen(true)}
           />}
-          {tab === 'home' && networkTab === 'alerts' && userId && farmerAlertSeenAt?.userId === userId && <AlertsScreen
+          {networkTab === 'alerts' && userId && farmerAlertSeenAt?.userId === userId && <AlertsScreen
             farmerId={userId}
             onAlertsViewed={markFarmerAlertsSeen}
             onBack={() => goBackNetworkTab()}
@@ -493,87 +458,15 @@ export default function App() {
             }}
             onOpenProfile={() => setProfileOpen(true)}
           />}
-          {tab === 'home' && networkTab === 'workers' && userId && <MyWorkersScreen
+          {networkTab === 'workers' && userId && <MyWorkersScreen
             farmerId={userId}
             onBack={() => goBackNetworkTab()}
-            onBookAgain={(worker) => {
-              const today = new Date();
-              const day = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-              setInitialWorkerDates({ from: day, to: day });
-              setSelectedWorkers([worker]);
-              setRequestContext({ from: day, to: day, peopleNeeded: 1 });
-              resetNetworkTab('find');
-            }}
-          />}
-          {tab === 'home' && networkTab === 'requests' && <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-            <View style={networkStyles.sectionHeader}><Text style={networkStyles.sectionTitle}>Open farmer requests</Text><View style={networkStyles.activeCount}><Text style={networkStyles.activeCountText}>{requests.length} ACTIVE</Text></View></View>
-            {!!requestsError && <Text style={styles.authError}>{requestsError}</Text>}
-            {!requestsLoading && !requestsError && requests.length === 0 && <Text style={styles.sectionMeta}>No requests yet. Post the first one when a crew is needed.</Text>}
-            {requests.map((request) => <RequestCard key={request.id} request={request} />)}
-          </ScrollView>}
-          {tab === 'post' && profile && <NewRequestScreen
-            farmerId={profile.id}
-            profile={profile}
-            selectedWorkers={selectedWorkers}
-            initialDates={requestContext}
-            initialPeopleNeeded={requestContext?.peopleNeeded ?? 1}
-            onPublish={publishRequest}
-            onViewRequests={() => { setSelectedWorkers([]); setRequestContext(null); resetNetworkTab('requests'); setTab('home'); }}
-            onBackToSearch={() => { resetNetworkTab('find'); setTab('home'); }}
           />}
         </>}
-
-        {!profileOpen && !isFullScreenFlow && <View style={fixedActionStyles.footer}>
-          {tab === 'home' ? <Pressable style={fixedActionStyles.cta} onPress={() => setTab('post')} accessibilityRole="button">
-            <View style={fixedActionStyles.plus}><Icon name="add" size={22} color="#2563EB" /></View>
-            <View style={fixedActionStyles.ctaCopy}><Text style={fixedActionStyles.ctaTitle}>Post a new request</Text><Text style={fixedActionStyles.ctaSubtitle}>Find nearby farmhands</Text></View>
-            <View style={fixedActionStyles.arrow}><Icon name="arrow-forward" size={19} color="#2563EB" /></View>
-          </Pressable> : <Pressable style={fixedActionStyles.backButton} onPress={() => setTab('home')} accessibilityRole="button"><Icon name="arrow-back" size={18} color="#2563EB" /><Text style={fixedActionStyles.backText}>Back to local network</Text></Pressable>}
-        </View>}
       </View>}
     </SafeAreaView>
   );
 }
-
-function RequestCard({ request }: { request: LabourRequest }) {
-  const formatDate = (value: string) => new Date(`${value}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
-  const dates = `${formatDate(request.startDate)} - ${formatDate(request.endDate)}`;
-  return <View style={networkStyles.requestCard}>
-    <View style={networkStyles.requestTop}>
-      {request.imageUrl
-        ? <Image source={{ uri: request.imageUrl }} style={networkStyles.cropPhoto} />
-        : <View style={networkStyles.cropMark}><Icon name="leaf-outline" size={17} color="#2563EB" /></View>}
-      <View style={networkStyles.requestTitle}><Text style={networkStyles.cardTitle} numberOfLines={1}>{request.title}</Text><Text style={networkStyles.cardMeta} numberOfLines={1}>{request.area}</Text></View>
-      <View style={networkStyles.openBadge}><Text style={networkStyles.openText}>{request.status.toUpperCase()}</Text></View>
-    </View>
-    <View style={networkStyles.requestBottom}>
-      <View style={networkStyles.detail}><Icon name="calendar-outline" size={12} color="#64748B" /><Text style={networkStyles.detailText}>{dates}</Text></View>
-      <View style={networkStyles.detail}><Icon name="people-outline" size={12} color="#64748B" /><Text style={networkStyles.detailText}>{request.peopleNeeded} people</Text></View>
-      <Text style={networkStyles.detailStrong}>₹{request.payPerDay} / day</Text>
-      <View style={networkStyles.requestArrow}><Icon name="arrow-forward" size={13} color="#2563EB" /></View>
-    </View>
-  </View>;
-}
-
-const networkTabStyles = StyleSheet.create({
-  networkTabs: { flexDirection: 'row', backgroundColor: '#EFF6FF', borderRadius: 22, padding: 4, gap: 4, marginHorizontal: 20, marginTop: 12, marginBottom: 4 },
-  networkTab: { flex: 1, minHeight: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 6, paddingHorizontal: 8 },
-  networkTabActive: { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 19 },
-  networkTabLabel: { color: '#667892', fontSize: 14, fontWeight: '700' },
-  networkTabLabelActive: { color: '#2563EB' },
-});
-
-const fixedActionStyles = StyleSheet.create({
-  footer: { backgroundColor: '#FFFFFF', paddingHorizontal: 18, paddingTop: 8, paddingBottom: 12, borderTopWidth: 1, borderTopColor: '#E2E8F0' },
-  cta: { height: 58, borderRadius: 29, backgroundColor: '#2563EB', flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, gap: 10 },
-  plus: { width: 42, height: 42, borderRadius: 21, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
-  ctaCopy: { flex: 1 },
-  ctaTitle: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
-  ctaSubtitle: { color: '#EFF6FF', fontSize: 10, marginTop: 2 },
-  arrow: { width: 42, height: 42, borderRadius: 21, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
-  backButton: { height: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-  backText: { color: '#0F172A', fontSize: 14, fontWeight: '700' },
-});
 
 const authStyles = StyleSheet.create({
   authScroll: { flex: 1, backgroundColor: 'transparent' },
@@ -601,31 +494,6 @@ const authStyles = StyleSheet.create({
   publishButton: { minHeight: 66, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, backgroundColor: '#2563EB', borderRadius: 34, paddingHorizontal: 18 },
   publishText: { color: '#FFFFFF', fontSize: 18, fontWeight: '800' },
   disabled: { opacity: 0.65 },
-});
-
-const networkStyles = StyleSheet.create({
-  greeting: { marginBottom: 18 },
-  heading: { color: '#0F172A', fontSize: 29, lineHeight: 35, fontWeight: '800' },
-  subheading: { color: '#64748B', fontSize: 14, lineHeight: 20, marginTop: 5 },
-  sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 9, marginTop: 0 },
-  sectionTitle: { color: '#0F172A', fontSize: 17, fontWeight: '800' },
-  sectionMeta: { color: '#64748B', fontSize: 12, marginTop: 4 },
-  activeCount: { backgroundColor: '#EFF6FF', borderRadius: 14, paddingHorizontal: 10, paddingVertical: 6 },
-  activeCountText: { color: '#2563EB', fontSize: 10, fontWeight: '800' },
-  requestCard: { backgroundColor: '#FFFFFF', borderRadius: 22, paddingHorizontal: 16, paddingTop: 15, paddingBottom: 13, marginBottom: 12, borderWidth: 1, borderColor: '#E2E8F0', shadowColor: '#213653', shadowOpacity: 0.05, shadowRadius: 9, shadowOffset: { width: 0, height: 3 }, elevation: 1 },
-  requestTop: { flexDirection: 'row', alignItems: 'center', minHeight: 35 },
-  cropMark: { width: 42, height: 42, borderRadius: 21, backgroundColor: '#EFF6FF', alignItems: 'center', justifyContent: 'center', marginRight: 11 },
-  cropPhoto: { width: 48, height: 44, borderRadius: 15, backgroundColor: '#EFF6FF', marginRight: 11 },
-  requestTitle: { flex: 1, minWidth: 0 },
-  cardTitle: { color: '#0F172A', fontSize: 15, fontWeight: '800' },
-  cardMeta: { color: '#64748B', fontSize: 12, marginTop: 4 },
-  openBadge: { backgroundColor: '#ECFDF5', borderRadius: 12, paddingVertical: 5, paddingHorizontal: 8, marginLeft: 5 },
-  openText: { color: '#047857', fontSize: 9, fontWeight: '800' },
-  requestBottom: { flexDirection: 'row', alignItems: 'center', borderTopWidth: 1, borderTopColor: '#E2E8F0', marginTop: 12, paddingTop: 11, gap: 10 },
-  detail: { flexDirection: 'row', alignItems: 'center', gap: 3, flexShrink: 1 },
-  detailText: { color: '#64748B', fontSize: 11 },
-  detailStrong: { color: '#0F172A', fontSize: 11, fontWeight: '800', marginLeft: 'auto' },
-  requestArrow: { width: 34, height: 34, borderRadius: 17, backgroundColor: '#EFF6FF', alignItems: 'center', justifyContent: 'center' },
 });
 
 const styles = StyleSheet.create({

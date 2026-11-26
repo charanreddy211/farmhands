@@ -1,11 +1,12 @@
 import { useEffect, useRef } from 'react';
-import { Animated, Easing, StyleSheet, View } from 'react-native';
+import { Animated, Easing, Platform, StyleSheet, View } from 'react-native';
 import Svg, { Circle, Defs, LinearGradient, Line, Path, Stop } from 'react-native-svg';
 import Text from './AppText';
 
 type Props = {
   title?: string;
   subtitle?: string;
+  statusLabel?: string;
   slowTitle?: string;
   slowSubtitle?: string;
 };
@@ -14,10 +15,12 @@ const AnimatedView = Animated.View;
 
 export default function FullScreenLoader({
   title = 'Finding nearby farmhands…',
-  subtitle = 'Checking availability around your farm.',
+  subtitle = 'Checking availability across 25 km & syncing seasonal crop skills',
+  statusLabel = 'AI Dispatch Active',
   slowTitle,
   slowSubtitle = 'The first connection can take up to a minute.',
 }: Props) {
+  const usesNativeDriver = Platform.OS !== 'web';
   const ringRotation = useRef(new Animated.Value(0)).current;
   const pulse = useRef(new Animated.Value(0)).current;
   const dotAnimations = useRef([new Animated.Value(0), new Animated.Value(0), new Animated.Value(0)]).current;
@@ -28,22 +31,22 @@ export default function FullScreenLoader({
       toValue: 1,
       duration: 2600,
       easing: Easing.linear,
-      useNativeDriver: true,
+      useNativeDriver: usesNativeDriver,
     }));
     const pulseAnimation = Animated.loop(Animated.sequence([
-      Animated.timing(pulse, { toValue: 1, duration: 1100, useNativeDriver: true }),
-      Animated.timing(pulse, { toValue: 0, duration: 1100, useNativeDriver: true }),
+      Animated.timing(pulse, { toValue: 1, duration: 1100, useNativeDriver: usesNativeDriver }),
+      Animated.timing(pulse, { toValue: 0, duration: 1100, useNativeDriver: usesNativeDriver }),
     ]));
     const dotAnimationsLoop = Animated.loop(Animated.stagger(180, dotAnimations.map((dot) => Animated.sequence([
-      Animated.timing(dot, { toValue: 1, duration: 300, useNativeDriver: true }),
-      Animated.timing(dot, { toValue: 0, duration: 450, useNativeDriver: true }),
+      Animated.timing(dot, { toValue: 1, duration: 300, useNativeDriver: usesNativeDriver }),
+      Animated.timing(dot, { toValue: 0, duration: 450, useNativeDriver: usesNativeDriver }),
     ]))));
     ringAnimation.start();
     pulseAnimation.start();
     dotAnimationsLoop.start();
 
     const slowTimer = slowTitle ? setTimeout(() => {
-      Animated.timing(showingSlowMessage, { toValue: 1, duration: 220, useNativeDriver: true }).start();
+      Animated.timing(showingSlowMessage, { toValue: 1, duration: 220, useNativeDriver: usesNativeDriver }).start();
     }, 2500) : null;
 
     return () => {
@@ -98,7 +101,7 @@ export default function FullScreenLoader({
       <View style={styles.copy}>
         <View style={styles.statusPill}>
           <AnimatedView style={[styles.statusDot, { opacity: glowOpacity }]} />
-          <Text style={styles.statusText}>Farmhands is getting things ready</Text>
+          <Text style={styles.statusText}>{statusLabel}</Text>
         </View>
         <View style={styles.titleArea}>
           <AnimatedView style={[styles.messageLayer, { opacity: primaryTitleOpacity }]}>
@@ -125,7 +128,7 @@ export default function FullScreenLoader({
 }
 
 const styles = StyleSheet.create({
-  page: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, backgroundColor: '#FFFFFF' },
+  page: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, backgroundColor: 'transparent' },
   content: { width: '100%', maxWidth: 420, alignItems: 'center', justifyContent: 'center', gap: 42 },
   illustration: { width: 160, height: 160, alignItems: 'center', justifyContent: 'center' },
   glow: { position: 'absolute', width: 138, height: 138, borderRadius: 70, backgroundColor: '#60A5FA', shadowColor: '#3B82F6', shadowOpacity: 0.38, shadowRadius: 26, shadowOffset: { width: 0, height: 0 }, elevation: 5 },

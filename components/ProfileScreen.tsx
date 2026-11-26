@@ -99,6 +99,8 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
       email: profile.email,
       homeAddress: profile.homeAddress,
       homeAddressMapLink: profile.homeAddressMapLink,
+      homeLatitude: profile.homeLatitude,
+      homeLongitude: profile.homeLongitude,
       profileImageUrl: profile.profileImageUrl,
       roles: [...profile.roles],
       preferredLanguage: profile.preferredLanguage,
@@ -294,6 +296,8 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
             ...draft,
             homeAddress,
             homeAddressMapLink: null,
+            homeLatitude: null,
+            homeLongitude: null,
             farms: draft.farms.map((farm, index) => index === 0
               ? { ...farm, address: homeAddress, mapLink: null, latitude: null, longitude: null }
               : farm),
@@ -304,6 +308,8 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
               ...draft,
               homeAddress,
               homeAddressMapLink: place.mapLink,
+              homeLatitude: place.latitude,
+              homeLongitude: place.longitude,
               farms: draft.farms.map((farm, index) => index === 0
                 ? {
                   ...farm,
@@ -315,7 +321,9 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
                 : farm),
             });
           }}
-          hint={draft.homeAddressMapLink ? 'Location selected.' : 'Search and select your location.'}
+          hint={draft.homeLatitude !== null && draft.homeLongitude !== null
+            ? 'Location selected.'
+            : 'Search and select your location.'}
         />
         <Field label="Email" value={draft.email ?? ''} onChangeText={(email) => setDraft({ ...draft, email })} keyboardType="email-address" autoCapitalize="none" />
         <Text style={styles.fieldLabel}>I am a</Text>
@@ -558,7 +566,7 @@ function FarmBanner({ name, address }: { name: string; address: string }) {
 }
 
 const styles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: colors.screenTop },
+  page: { flex: 1, backgroundColor: 'transparent' },
   content: { width: '100%', maxWidth: 480, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 8, paddingBottom: 28 },
   headingRow: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 },
   heading: { flex: 1, color: colors.text, fontSize: 15, fontWeight: '700', textAlign: 'center' },

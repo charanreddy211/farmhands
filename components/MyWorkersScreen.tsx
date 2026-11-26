@@ -8,14 +8,13 @@ import { colors } from '../theme';
 type Props = {
   farmerId: string;
   onBack: () => void;
-  onBookAgain: (worker: SavedWorkerProfile) => void;
 };
 
 function dateLabel(value: string): string {
   return new Date(`${value.slice(0, 10)}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 }
 
-export default function MyWorkersScreen({ farmerId, onBack, onBookAgain }: Props) {
+export default function MyWorkersScreen({ farmerId, onBack }: Props) {
   const [freeTodayOnly, setFreeTodayOnly] = useState(false);
   const [workers, setWorkers] = useState<SavedWorkerProfile[]>([]);
   const [loading, setLoading] = useState(true);
@@ -118,13 +117,9 @@ export default function MyWorkersScreen({ farmerId, onBack, onBookAgain }: Props
               />}
             </View>}
           </View>
-          {worker.available
-            ? <Pressable style={styles.actionButton} onPress={() => onBookAgain(worker)} accessibilityRole="button" accessibilityLabel={`Book ${worker.name} again`}>
-              <Text style={styles.actionText}>Book again</Text>
-            </Pressable>
-            : !worker.saved && <Pressable style={styles.actionButton} onPress={() => { void toggleAvailabilityAlert(worker); }} accessibilityRole="button">
-              <Text style={styles.actionText}>Notify me</Text>
-            </Pressable>}
+          {!worker.available && !worker.saved && <Pressable style={styles.actionButton} onPress={() => { void toggleAvailabilityAlert(worker); }} accessibilityRole="button">
+            <Text style={styles.actionText}>Notify me</Text>
+          </Pressable>}
         </View>)}
       <Text style={styles.footerNote}>Saved profiles and alert preferences are stored in your account. Push and SMS delivery is not enabled yet.</Text>
     </ScrollView>

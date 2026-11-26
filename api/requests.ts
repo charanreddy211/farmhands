@@ -1,6 +1,3 @@
-import { Platform } from 'react-native';
-import type { ImagePickerAsset } from 'expo-image-picker';
-
 export type CreateRequestInput = {
   title: string;
   workType: string;
@@ -16,6 +13,15 @@ export type CreateRequestInput = {
   imageUrl?: string | null;
 };
 
+export async function createRequest(input: CreateRequestInput): Promise<LabourRequest> {
+  const response = await fetch(`${API_URL}/requests`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  return readResponse<LabourRequest>(response);
+}
+
 export type LabourRequest = CreateRequestInput & {
   id: string;
   status: 'open' | 'filled' | 'closed' | 'expired';
@@ -24,12 +30,6 @@ export type LabourRequest = CreateRequestInput & {
   imageUrl: string | null;
   farmerId: string | null;
   workerIds: string[];
-};
-
-export type RequestOptions = {
-  workTypes: string[];
-  crops: string[];
-  farms: Array<{ id: string; name: string; address: string; crop: string }>;
 };
 
 export type WorkerRequestBucket = 'new' | 'accepted' | 'past';
@@ -85,25 +85,6 @@ async function readResponse<T>(response: Response): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-export async function fetchRequests(): Promise<LabourRequest[]> {
-  const response = await fetch(`${API_URL}/requests`);
-  return readResponse<LabourRequest[]>(response);
-}
-
-export async function fetchRequestOptions(farmerId: string): Promise<RequestOptions> {
-  const response = await fetch(`${API_URL}/requests/options?farmerId=${encodeURIComponent(farmerId)}`);
-  return readResponse<RequestOptions>(response);
-}
-
-export async function createRequest(input: CreateRequestInput): Promise<LabourRequest> {
-  const response = await fetch(`${API_URL}/requests`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
-  });
-  return readResponse<LabourRequest>(response);
-}
-
 export async function fetchWorkerRequests(workerId: string, bucket: WorkerRequestBucket): Promise<WorkerRequest[]> {
   const response = await fetch(
     `${API_URL}/requests/worker/${encodeURIComponent(workerId)}?bucket=${bucket}`,
@@ -129,7 +110,11 @@ export async function fetchBookings(userId: string, role: 'farmer' | 'labour', b
   const response = await fetch(
     `${API_URL}/requests/bookings/${encodeURIComponent(userId)}?role=${role}&bucket=${bucket}`,
   );
-  return readResponse<BookingListItem[]>(response);
+  const bookings = await readResponse<BookingListItem[]>(response);
+  if (!Array.isArray(bookings)) {
+    throw new Error('Bookings response was invalid. Please refresh and try again.');
+  }
+  return bookings;
 }
 
 export async function fetchBookingDetails(requestId: string, workerId: string, userId: string): Promise<BookingDetails> {
@@ -167,31 +152,4 @@ export async function cancelRequest(
     body: JSON.stringify({ userId, reason }),
   });
   await readResponse<{ requestId: string; status: string }>(response);
-}
-
-export async function repeatRequest(requestId: string, farmerId: string, workerId: string): Promise<LabourRequest> {
-  const response = await fetch(`${API_URL}/requests/${encodeURIComponent(requestId)}/repeat`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ farmerId, workerId }),
-  });
-  return readResponse<LabourRequest>(response);
-}
-
-export async function uploadRequestImage(asset: ImagePickerAsset): Promise<string> {
-  const formData = new FormData();
-  if (Platform.OS === 'web') {
-    const image = await fetch(asset.uri).then((response) => response.blob());
-    formData.append('file', image, asset.fileName ?? 'request-image.jpg');
-  } else {
-    formData.append('file', {
-      uri: asset.uri,
-      name: asset.fileName ?? 'request-image.jpg',
-      type: asset.mimeType ?? 'image/jpeg',
-    } as unknown as Blob);
-  }
-
-  const response = await fetch(`${API_URL}/requests/image`, { method: 'POST', body: formData });
-  const result = await readResponse<{ url: string }>(response);
-  return new URL(result.url, API_URL).toString();
 }

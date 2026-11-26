@@ -1,25 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ActivityIndicator, Animated, Easing, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Animated, Easing, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import Text from './AppText';
 import AppTextInput from './AppTextInput';
+import FullScreenLoader from './FullScreenLoader';
 import { Ionicons } from '@expo/vector-icons';
 import PlaceAutocompleteField from './PlaceAutocompleteField';
 import { FarmLocation, updateProfile } from '../api/profile';
-import { PlaceDetails } from '../api/places';
+import WorkRequestForm from './WorkRequestForm';
+import { autocompletePlaces, fetchPlaceDetails, PlaceDetails } from '../api/places';
 import { fetchWorkers, saveWorkerSearchAlert, WorkerProfile, WorkerSearchParams, WorkerSearchResponse } from '../api/workers';
 import { colors } from '../theme';
 
 type Props = {
   farmerId: string;
   farms: FarmLocation[];
+  homeLocation: { address: string; latitude: number | null; longitude: number | null };
   onFarmsChange: (farms: FarmLocation[]) => void;
   alertCount: number;
   alertCountError: string;
-  initialSelectedWorkers: WorkerProfile[];
-  onPostRequest: (workers: WorkerProfile[], requestDetails: { from: string; to: string; peopleNeeded: number }) => void;
   onOpenProfile: () => void;
-  onOpenBookings: () => void;
+  onOpenBookings: (bucket?: 'upcoming' | 'pending' | 'past') => void;
   onOpenAlerts: () => void;
   onOpenSavedWorkers: () => void;
   initialSearchDates?: { from: string; to: string } | null;
@@ -27,6 +28,7 @@ type Props = {
 
 const DISTANCE_RANGES = [3, 5, 7, 10, 15, 20] as const;
 const QUICK_DISTANCE_RANGES = [3, 5] as const;
+const DEFAULT_DISTANCE = 10;
 const DISTANCE_PREFERENCE_KEY = 'farmhands.worker-distance';
 
 type LocatedFarm = FarmLocation & { latitude: number; longitude: number };
@@ -41,6 +43,19 @@ function Icon({ name, size = 20, color = colors.text }: { name: keyof typeof Ion
 
 function dateKey(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function canSearchSameDay(now: Date): boolean {
+  const hour = Number(new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    hourCycle: 'h23',
+  }).format(now));
+  return hour < 7;
+}
+
+function normalizeAddress(value: string): string {
+  return value.trim().toLocaleLowerCase().replace(/[.,]/g, '').replace(/\s+/g, ' ');
 }
 
 function dateFromKey(value: string): Date {
@@ -103,42 +118,55 @@ function makeSearchParams(input: {
 export default function FindWorkersScreen({
   farmerId,
   farms,
+  homeLocation,
   onFarmsChange,
   alertCount,
   alertCountError,
-  initialSelectedWorkers,
-  onPostRequest,
   onOpenProfile,
   onOpenBookings,
   onOpenAlerts,
   onOpenSavedWorkers,
   initialSearchDates,
 }: Props) {
-  const today = dateKey(new Date());
+  const now = new Date();
+  const today = dateKey(now);
+  const sameDaySearchAvailable = canSearchSameDay(now);
+  const tomorrowDate = dateFromKey(today);
+  tomorrowDate.setDate(tomorrowDate.getDate() + 1);
+  const tomorrow = dateKey(tomorrowDate);
+  const defaultDate = initialSearchDates?.from ?? (sameDaySearchAvailable ? today : tomorrow);
   const firstLocatedFarm = farms.find(hasFarmCoordinates);
-  const [from, setFrom] = useState(initialSearchDates?.from ?? today);
-  const [to, setTo] = useState(initialSearchDates?.to ?? today);
+  const homeLocationCoordinates = typeof homeLocation.latitude === 'number' && typeof homeLocation.longitude === 'number'
+    ? { latitude: homeLocation.latitude, longitude: homeLocation.longitude }
+    : null;
+  const initialLocation = homeLocationCoordinates
+    ?? (firstLocatedFarm
+      ? { latitude: firstLocatedFarm.latitude, longitude: firstLocatedFarm.longitude }
+      : null);
+  const [from, setFrom] = useState(defaultDate);
+  const [to, setTo] = useState(initialSearchDates?.to ?? defaultDate);
   const [calendarMonth, setCalendarMonth] = useState(() => {
-    const date = initialSearchDates ? dateFromKey(initialSearchDates.from) : new Date();
+    const date = dateFromKey(defaultDate);
     return new Date(date.getFullYear(), date.getMonth(), 1);
   });
   const [pickingDates, setPickingDates] = useState(false);
   const [selectingEndDate, setSelectingEndDate] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [moreDistancesOpen, setMoreDistancesOpen] = useState(false);
-  const [distance, setDistance] = useState<typeof DISTANCE_RANGES[number]>(5);
+  const [distance, setDistance] = useState<typeof DISTANCE_RANGES[number]>(DEFAULT_DISTANCE);
   const [distanceReady, setDistanceReady] = useState(false);
   const [rating, setRating] = useState<number | null>(null);
   const [skill, setSkill] = useState<string | null>(null);
   const [workedWithMe, setWorkedWithMe] = useState(false);
   const [query, setQuery] = useState('');
-  const [location, setLocation] = useState<{ latitude: number; longitude: number } | null>(() =>
-    firstLocatedFarm ? { latitude: firstLocatedFarm.latitude, longitude: firstLocatedFarm.longitude } : null);
-  const [originLabel, setOriginLabel] = useState(firstLocatedFarm?.name ?? '');
+  const [location, setLocation] = useState<{ latitude: number; longitude: number } | null>(() => initialLocation);
+  const [originLabel, setOriginLabel] = useState(homeLocation.address || firstLocatedFarm?.name || '');
   const [originQuery, setOriginQuery] = useState('');
   const [editingFarmId, setEditingFarmId] = useState<string | null>(null);
   const [originPickerOpen, setOriginPickerOpen] = useState(false);
   const [originError, setOriginError] = useState('');
+  const [locationResolving, setLocationResolving] = useState(() => !initialLocation && !!homeLocation.address.trim());
+  const [locationError, setLocationError] = useState('');
   const [distanceStorageWarning, setDistanceStorageWarning] = useState('');
   const [result, setResult] = useState<WorkerSearchResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -148,17 +176,116 @@ export default function FindWorkersScreen({
   const [offlineResults, setOfflineResults] = useState(false);
   const [cacheWarning, setCacheWarning] = useState('');
   const [retryAttempt, setRetryAttempt] = useState(0);
-  const [selectedWorkersById, setSelectedWorkersById] = useState<Record<string, WorkerProfile>>(
-    () => Object.fromEntries(initialSelectedWorkers.map((worker) => [worker.id, worker])),
-  );
-  const selectedWorkerIds = Object.keys(selectedWorkersById);
-  const [peopleNeeded, setPeopleNeeded] = useState(() =>
-    Math.max(1, initialSelectedWorkers.reduce((total, worker) => total + (worker.groupSize ?? 1), 0)));
-  const [peopleNeededCustomized, setPeopleNeededCustomized] = useState(false);
+  const [selectedWorkersById, setSelectedWorkersById] = useState<Record<string, WorkerProfile>>({});
   const [selectedWorkerId, setSelectedWorkerId] = useState<string | null>(null);
+  const [workRequestOpen, setWorkRequestOpen] = useState(false);
   const [savingAlert, setSavingAlert] = useState(false);
   const [alertSaved, setAlertSaved] = useState(false);
   const [alertError, setAlertError] = useState('');
+
+  useEffect(() => {
+    if (!sameDaySearchAvailable && from <= today && to >= today) {
+      setFrom(tomorrow);
+      setTo(tomorrow);
+      const nextDate = dateFromKey(tomorrow);
+      setCalendarMonth(new Date(nextDate.getFullYear(), nextDate.getMonth(), 1));
+    }
+  }, [from, sameDaySearchAvailable, to, today, tomorrow]);
+
+  useEffect(() => {
+    if (initialLocation || !homeLocation.address.trim()) return;
+    let active = true;
+    const controller = new AbortController();
+    const cacheKey = `farmhands.profile-location.${farmerId}`;
+    setLocationResolving(true);
+    setLocationError('');
+
+    async function resolveProfileLocation() {
+      const cachedValue = await AsyncStorage.getItem(cacheKey);
+      if (cachedValue) {
+        const cached = JSON.parse(cachedValue) as {
+          address?: string;
+          latitude?: number;
+          longitude?: number;
+        };
+        if (cached.address === homeLocation.address
+          && typeof cached.latitude === 'number'
+          && typeof cached.longitude === 'number'
+          && Number.isFinite(cached.latitude)
+          && Number.isFinite(cached.longitude)
+          && Math.abs(cached.latitude) <= 90
+          && Math.abs(cached.longitude) <= 180) {
+          if (active) {
+            setLocation({ latitude: cached.latitude, longitude: cached.longitude });
+            setOriginLabel(homeLocation.address);
+            setOriginQuery(homeLocation.address);
+          }
+          return;
+        }
+      }
+
+      const addressKey = normalizeAddress(homeLocation.address);
+      if (!addressKey) {
+        throw new Error('The saved profile location does not contain a searchable address.');
+      }
+      const predictions = await autocompletePlaces(homeLocation.address, controller.signal);
+      const prediction = predictions.find((item) => normalizeAddress(item.text) === addressKey)
+        ?? predictions.find((item) => normalizeAddress(item.text).includes(addressKey));
+      if (!prediction) {
+        throw new Error('Could not resolve the saved profile location. Select the location once to continue.');
+      }
+
+      const place = await fetchPlaceDetails(prediction.placeId);
+      if (!Number.isFinite(place.latitude) || Math.abs(place.latitude) > 90
+        || !Number.isFinite(place.longitude) || Math.abs(place.longitude) > 180) {
+        throw new Error('The saved profile location did not return valid coordinates.');
+      }
+      const coordinates = { latitude: place.latitude, longitude: place.longitude };
+      if (active) {
+        setLocation(coordinates);
+        setOriginLabel(homeLocation.address);
+        setOriginQuery(homeLocation.address);
+      }
+      const warnings: string[] = [];
+      try {
+        await AsyncStorage.setItem(cacheKey, JSON.stringify({
+          address: homeLocation.address,
+          ...coordinates,
+        }));
+      } catch (storageError) {
+        warnings.push(storageError instanceof Error
+          ? `The location was found, but could not be saved on this phone: ${storageError.message}`
+          : 'The location was found, but could not be saved on this phone.');
+      }
+      try {
+        await updateProfile(farmerId, {
+          homeLatitude: place.latitude,
+          homeLongitude: place.longitude,
+        });
+      } catch (syncError) {
+        warnings.push(syncError instanceof Error
+          ? `The coordinates could not be synced to your profile: ${syncError.message}`
+          : 'The coordinates could not be synced to your profile.');
+      }
+
+      if (active) setLocationError(warnings.join(' '));
+    }
+
+    void resolveProfileLocation()
+      .catch((resolveError: unknown) => {
+        if (active) setLocationError(resolveError instanceof Error
+          ? resolveError.message
+          : 'Could not resolve the saved profile location.');
+      })
+      .finally(() => {
+        if (active) setLocationResolving(false);
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [farmerId, homeLocation.address, initialLocation]);
 
   useEffect(() => {
     let active = true;
@@ -256,23 +383,6 @@ export default function FindWorkersScreen({
     };
   }, [searchParams, retryAttempt, distanceReady, location]);
 
-  useEffect(() => {
-    if (!result) return;
-    const visibleWorkers = new Map(result.workers.map((worker) => [worker.id, worker]));
-    const bookedWorkerIds = new Set(result.bookedWorkerIds ?? []);
-    setSelectedWorkersById((current) => Object.fromEntries(
-      Object.entries(current)
-        .filter(([id]) => !bookedWorkerIds.has(id) && (!visibleWorkers.has(id) || visibleWorkers.get(id)?.available))
-        .map(([id, worker]) => [id, visibleWorkers.get(id) ?? worker]),
-    ));
-  }, [result]);
-  useEffect(() => {
-    if (peopleNeededCustomized) return;
-    const selectedCapacity = Object.values(selectedWorkersById)
-      .reduce((total, worker) => total + (worker.groupSize ?? 1), 0);
-    setPeopleNeeded(Math.max(1, selectedCapacity));
-  }, [selectedWorkersById, peopleNeededCustomized]);
-
   const calendarDays = useMemo(() => {
     const first = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth(), 1);
     const count = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 0).getDate();
@@ -284,10 +394,13 @@ export default function FindWorkersScreen({
   }, [calendarMonth]);
 
   const selectedWorker = result?.workers.find((worker) => worker.id === selectedWorkerId) ?? null;
+  const selectedWorkerIds = Object.keys(selectedWorkersById);
+  const selectedPeopleCount = Object.values(selectedWorkersById)
+    .reduce((total, worker) => total + (worker.groupSize ?? 1), 0);
+  const availableWorkers = result?.workers.filter((worker) => worker.available) ?? [];
+  const allAvailableWorkersSelected = availableWorkers.length > 0
+    && availableWorkers.every((worker) => Boolean(selectedWorkersById[worker.id]));
   const isRangeAvailable = result !== null && result.availableCount > 0;
-  const selectedCount = selectedWorkerIds.length;
-  const selectedPeopleCount = Object.values(selectedWorkersById).reduce((total, worker) => total + (worker.groupSize ?? 1), 0);
-  const selectedPeopleForRequest = Math.min(peopleNeeded, selectedPeopleCount);
   const availabilityByDate = useMemo(() => {
     if (result?.availabilityByDate) {
       return new Map(result.availabilityByDate.map((availability) => [availability.date, availability]));
@@ -311,9 +424,40 @@ export default function FindWorkersScreen({
   const selectedRangeCount = countForRange(distance);
   const widerRange = DISTANCE_RANGES.find((range) => range > distance && countForRange(range) > selectedRangeCount);
 
-  function updatePeopleNeeded(update: (current: number) => number) {
-    setPeopleNeededCustomized(true);
-    setPeopleNeeded(update);
+  useEffect(() => {
+    if (!result) return;
+    const visibleWorkers = new Map(result.workers.map((worker) => [worker.id, worker]));
+    const bookedWorkerIds = new Set(result.bookedWorkerIds);
+    setSelectedWorkersById((current) => Object.fromEntries(
+      Object.entries(current)
+        .filter(([id]) => !bookedWorkerIds.has(id) && (!visibleWorkers.has(id) || visibleWorkers.get(id)?.available))
+        .map(([id, worker]) => [id, visibleWorkers.get(id) ?? worker]),
+    ));
+  }, [result]);
+
+  function toggleWorker(worker: WorkerProfile) {
+    if (!worker.available || offlineResults || loading) return;
+    setSelectedWorkersById((current) => {
+      if (current[worker.id]) {
+        const next = { ...current };
+        delete next[worker.id];
+        return next;
+      }
+      return { ...current, [worker.id]: worker };
+    });
+  }
+
+  function toggleAllAvailableWorkers() {
+    if (offlineResults || loading || !availableWorkers.length) return;
+    setSelectedWorkersById((current) => {
+      const next = { ...current };
+      if (allAvailableWorkersSelected) {
+        availableWorkers.forEach((worker) => { delete next[worker.id]; });
+      } else {
+        availableWorkers.forEach((worker) => { next[worker.id] = worker; });
+      }
+      return next;
+    });
   }
 
   async function selectDistance(value: typeof DISTANCE_RANGES[number]) {
@@ -329,7 +473,7 @@ export default function FindWorkersScreen({
     }
     if (!location) {
       setOriginPickerOpen(true);
-      setOriginQuery('');
+      setOriginQuery(homeLocation.address);
       setEditingFarmId(null);
       setOriginError('');
     }
@@ -341,6 +485,7 @@ export default function FindWorkersScreen({
       setLocation({ latitude: farm.latitude, longitude: farm.longitude });
       setOriginLabel(farm.name);
       setOriginQuery(farm.name);
+      setLocationError('');
       setEditingFarmId(null);
       setOriginPickerOpen(false);
       return;
@@ -376,6 +521,7 @@ export default function FindWorkersScreen({
     setLocation(coordinates);
     setOriginLabel(selectedLabel);
     setOriginQuery(selectedLabel);
+    setLocationError('');
     setEditingFarmId(null);
     setOriginPickerOpen(false);
     setOriginError('');
@@ -383,7 +529,7 @@ export default function FindWorkersScreen({
 
   function chooseCalendarDate(date: Date) {
     const key = dateKey(date);
-    if (key < today) return;
+    if (key < today || (key === today && !sameDaySearchAvailable)) return;
     if (!selectingEndDate || key < from) {
       setFrom(key);
       setTo(key);
@@ -416,20 +562,8 @@ export default function FindWorkersScreen({
     setAlertSaved(false);
   }
 
-  function toggleWorker(worker: WorkerProfile) {
-    if (!worker.available) return;
-    setSelectedWorkersById((current) => {
-      if (current[worker.id]) {
-        const next = { ...current };
-        delete next[worker.id];
-        return next;
-      }
-      return { ...current, [worker.id]: worker };
-    });
-  }
-
   function resetFilters() {
-    void selectDistance(5);
+    void selectDistance(DEFAULT_DISTANCE);
     setRating(null);
     setSkill(null);
     setWorkedWithMe(false);
@@ -457,6 +591,7 @@ export default function FindWorkersScreen({
   }
 
   function chooseQuickDate(value: string) {
+    if (value === today && !sameDaySearchAvailable) return;
     setFrom(value);
     setTo(value);
     const date = dateFromKey(value);
@@ -466,10 +601,15 @@ export default function FindWorkersScreen({
   }
 
   const monthTitle = calendarMonth.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
-  const tomorrowDate = dateFromKey(today);
-  tomorrowDate.setDate(tomorrowDate.getDate() + 1);
-  const tomorrow = dateKey(tomorrowDate);
-
+  if (!location && locationResolving) {
+    return <FullScreenLoader
+      title="Using your saved farm location…"
+      subtitle="Preparing nearby labourers around the address in your profile."
+      statusLabel="Profile location"
+      slowTitle="Still checking your saved address"
+      slowSubtitle="The first location lookup can take a moment."
+    />;
+  }
   if (pickingDates) {
     return <View style={styles.page}>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
@@ -491,19 +631,19 @@ export default function FindWorkersScreen({
           {calendarDays.map((date, index) => {
             if (!date) return <View key={`empty-${index}`} style={styles.calendarCell} />;
             const key = dateKey(date);
-            const past = key < today;
+            const disabled = key < today || (key === today && !sameDaySearchAvailable);
             const selected = key >= from && key <= to;
             const availability = availabilityByDate.get(key);
             return <Pressable
               key={key}
-              style={[styles.calendarCell, selected && styles.calendarDaySelected, past && styles.calendarDayPast]}
+              style={[styles.calendarCell, selected && styles.calendarDaySelected, disabled && styles.calendarDayPast]}
               onPress={() => chooseCalendarDate(date)}
-              disabled={past}
+              disabled={disabled}
               accessibilityRole="button"
               accessibilityLabel={`${date.toLocaleDateString('en-IN', { dateStyle: 'full' })}${availability ? `, ${availability.peopleCount} people free` : ', no available workers'}`}
-              accessibilityState={{ selected, disabled: past }}
+              accessibilityState={{ selected, disabled }}
             >
-              <Text style={[styles.calendarDayText, selected && styles.calendarDayTextSelected, past && styles.calendarDayTextPast]}>{date.getDate()}</Text>
+              <Text style={[styles.calendarDayText, selected && styles.calendarDayTextSelected, disabled && styles.calendarDayTextPast]}>{date.getDate()}</Text>
               {!!availability && <Text style={[styles.calendarDayCapacity, selected && styles.calendarDayCapacitySelected]}>
                 {availability.peopleCount} {availability.peopleCount === 1 ? 'person' : 'people'}
               </Text>}
@@ -589,23 +729,31 @@ export default function FindWorkersScreen({
         </View>
         {!selectedWorker.available && <Text style={styles.lockHint}>This worker is not free for {rangeLabel(from, to)}.</Text>}
       </ScrollView>
-      <View style={styles.stickyFooter}>
-        <PrimaryButton
-          label={selectedWorker.available
-            ? selectedWorkerIds.includes(selectedWorker.id) ? 'Remove from selection' : 'Select worker'
-            : 'Choose another worker'}
-          onPress={() => {
-            if (selectedWorker.available) toggleWorker(selectedWorker);
-            else setSelectedWorkerId(null);
-          }}
-          disabled={!selectedWorker.available && loading}
-        />
-      </View>
     </View>;
+  }
+
+  if (loading && !result && !!location && !slowNetwork) {
+    return <FullScreenLoader
+      slowTitle="Waking up the server, one moment…"
+      slowSubtitle="The first connection can take up to a minute."
+    />;
   }
 
   const noWorkers = !!location && !loading && !error && (result?.total ?? 0) === 0;
   const noOneFree = !loading && !error && (result?.total ?? 0) > 0 && !isRangeAvailable;
+
+  if (workRequestOpen) {
+    return <WorkRequestForm
+      farmerId={farmerId}
+      farms={farms}
+      homeLocation={homeLocation}
+      selectedWorkers={Object.values(selectedWorkersById)}
+      initialDates={{ from, to }}
+      onBackToSearch={() => setWorkRequestOpen(false)}
+      onRequestCreated={() => setSelectedWorkersById({})}
+      onViewRequests={() => onOpenBookings('pending')}
+    />;
+  }
 
   return <View style={styles.page}>
     <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
@@ -634,10 +782,11 @@ export default function FindWorkersScreen({
           <Icon name="options-outline" size={20} />
         </Pressable>
         <Pressable
-          style={[styles.pill, from === today && to === today && styles.pillActive]}
+          style={[styles.pill, from === today && to === today && styles.pillActive, !sameDaySearchAvailable && styles.pillDisabled]}
           onPress={() => chooseQuickDate(today)}
+          disabled={!sameDaySearchAvailable}
           accessibilityRole="button"
-          accessibilityState={{ selected: from === today && to === today }}
+          accessibilityState={{ selected: from === today && to === today, disabled: !sameDaySearchAvailable }}
         >
           <Text style={[styles.pillText, from === today && to === today && styles.pillActiveText]}>{dateChipLabel(today)}</Text>
         </Pressable>
@@ -708,7 +857,8 @@ export default function FindWorkersScreen({
       </View>
 
       {!loading && !error && result && <Text style={styles.availabilitySummary}>
-        <Text style={styles.summaryEmphasis}>{result.availableCount} {result.availableCount === 1 ? 'group' : 'groups'} available</Text> on {rangeLabel(from, to)}
+        <Text style={styles.summaryEmphasis}>{availablePeopleCount} {availablePeopleCount === 1 ? 'worker' : 'workers'} available</Text>
+        {' '}across {result.availableCount} {result.availableCount === 1 ? 'group' : 'groups'} on {rangeLabel(from, to)}
       </Text>}
       {offlineResults && !loading && <View style={styles.offlineBanner} accessibilityRole="alert">
         <Icon name="cloud-offline-outline" size={18} color={colors.text} />
@@ -716,6 +866,7 @@ export default function FindWorkersScreen({
       </View>}
       {!!cacheWarning && <Text style={styles.errorText} accessibilityRole="alert">{cacheWarning}</Text>}
       {!!distanceStorageWarning && <Text style={styles.errorText} accessibilityRole="alert">{distanceStorageWarning}</Text>}
+      {!!locationError && <Text style={styles.errorText} accessibilityRole="alert">{locationError}</Text>}
       {!loading && !!location && !!result?.unlocatedCount && <Text style={styles.unlocatedNote}>
         {result.unlocatedCount} workers don’t have a saved location, so they can’t be measured for this search.
       </Text>}
@@ -743,8 +894,14 @@ export default function FindWorkersScreen({
       {!location && !loading && <View style={styles.locationRequiredCard}>
         <View style={styles.emptyIcon}><Icon name="navigate-outline" size={30} color={colors.primary} /></View>
         <Text style={styles.emptyTitle}>Choose where to search from</Text>
-        <Text style={styles.emptyText}>Choose a farm or use phone location. Driving distances are estimates; exact worker locations stay private.</Text>
-        <Pressable style={styles.notifyButton} onPress={() => { setOriginPickerOpen(true); setOriginError(''); }} accessibilityRole="button">
+        <Text style={styles.emptyText}>{homeLocation.address
+          ? 'Your saved profile location could not be matched. Choose a farm or search for the location once.'
+          : 'Choose a farm or search for a location. Driving distances are estimates; exact worker locations stay private.'}</Text>
+        <Pressable style={styles.notifyButton} onPress={() => {
+          setOriginQuery(homeLocation.address);
+          setOriginPickerOpen(true);
+          setOriginError('');
+        }} accessibilityRole="button">
           <Icon name="location-outline" color="#FFFFFF" size={20} />
           <Text style={styles.notifyButtonText}>Choose search location</Text>
         </Pressable>
@@ -794,8 +951,28 @@ export default function FindWorkersScreen({
       </View>}
 
       {!!result && !error && !noWorkers && !noOneFree && <View style={[styles.workerList, loading && styles.workerListUpdating]}>
-        {result?.workers.filter((worker) => worker.available).map((worker) => {
-          const selected = selectedWorkerIds.includes(worker.id);
+        {!!availableWorkers.length && <Pressable
+          style={styles.selectAllRow}
+          onPress={toggleAllAvailableWorkers}
+          disabled={offlineResults || loading}
+          accessibilityRole="checkbox"
+          accessibilityLabel="Select all available groups"
+          accessibilityState={{ checked: allAvailableWorkersSelected, disabled: offlineResults || loading }}
+        >
+          <Text style={styles.selectAllText}>Select all available groups</Text>
+          <View style={[styles.selectionBox, allAvailableWorkersSelected && styles.selectionBoxSelected, (offlineResults || loading) && styles.selectionBoxDisabled]}>
+            {allAvailableWorkersSelected && <Icon name="checkmark" size={20} color="#FFFFFF" />}
+          </View>
+        </Pressable>}
+        {selectedWorkerIds.length > 0 && <View style={styles.selectionSummary}>
+          <Text style={styles.selectionSummaryText}>{selectedWorkerIds.length} {selectedWorkerIds.length === 1 ? 'group' : 'groups'} selected · {selectedPeopleCount} {selectedPeopleCount === 1 ? 'person' : 'people'}</Text>
+          <Pressable onPress={() => setSelectedWorkersById({})} accessibilityRole="button" accessibilityLabel="Clear selected workers">
+            <Text style={styles.clearSelectionText}>Clear</Text>
+          </Pressable>
+        </View>}
+        {availableWorkers.map((worker) => {
+          const selected = Boolean(selectedWorkersById[worker.id]);
+          const selectionDisabled = offlineResults || loading;
           return <View key={worker.id} style={[styles.workerCard, selected && styles.workerCardSelected]}>
             <View style={styles.avatar}><Text style={styles.avatarText}>{initials(worker.name)}</Text></View>
             <View style={styles.workerCopy}>
@@ -815,12 +992,12 @@ export default function FindWorkersScreen({
               </Text>
             </View>
             <Pressable
-              style={[styles.selectionBox, selected && styles.selectionBoxSelected, (offlineResults || loading) && styles.selectionBoxDisabled]}
+              style={[styles.selectionBox, selected && styles.selectionBoxSelected, selectionDisabled && styles.selectionBoxDisabled]}
               onPress={() => toggleWorker(worker)}
-              disabled={offlineResults || loading}
+              disabled={selectionDisabled}
               accessibilityRole="checkbox"
               accessibilityLabel={`Select ${worker.name}`}
-              accessibilityState={{ checked: selected, disabled: offlineResults || loading }}
+              accessibilityState={{ checked: selected, disabled: selectionDisabled }}
             >
               {selected && <Icon name="checkmark" size={20} color="#FFFFFF" />}
             </Pressable>
@@ -830,14 +1007,13 @@ export default function FindWorkersScreen({
 
     </ScrollView>
 
-    {selectedCount > 0 && <View style={styles.stickyFooter}>
+    {selectedWorkerIds.length > 0 && <View style={styles.selectionFooter}>
       <PrimaryButton
-        label={`Send request · ${selectedPeopleForRequest} of ${peopleNeeded} ${peopleNeeded === 1 ? 'person' : 'people'}`}
-        onPress={() => onPostRequest(Object.values(selectedWorkersById), { from, to, peopleNeeded })}
-        disabled={selectedCount === 0 || selectedPeopleCount < peopleNeeded || offlineResults}
+        label={`Send request · ${selectedWorkerIds.length} selected · ${selectedPeopleCount} ${selectedPeopleCount === 1 ? 'person' : 'people'}`}
+        onPress={() => setWorkRequestOpen(true)}
+        disabled={loading || offlineResults}
       />
     </View>}
-
     {!!alertCountError && <Text style={styles.alertCountError} accessibilityRole="alert">{alertCountError}</Text>}
     <View style={styles.bottomTabs} accessibilityRole="tablist">
       <BottomTab label="Find" icon="search-outline" selected onPress={() => undefined} />
@@ -872,14 +1048,6 @@ export default function FindWorkersScreen({
                 </Pressable>}
               </View>
             </FilterSection>
-            <View style={styles.filterSection}>
-              <Text style={styles.filterSectionTitle}>People needed</Text>
-              <View style={styles.peopleControls}>
-                <RoundButton label="Reduce number of people" icon="remove" onPress={() => updatePeopleNeeded((value) => Math.max(1, value - 1))} />
-                <Text style={styles.peopleCount}>{peopleNeeded}</Text>
-                <RoundButton label="Add number of people" icon="add" onPress={() => updatePeopleNeeded((value) => Math.min(100, value + 1))} />
-              </View>
-            </View>
             <FilterSection title="Rating">
               <FilterPill label="Any" selected={rating === null} onPress={() => setRating(null)} />
               {[4, 4.5].map((value) => <FilterPill key={value} label={`${value.toFixed(1)}+`} selected={rating === value} onPress={() => setRating(value)} />)}
@@ -977,16 +1145,17 @@ export default function FindWorkersScreen({
 }
 
 function WorkerSearchSkeleton() {
+  const usesNativeDriver = Platform.OS !== 'web';
   const opacity = useRef(new Animated.Value(0.72)).current;
 
   useEffect(() => {
     const pulse = Animated.loop(Animated.sequence([
-      Animated.timing(opacity, { toValue: 0.38, duration: 650, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
-      Animated.timing(opacity, { toValue: 0.72, duration: 650, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
+      Animated.timing(opacity, { toValue: 0.38, duration: 650, easing: Easing.inOut(Easing.ease), useNativeDriver: usesNativeDriver }),
+      Animated.timing(opacity, { toValue: 0.72, duration: 650, easing: Easing.inOut(Easing.ease), useNativeDriver: usesNativeDriver }),
     ]));
     pulse.start();
     return () => pulse.stop();
-  }, [opacity]);
+  }, [opacity, usesNativeDriver]);
 
   return <View style={styles.workerList} accessibilityRole="progressbar" accessibilityLabel="Loading workers">
     {[0, 1, 2].map((item) => <Animated.View key={item} style={[styles.skeletonCard, { opacity }]}>
@@ -1006,10 +1175,6 @@ function WorkerSearchSkeleton() {
 
 function MonthButton({ label, icon, onPress }: { label: string; icon: keyof typeof Ionicons.glyphMap; onPress: () => void }) {
   return <Pressable style={styles.monthButton} onPress={onPress} accessibilityRole="button" accessibilityLabel={label}><Icon name={icon} size={21} /></Pressable>;
-}
-
-function RoundButton({ label, icon, onPress }: { label: string; icon: keyof typeof Ionicons.glyphMap; onPress: () => void }) {
-  return <Pressable style={styles.roundButton} onPress={onPress} accessibilityRole="button" accessibilityLabel={label}><Icon name={icon} size={21} /></Pressable>;
 }
 
 function Pill({ label, onPress }: { label: string; onPress: () => void }) {
@@ -1093,11 +1258,9 @@ const styles = StyleSheet.create({
   iconFilterButton: { width: 46, height: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 25, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   pill: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 14, borderRadius: 25, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   pillActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+  pillDisabled: { opacity: 0.45 },
   pillText: { color: colors.text, fontSize: 15, fontWeight: '600' },
   pillActiveText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
-  peopleControls: { flexDirection: 'row', alignItems: 'center', gap: 13 },
-  roundButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 20, borderWidth: 1, borderColor: colors.border },
-  peopleCount: { minWidth: 24, textAlign: 'center', color: colors.text, fontSize: 21, fontWeight: '700' },
   searchBox: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderColor: colors.border, borderRadius: 17, backgroundColor: colors.surface, paddingHorizontal: 15, marginBottom: 17 },
   searchInput: { flex: 1, minHeight: 49, color: colors.text, fontSize: 15 },
   availabilitySummary: { color: colors.muted, fontSize: 15, marginBottom: 12 },
@@ -1107,6 +1270,11 @@ const styles = StyleSheet.create({
   summaryEmphasis: { color: colors.text, fontWeight: '800' },
   workerList: { gap: 10 },
   workerListUpdating: { opacity: 0.48 },
+  selectAllRow: { minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 13, borderRadius: 13, backgroundColor: colors.surface },
+  selectAllText: { color: colors.text, fontSize: 13, fontWeight: '700' },
+  selectionSummary: { minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 13, borderRadius: 13, backgroundColor: colors.primarySoft },
+  selectionSummaryText: { color: colors.primary, fontSize: 13, fontWeight: '700' },
+  clearSelectionText: { color: colors.primary, fontSize: 13, fontWeight: '700' },
   skeletonCard: { minHeight: 96, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 13, borderRadius: 21, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   skeletonAvatar: { width: 46, height: 46, borderRadius: 28, backgroundColor: colors.border },
   skeletonCopy: { flex: 1, gap: 8 },
@@ -1139,6 +1307,7 @@ const styles = StyleSheet.create({
   selectionBoxSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
   selectionBoxDisabled: { backgroundColor: colors.surfaceMuted, opacity: 0.6 },
   stickyFooter: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 12, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface },
+  selectionFooter: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 12, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface },
   bottomTabs: { minHeight: 72, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', paddingHorizontal: 10, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface },
   bottomTab: { minWidth: 62, minHeight: 58, alignItems: 'center', justifyContent: 'center', gap: 3 },
   bottomTabIcon: { position: 'relative' },

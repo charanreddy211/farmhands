@@ -21,6 +21,10 @@ export default function OnboardingScreen({ userId, profile, onProfileChange }: P
   const [lastName, setLastName] = useState(profile.lastName);
   const [address, setAddress] = useState(profile.homeAddress);
   const [mapLink, setMapLink] = useState(profile.homeAddressMapLink);
+  const [homeCoordinates, setHomeCoordinates] = useState(() =>
+    typeof profile.homeLatitude === 'number' && typeof profile.homeLongitude === 'number'
+      ? { latitude: profile.homeLatitude, longitude: profile.homeLongitude }
+      : null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -29,8 +33,10 @@ export default function OnboardingScreen({ userId, profile, onProfileChange }: P
       setError('Choose how you want to use Farmhands.');
       return;
     }
-    if (role === 'farmer' && (!firstName.trim() || !address.trim())) {
-      setError('Enter your name and farm location to continue.');
+    if (role === 'farmer' && (!firstName.trim() || !address.trim() || !homeCoordinates)) {
+      setError(homeCoordinates
+        ? 'Enter your name and farm location to continue.'
+        : 'Select your farm location from the suggestions to continue.');
       return;
     }
     setLoading(true);
@@ -44,6 +50,8 @@ export default function OnboardingScreen({ userId, profile, onProfileChange }: P
         ...(lastName.trim() ? { lastName: lastName.trim() } : {}),
           homeAddress: address.trim(),
           homeAddressMapLink: mapLink,
+          homeLatitude: homeCoordinates?.latitude ?? null,
+          homeLongitude: homeCoordinates?.longitude ?? null,
           onboardingComplete: true,
         } : {}),
       };
@@ -122,12 +130,13 @@ export default function OnboardingScreen({ userId, profile, onProfileChange }: P
       <PlaceAutocompleteField
         label="FARM LOCATION"
         value={address}
-        onChangeText={(value) => { setAddress(value); setMapLink(null); }}
+        onChangeText={(value) => { setAddress(value); setMapLink(null); setHomeCoordinates(null); }}
         onSelect={(place) => {
           setAddress(place.address);
           setMapLink(place.mapLink);
+          setHomeCoordinates({ latitude: place.latitude, longitude: place.longitude });
         }}
-        hint={mapLink ? 'Location selected.' : 'Search and select your location.'}
+        hint={homeCoordinates ? 'Location selected.' : 'Search and select your location.'}
       />
     </>}
 

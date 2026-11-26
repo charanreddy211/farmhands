@@ -45,6 +45,12 @@ export class User {
   @Column({ type: 'text', nullable: true })
   homeAddressMapLink!: string | null;
 
+  @Column({ type: 'double precision', nullable: true })
+  homeLatitude!: number | null;
+
+  @Column({ type: 'double precision', nullable: true })
+  homeLongitude!: number | null;
+
   @Column({ type: 'text', nullable: true })
   profileImageUrl!: string | null;
 
