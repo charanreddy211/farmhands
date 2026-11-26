@@ -644,6 +644,15 @@ export class WorkersService {
     if (input.query && input.query.trim().length > 120) throw new BadRequestException('Search text must be 120 characters or fewer.');
     if (input.skill && input.skill.trim().length > 40) throw new BadRequestException('Skill must be 40 characters or fewer.');
 
+    const requestedWorkerIds = farmerId && from && to
+      ? new Set((await this.recipients.createQueryBuilder('recipient')
+        .innerJoin('recipient.request', 'request')
+        .select('recipient.workerId', 'workerId')
+        .where('request.farmerId = :farmerId', { farmerId })
+        .andWhere('request.startDate <= :toDate', { toDate: to.toISOString().slice(0, 10) })
+        .andWhere('request.endDate >= :fromDate', { fromDate: from.toISOString().slice(0, 10) })
+        .getRawMany<{ workerId: string }>()).map(({ workerId }) => workerId))
+      : new Set<string>();
     const workers = await this.users.createQueryBuilder('user')
       .where(':role = ANY(user.roles)', { role: 'labour' })
       .andWhere("user.firstName <> ''")
@@ -719,6 +728,7 @@ export class WorkersService {
     const groupsByLeader = new Map(groups.map((group) => [group.leaderId, group]));
     const routeDistanceLimitKm = maxDistanceKm === undefined ? Number.POSITIVE_INFINITY : Math.max(20, maxDistanceKm);
     const candidates = workers.flatMap((worker) => {
+      if (requestedWorkerIds.has(worker.id)) return [];
       const stats = reviewStats.get(worker.id) ?? { averageRating: null, reviewCount: 0 };
       if (minRating !== undefined && (stats.averageRating === null || stats.averageRating < minRating)) return [];
       if (input.skill && !worker.labourSkills.some((value) => value.toLocaleLowerCase() === input.skill?.trim().toLocaleLowerCase())) return [];

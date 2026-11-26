@@ -28,6 +28,10 @@ type Props = {
 };
 
 const buckets: BookingBucket[] = ['upcoming', 'pending', 'past'];
+function isBookingBucket(value: unknown): value is BookingBucket {
+  return value === 'upcoming' || value === 'pending' || value === 'past';
+}
+
 const cancellationReasons: Array<{ value: BookingCancellationReason; label: string }> = [
   { value: 'plans_changed', label: 'Plans changed' },
   { value: 'found_another_worker', label: 'Found another worker' },
@@ -84,6 +88,9 @@ export default function BookingsScreen({ farmerId, alertCount, alertCountError, 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const refreshInProgress = useRef(false);
+  const activeBucket = isBookingBucket(bucket) ? bucket : 'upcoming';
+  const activeItems = items[activeBucket];
+  const visibleItems = Array.isArray(activeItems) ? activeItems : [];
 
   const loadBookings = useCallback(async (showLoading = true) => {
     if (refreshInProgress.current) return;
@@ -249,29 +256,31 @@ export default function BookingsScreen({ farmerId, alertCount, alertCountError, 
       <View style={styles.tabs} accessibilityRole="tablist">
         {buckets.map((value) => <Pressable
           key={value}
-          style={[styles.tab, bucket === value && styles.tabSelected]}
+          style={[styles.tab, activeBucket === value && styles.tabSelected]}
           onPress={() => { setBucket(value); setError(''); }}
           accessibilityRole="tab"
-          accessibilityState={{ selected: bucket === value }}
+          accessibilityState={{ selected: activeBucket === value }}
         >
-          <Text style={[styles.tabText, bucket === value && styles.tabTextSelected]}>
+          <Text style={[styles.tabText, activeBucket === value && styles.tabTextSelected]}>
             {value === 'upcoming' ? 'Upcoming' : value === 'pending' ? 'Pending' : 'Past'}
           </Text>
-          <Text style={[styles.tabCount, bucket === value && styles.tabTextSelected]}>{items[value].length}</Text>
+          <Text style={[styles.tabCount, activeBucket === value && styles.tabTextSelected]}>
+            {Array.isArray(items[value]) ? items[value].length : 0}
+          </Text>
         </Pressable>)}
       </View>
       <ScrollView contentContainerStyle={styles.listContent} showsVerticalScrollIndicator={false}>
         {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
         {loading ? <View style={styles.loadingState}><ActivityIndicator color={colors.primary} /><Text style={styles.emptyText}>Loading bookings…</Text></View>
-          : items[bucket].length === 0 ? <View style={styles.emptyState}>
-            <View style={styles.emptyIcon}><Icon name={bucket === 'past' ? 'time-outline' : 'reader-outline'} size={38} color={colors.primary} /></View>
-            <Text style={styles.emptyTitle}>{bucket === 'upcoming' ? 'No bookings yet' : bucket === 'pending' ? 'No pending replies' : 'No past bookings'}</Text>
-            <Text style={styles.emptyText}>{bucket === 'upcoming' ? 'Find workers and send a request.' : bucket === 'pending' ? 'Waiting requests appear here.' : 'Past work appears here.'}</Text>
-            {bucket === 'upcoming' && <PrimaryButton label="Find workers" onPress={onFindWorkers} disabled={false} />}
-          </View> : items[bucket].map((item) => <BookingCard
+          : visibleItems.length === 0 ? <View style={styles.emptyState}>
+            <View style={styles.emptyIcon}><Icon name={activeBucket === 'past' ? 'time-outline' : 'reader-outline'} size={38} color={colors.primary} /></View>
+            <Text style={styles.emptyTitle}>{activeBucket === 'upcoming' ? 'No bookings yet' : activeBucket === 'pending' ? 'No pending replies' : 'No past bookings'}</Text>
+            <Text style={styles.emptyText}>{activeBucket === 'upcoming' ? 'Find workers and send a request.' : activeBucket === 'pending' ? 'Waiting requests appear here.' : 'Past work appears here.'}</Text>
+            {activeBucket === 'upcoming' && <PrimaryButton label="Find workers" onPress={onFindWorkers} disabled={false} />}
+          </View> : visibleItems.map((item) => <BookingCard
             key={`${item.request.id}-${item.booking?.workerId ?? item.worker?.id ?? item.type}`}
             item={item}
-            bucket={bucket}
+            bucket={activeBucket}
             onOpen={() => { void openItem(item); }}
             onCall={() => { void callWorker(item); }}
             onCancel={() => { setSelectedItem(item); setCancelReason(null); setCancelOpen(true); setError(''); }}

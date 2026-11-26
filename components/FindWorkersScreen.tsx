@@ -30,8 +30,21 @@ const DISTANCE_RANGES = [3, 5, 7, 10, 15, 20] as const;
 const QUICK_DISTANCE_RANGES = [3, 5] as const;
 const DEFAULT_DISTANCE = 10;
 const DISTANCE_PREFERENCE_KEY = 'farmhands.worker-distance';
+const REQUESTED_WORKER_PERIODS_KEY = 'farmhands.requested-worker-periods.v1';
 
 type LocatedFarm = FarmLocation & { latitude: number; longitude: number };
+type RequestedWorkerPeriod = { workerId: string; from: string; to: string };
+
+function isRequestedWorkerPeriod(value: unknown): value is RequestedWorkerPeriod {
+  if (typeof value !== 'object' || value === null
+    || !('workerId' in value) || !('from' in value) || !('to' in value)) return false;
+  return typeof value.workerId === 'string'
+    && typeof value.from === 'string'
+    && typeof value.to === 'string'
+    && /^\d{4}-\d{2}-\d{2}$/.test(value.from)
+    && /^\d{4}-\d{2}-\d{2}$/.test(value.to)
+    && value.from <= value.to;
+}
 
 function hasFarmCoordinates(farm: FarmLocation): farm is LocatedFarm {
   return typeof farm.latitude === 'number' && typeof farm.longitude === 'number';
@@ -177,11 +190,39 @@ export default function FindWorkersScreen({
   const [cacheWarning, setCacheWarning] = useState('');
   const [retryAttempt, setRetryAttempt] = useState(0);
   const [selectedWorkersById, setSelectedWorkersById] = useState<Record<string, WorkerProfile>>({});
+  const [requestedWorkerPeriods, setRequestedWorkerPeriods] = useState<RequestedWorkerPeriod[]>([]);
+  const [requestedWorkersLoaded, setRequestedWorkersLoaded] = useState(false);
+  const [requestedWorkersStorageWarning, setRequestedWorkersStorageWarning] = useState('');
   const [selectedWorkerId, setSelectedWorkerId] = useState<string | null>(null);
   const [workRequestOpen, setWorkRequestOpen] = useState(false);
   const [savingAlert, setSavingAlert] = useState(false);
   const [alertSaved, setAlertSaved] = useState(false);
   const [alertError, setAlertError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    setRequestedWorkersLoaded(false);
+    setRequestedWorkerPeriods([]);
+    setRequestedWorkersStorageWarning('');
+    AsyncStorage.getItem(`${REQUESTED_WORKER_PERIODS_KEY}.${farmerId}`)
+      .then((saved) => {
+        if (saved === null) return;
+        const periods: unknown = JSON.parse(saved);
+        if (!Array.isArray(periods) || !periods.every(isRequestedWorkerPeriod)) {
+          throw new Error('Saved request history is invalid.');
+        }
+        if (active) setRequestedWorkerPeriods(periods);
+      })
+      .catch((storageError) => {
+        if (active) setRequestedWorkersStorageWarning(storageError instanceof Error
+          ? `Could not load sent-worker history: ${storageError.message}`
+          : 'Could not load sent-worker history.');
+      })
+      .finally(() => {
+        if (active) setRequestedWorkersLoaded(true);
+      });
+    return () => { active = false; };
+  }, [farmerId]);
 
   useEffect(() => {
     if (!sameDaySearchAvailable && from <= today && to >= today) {
@@ -315,7 +356,7 @@ export default function FindWorkersScreen({
     let active = true;
     let slowTimer: ReturnType<typeof setTimeout> | null = null;
     const controller = new AbortController();
-    if (!distanceReady || !location) {
+    if (!distanceReady || !location || !requestedWorkersLoaded) {
       setLoading(false);
       setSlowNetwork(false);
       setResult(null);
@@ -381,7 +422,7 @@ export default function FindWorkersScreen({
       if (slowTimer) clearTimeout(slowTimer);
       controller.abort();
     };
-  }, [searchParams, retryAttempt, distanceReady, location]);
+  }, [searchParams, retryAttempt, distanceReady, location, requestedWorkersLoaded]);
 
   const calendarDays = useMemo(() => {
     const first = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth(), 1);
@@ -393,20 +434,25 @@ export default function FindWorkersScreen({
     ];
   }, [calendarMonth]);
 
-  const selectedWorker = result?.workers.find((worker) => worker.id === selectedWorkerId) ?? null;
+  const visibleWorkers = useMemo(
+    () => result?.workers.filter((worker) => !requestedWorkerPeriods.some((period) =>
+      period.workerId === worker.id && period.from <= to && period.to >= from)) ?? [],
+    [from, requestedWorkerPeriods, result, to],
+  );
+  const selectedWorker = visibleWorkers.find((worker) => worker.id === selectedWorkerId) ?? null;
   const selectedWorkerIds = Object.keys(selectedWorkersById);
   const selectedPeopleCount = Object.values(selectedWorkersById)
     .reduce((total, worker) => total + (worker.groupSize ?? 1), 0);
-  const availableWorkers = result?.workers.filter((worker) => worker.available) ?? [];
+  const availableWorkers = visibleWorkers.filter((worker) => worker.available);
   const allAvailableWorkersSelected = availableWorkers.length > 0
     && availableWorkers.every((worker) => Boolean(selectedWorkersById[worker.id]));
-  const isRangeAvailable = result !== null && result.availableCount > 0;
+  const isRangeAvailable = availableWorkers.length > 0;
   const availabilityByDate = useMemo(() => {
     if (result?.availabilityByDate) {
       return new Map(result.availabilityByDate.map((availability) => [availability.date, availability]));
     }
     const derived = new Map<string, { date: string; workerCount: number; peopleCount: number }>();
-    for (const worker of result?.workers ?? []) {
+    for (const worker of visibleWorkers) {
       for (const date of worker.availableDates) {
         const availability = derived.get(date) ?? { date, workerCount: 0, peopleCount: 0 };
         availability.workerCount += 1;
@@ -415,11 +461,9 @@ export default function FindWorkersScreen({
       }
     }
     return derived;
-  }, [result]);
-  const availablePeopleCount = result?.availablePeopleCount
-    ?? result?.workers.filter((worker) => worker.available)
-      .reduce((total, worker) => total + (worker.groupSize ?? 1), 0)
-    ?? 0;
+  }, [result, visibleWorkers]);
+  const availablePeopleCount = availableWorkers
+    .reduce((total, worker) => total + (worker.groupSize ?? 1), 0);
   const countForRange = (range: typeof DISTANCE_RANGES[number]) => result?.rangeCounts?.[range] ?? 0;
   const selectedRangeCount = countForRange(distance);
   const widerRange = DISTANCE_RANGES.find((range) => range > distance && countForRange(range) > selectedRangeCount);
@@ -739,8 +783,8 @@ export default function FindWorkersScreen({
     />;
   }
 
-  const noWorkers = !!location && !loading && !error && (result?.total ?? 0) === 0;
-  const noOneFree = !loading && !error && (result?.total ?? 0) > 0 && !isRangeAvailable;
+  const noWorkers = !!location && !loading && !error && result !== null && visibleWorkers.length === 0;
+  const noOneFree = !loading && !error && result !== null && visibleWorkers.length > 0 && !isRangeAvailable;
 
   if (workRequestOpen) {
     return <WorkRequestForm
@@ -750,7 +794,23 @@ export default function FindWorkersScreen({
       selectedWorkers={Object.values(selectedWorkersById)}
       initialDates={{ from, to }}
       onBackToSearch={() => setWorkRequestOpen(false)}
-      onRequestCreated={() => setSelectedWorkersById({})}
+      onRequestCreated={async () => {
+        const periods = [
+          ...requestedWorkerPeriods,
+          ...selectedWorkerIds.map((workerId) => ({ workerId, from, to })),
+        ];
+        setRequestedWorkerPeriods(periods);
+        setSelectedWorkersById({});
+        setRetryAttempt((attempt) => attempt + 1);
+        setRequestedWorkersStorageWarning('');
+        try {
+          await AsyncStorage.setItem(`${REQUESTED_WORKER_PERIODS_KEY}.${farmerId}`, JSON.stringify(periods));
+        } catch (storageError) {
+          setRequestedWorkersStorageWarning(storageError instanceof Error
+            ? `Request sent, but sent-worker history could not be saved: ${storageError.message}`
+            : 'Request sent, but sent-worker history could not be saved.');
+        }
+      }}
       onViewRequests={() => onOpenBookings('pending')}
     />;
   }
@@ -858,7 +918,7 @@ export default function FindWorkersScreen({
 
       {!loading && !error && result && <Text style={styles.availabilitySummary}>
         <Text style={styles.summaryEmphasis}>{availablePeopleCount} {availablePeopleCount === 1 ? 'worker' : 'workers'} available</Text>
-        {' '}across {result.availableCount} {result.availableCount === 1 ? 'group' : 'groups'} on {rangeLabel(from, to)}
+        {' '}across {availableWorkers.length} {availableWorkers.length === 1 ? 'group' : 'groups'} on {rangeLabel(from, to)}
       </Text>}
       {offlineResults && !loading && <View style={styles.offlineBanner} accessibilityRole="alert">
         <Icon name="cloud-offline-outline" size={18} color={colors.text} />
@@ -866,6 +926,7 @@ export default function FindWorkersScreen({
       </View>}
       {!!cacheWarning && <Text style={styles.errorText} accessibilityRole="alert">{cacheWarning}</Text>}
       {!!distanceStorageWarning && <Text style={styles.errorText} accessibilityRole="alert">{distanceStorageWarning}</Text>}
+      {!!requestedWorkersStorageWarning && <Text style={styles.errorText} accessibilityRole="alert">{requestedWorkersStorageWarning}</Text>}
       {!!locationError && <Text style={styles.errorText} accessibilityRole="alert">{locationError}</Text>}
       {!loading && !!location && !!result?.unlocatedCount && <Text style={styles.unlocatedNote}>
         {result.unlocatedCount} workers don’t have a saved location, so they can’t be measured for this search.

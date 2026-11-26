@@ -418,6 +418,12 @@ async function run() {
   }
 
   const acceptedRequest = await createRequest('accepted booking', farmDate(6));
+  const sameDateSearch = await call(`/workers?from=${farmDate(6)}&to=${farmDate(6)}&farmerId=${farmerId}`);
+  assert.ok(!sameDateSearch.data.workers.some((item) => item.id === workerId),
+    'A worker should be hidden on dates covered by a request sent by this farmer.');
+  const otherDateSearch = await call(`/workers?from=${farmDate(2)}&to=${farmDate(2)}&farmerId=${farmerId}`);
+  assert.ok(otherDateSearch.data.workers.some((item) => item.id === workerId && item.available),
+    'A worker should remain visible to this farmer on dates not covered by their request.');
   const overlappingRequest = await createRequest('overlapping booking request', farmDate(6));
   const allRequests = await call('/requests?status=open');
   assert.ok(allRequests.data.some((item) => item.id === acceptedRequest.id));

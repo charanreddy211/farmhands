@@ -16,7 +16,7 @@ type Props = {
   selectedWorkers: WorkerProfile[];
   initialDates: { from: string; to: string };
   onBackToSearch: () => void;
-  onRequestCreated: () => void;
+  onRequestCreated: () => void | Promise<void>;
   onViewRequests: () => void;
 };
 
@@ -152,7 +152,7 @@ export default function WorkRequestForm({
         workerIds: selectedWorkers.map((worker) => worker.id),
       });
       setCreatedRequest(request);
-      onRequestCreated();
+      await onRequestCreated();
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : 'Could not send the request. Please try again.');
     } finally {
