@@ -77,6 +77,10 @@ export type BookingDetails = {
 
 export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? 'https://farmhands-73ad.onrender.com/api'; //'http://localhost:3000/api';
 
+if (process.env.NODE_ENV !== 'production') {
+  console.info('[Farmhands] API base URL:', API_URL);
+}
+
 async function readResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const message = await response.text();

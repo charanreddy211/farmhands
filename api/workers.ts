@@ -150,8 +150,34 @@ export async function fetchWorkers(params: WorkerSearchParams, signal?: AbortSig
     ...(params.farmerId ? { farmerId: params.farmerId } : {}),
     ...(params.workedWithMe ? { workedWithMe: 'true' } : {}),
   });
-  const response = await fetch(`${API_URL}/workers?${query}`, { signal });
-  return readResponse<WorkerSearchResponse>(response);
+  if (process.env.NODE_ENV !== 'production') {
+    console.info('[Farmhands] worker search started', {
+      from: params.from,
+      to: params.to,
+      maxDistanceKm: params.maxDistanceKm ?? null,
+      hasSearchLocation: params.latitude !== undefined && params.longitude !== undefined,
+    });
+  }
+
+  try {
+    const response = await fetch(`${API_URL}/workers?${query}`, { signal });
+    const result = await readResponse<WorkerSearchResponse>(response);
+    if (process.env.NODE_ENV !== 'production') {
+      console.info('[Farmhands] worker search succeeded', {
+        status: response.status,
+        total: result.total,
+        availableCount: result.availableCount,
+      });
+    }
+    return result;
+  } catch (error) {
+    if (process.env.NODE_ENV !== 'production') {
+      console.error('[Farmhands] worker search failed', {
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+    throw error;
+  }
 }
 
 export async function saveWorkerSearchAlert(params: WorkerSearchParams & { farmerId: string }): Promise<void> {
