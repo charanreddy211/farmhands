@@ -84,7 +84,9 @@ function dateLabel(value: string, includeYear = false): string {
   });
 }
 
-function dateChipLabel(value: string): string {
+function dateChipLabel(value: string, relativeTo?: string): string {
+  if (value === relativeTo) return 'Today';
+  if (relativeTo && dateFromKey(value).getTime() === dateFromKey(relativeTo).getTime() + 86400000) return 'Tomorrow';
   return dateFromKey(value).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric' });
 }
 
@@ -838,8 +840,9 @@ export default function FindWorkersScreen({
       </View>
 
       <View style={styles.topFilters}>
-        <Pressable style={styles.iconFilterButton} onPress={() => setFiltersOpen(true)} accessibilityRole="button" accessibilityLabel="Open filters">
+        <Pressable style={styles.filterButton} onPress={() => setFiltersOpen(true)} accessibilityRole="button" accessibilityLabel="Open filters">
           <Icon name="options-outline" size={20} />
+          <Text style={styles.filterButtonText}>Filters</Text>
         </Pressable>
         <Pressable
           style={[styles.pill, from === today && to === today && styles.pillActive, !sameDaySearchAvailable && styles.pillDisabled]}
@@ -848,7 +851,7 @@ export default function FindWorkersScreen({
           accessibilityRole="button"
           accessibilityState={{ selected: from === today && to === today, disabled: !sameDaySearchAvailable }}
         >
-          <Text style={[styles.pillText, from === today && to === today && styles.pillActiveText]}>{dateChipLabel(today)}</Text>
+          <Text style={[styles.pillText, from === today && to === today && styles.pillActiveText]}>{dateChipLabel(today, today)}</Text>
         </Pressable>
         <Pressable
           style={[styles.pill, from === tomorrow && to === tomorrow && styles.pillActive]}
@@ -856,18 +859,18 @@ export default function FindWorkersScreen({
           accessibilityRole="button"
           accessibilityState={{ selected: from === tomorrow && to === tomorrow }}
         >
-          <Text style={[styles.pillText, from === tomorrow && to === tomorrow && styles.pillActiveText]}>{dateChipLabel(tomorrow)}</Text>
+          <Text style={[styles.pillText, from === tomorrow && to === tomorrow && styles.pillActiveText]}>{dateChipLabel(tomorrow, today)}</Text>
         </Pressable>
         <Pressable style={styles.pill} onPress={() => { setSelectingEndDate(false); setPickingDates(true); }} accessibilityRole="button">
           <Icon name="calendar-outline" size={17} />
-          <Text style={styles.pillText}>Dates</Text>
+          <Text style={styles.pillText}>Choose dates</Text>
         </Pressable>
       </View>
 
       <View style={styles.distancePanel}>
         <View style={styles.distancePanelHeading}>
           <View>
-            <Text style={styles.distancePanelTitle}>MAX DISTANCE</Text>
+            <Text style={styles.distancePanelTitle}>How far should we look?</Text>
             <Pressable style={styles.originButton} onPress={() => {
               setOriginQuery(originLabel);
               setEditingFarmId(null);
@@ -1035,12 +1038,16 @@ export default function FindWorkersScreen({
           const selected = Boolean(selectedWorkersById[worker.id]);
           const selectionDisabled = offlineResults || loading;
           return <View key={worker.id} style={[styles.workerCard, selected && styles.workerCardSelected]}>
-            <View style={styles.avatar}><Text style={styles.avatarText}>{initials(worker.name)}</Text></View>
-            <View style={styles.workerCopy}>
+            <Pressable
+              style={styles.workerInfo}
+              onPress={() => setSelectedWorkerId(worker.id)}
+              accessibilityRole="button"
+              accessibilityLabel={`View ${worker.name}'s profile`}
+            >
+              <View style={styles.avatar}><Text style={styles.avatarText}>{initials(worker.name)}</Text></View>
+              <View style={styles.workerCopy}>
               <View style={styles.nameAndBadge}>
-                <Pressable onPress={() => setSelectedWorkerId(worker.id)} accessibilityRole="button" accessibilityLabel={`View ${worker.name}'s profile`}>
-                  <Text style={styles.workerName}>{worker.name}</Text>
-                </Pressable>
+                <Text style={styles.workerName}>{worker.name}</Text>
                 <View style={styles.availableBadge}><Text style={styles.availableBadgeText}>{`${worker.groupSize ?? 1} ${(worker.groupSize ?? 1) === 1 ? 'PERSON' : 'PEOPLE'} FREE`}</Text></View>
               </View>
               <Text style={styles.workerMeta}>
@@ -1051,7 +1058,12 @@ export default function FindWorkersScreen({
                 {worker.dailyRate === null ? 'Daily rate not set' : `₹${worker.dailyRate}/day`}
                 {worker.area ? ` · ${worker.area}` : ''}
               </Text>
-            </View>
+                <View style={styles.workerProfileHintRow}>
+                  <Text style={styles.workerProfileHint}>View profile</Text>
+                  <Icon name="arrow-forward" size={12} color={colors.primary} />
+                </View>
+              </View>
+            </Pressable>
             <Pressable
               style={[styles.selectionBox, selected && styles.selectionBoxSelected, selectionDisabled && styles.selectionBoxDisabled]}
               onPress={() => toggleWorker(worker)}
@@ -1304,7 +1316,7 @@ const styles = StyleSheet.create({
   topFilters: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 15 },
   distancePanel: { padding: 16, marginBottom: 15, borderRadius: 22, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
   distancePanelHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 12 },
-  distancePanelTitle: { color: colors.text, fontSize: 14, fontWeight: '800', letterSpacing: 0.4 },
+  distancePanelTitle: { color: colors.text, fontSize: 15, fontWeight: '800' },
   originButton: { maxWidth: 260, minHeight: 34, flexDirection: 'row', alignItems: 'center', gap: 5 },
   originButtonText: { flexShrink: 1, color: colors.muted, fontSize: 13, fontWeight: '600' },
   distanceHint: { color: colors.muted, fontSize: 11 },
@@ -1317,6 +1329,8 @@ const styles = StyleSheet.create({
   distanceSummary: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 11, marginTop: 11, borderRadius: 18, backgroundColor: colors.surfaceMuted },
   distanceSummaryText: { flex: 1, color: colors.text, fontSize: 12, fontWeight: '600' },
   iconFilterButton: { width: 46, height: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 25, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  filterButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 13, borderRadius: 23, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  filterButtonText: { color: colors.text, fontSize: 13, fontWeight: '700' },
   pill: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 14, borderRadius: 25, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   pillActive: { backgroundColor: colors.primary, borderColor: colors.primary },
   pillDisabled: { opacity: 0.45 },
@@ -1353,8 +1367,9 @@ const styles = StyleSheet.create({
   slowNetworkActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 14, marginTop: 4 },
   updatingIndicator: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 9, marginBottom: 10 },
   updatingText: { color: colors.muted, fontSize: 13, fontWeight: '600' },
-  workerCard: { minHeight: 96, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 13, borderRadius: 21, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  workerCard: { minHeight: 112, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 13, borderRadius: 21, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   workerCardSelected: { borderWidth: 1.5, borderColor: colors.primary },
+  workerInfo: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 12 },
   avatar: { width: 46, height: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 28, backgroundColor: colors.surfaceMuted },
   avatarText: { color: colors.text, fontSize: 19, fontWeight: '700' },
   workerCopy: { flex: 1, minWidth: 0, gap: 2 },
@@ -1364,6 +1379,8 @@ const styles = StyleSheet.create({
   availableBadgeText: { color: colors.success, fontSize: 10, fontWeight: '800' },
   workerMeta: { color: colors.muted, fontSize: 13, lineHeight: 19 },
   workerRate: { color: colors.text, fontSize: 14, fontWeight: '600' },
+  workerProfileHintRow: { flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 3 },
+  workerProfileHint: { color: colors.primary, fontSize: 11, fontWeight: '700' },
   selectionBox: { width: 27, height: 27, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: '#B9C7D9', borderRadius: 7 },
   selectionBoxSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
   selectionBoxDisabled: { backgroundColor: colors.surfaceMuted, opacity: 0.6 },

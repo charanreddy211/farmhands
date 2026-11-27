@@ -10,6 +10,7 @@ import { ProfileDetails, updateProfile, uploadProfileImage, UserProfile } from '
 import { fetchWorkerRequests } from '../api/requests';
 import { fetchLabourGroup } from '../api/groups';
 import { colors } from '../theme';
+import LogoutConfirmModal from './LogoutConfirmModal';
 
 type Screen = 'home' | 'skills' | 'availability' | 'profile';
 type Props = {
@@ -21,6 +22,10 @@ type Props = {
   onOpenGroup: () => void;
   onSignOut: () => Promise<void>;
 };
+
+const FARM_WORK_SKILLS = ['Seed sowing', 'Weeding (removing weeds)', 'Applying fertilizer', 'Harvesting crops', 'Other farm work'];
+const TRAVEL_OPTIONS = ['5', '10', '20', '30', '50'];
+const RATE_OPTIONS = ['300', '400', '500', '600', '800', '1000'];
 
 function Icon({ name, size = 20, color = colors.text }: { name: keyof typeof Ionicons.glyphMap; size?: number; color?: string }) {
   return <Ionicons name={name} size={size} color={color} />;
@@ -61,14 +66,15 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
   const [name, setName] = useState(`${profile.firstName} ${profile.lastName}`.trim());
   const [area, setArea] = useState(profile.labourArea);
   const [rate, setRate] = useState(profile.labourDailyRate?.toString() ?? '');
+  const [customRate, setCustomRate] = useState('');
   const [travelRadius, setTravelRadius] = useState(profile.labourTravelRadius?.toString() ?? '');
+  const [customTravelRadius, setCustomTravelRadius] = useState('');
   const [locationCoordinates, setLocationCoordinates] = useState<{ latitude: number; longitude: number } | null>(() =>
     profile.labourLatitude !== null && profile.labourLongitude !== null
       ? { latitude: profile.labourLatitude, longitude: profile.labourLongitude }
       : null);
   const [locationDirty, setLocationDirty] = useState(false);
-  const [skills, setSkills] = useState(profile.labourSkills);
-  const [newSkill, setNewSkill] = useState('');
+  const [skills, setSkills] = useState(profile.labourSkills.filter((skill) => FARM_WORK_SKILLS.includes(skill)));
   const [selectedDates, setSelectedDates] = useState(() => new Set(profile.labourAvailableDates.filter((date) => isAvailabilityDateCurrent(date, new Date()))));
   const [availabilityPeopleByDate, setAvailabilityPeopleByDate] = useState(() => profile.labourAvailablePeopleByDate ?? {});
   const [availabilityChoiceDate, setAvailabilityChoiceDate] = useState<string | null>(null);
@@ -82,6 +88,7 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
   const [bookingsLoading, setBookingsLoading] = useState(true);
   const [bookingsError, setBookingsError] = useState('');
   const [groupCapacity, setGroupCapacity] = useState(1);
+  const [groupEnabled, setGroupEnabled] = useState(false);
   const [groupMemberNames, setGroupMemberNames] = useState<string[]>([]);
   const [groupLoading, setGroupLoading] = useState(true);
   const [groupError, setGroupError] = useState('');
@@ -157,6 +164,7 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
         if (active) {
           setGroupCapacity(group?.size ?? 1);
           setGroupMemberNames(group?.memberNames ?? []);
+          setGroupEnabled(group?.workAsGroup !== false && Boolean(group?.memberNames?.length));
           setGroupError('');
         }
       })
@@ -282,8 +290,8 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
     const nameParts = trimmedName.split(/\s+/);
     const firstName = nameParts.shift() ?? '';
     const lastName = nameParts.join(' ') || profile.lastName;
-    const dailyRate = Number(rate);
-    const radius = Number(travelRadius);
+    const dailyRate = Number(rate === 'other' ? customRate : rate);
+    const radius = Number(travelRadius === 'other' ? customTravelRadius : travelRadius);
 
     if (!firstName || !area.trim() || !skills.length) {
       setError('Add your name, location, and at least one skill to continue.');
@@ -320,26 +328,6 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
       return;
     }
     await saveProfile({ labourSkills: skills }, 'profile');
-  }
-
-  function addSkill() {
-    const skill = newSkill.trim();
-    if (!skill) return;
-    if (skills.some((item) => item.toLocaleLowerCase() === skill.toLocaleLowerCase())) {
-      setError('That skill is already added.');
-      return;
-    }
-    if (skills.length >= 20) {
-      setError('You can add up to 20 skills.');
-      return;
-    }
-    if (skill.length > 40) {
-      setError('Keep each skill under 40 characters.');
-      return;
-    }
-    setSkills((current) => [...current, skill]);
-    setNewSkill('');
-    setError('');
   }
 
   function openAvailabilityChoice(date: Date) {
@@ -400,6 +388,7 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
       const group = await fetchLabourGroup(userId);
       setGroupCapacity(group?.size ?? 1);
       setGroupMemberNames(group?.memberNames ?? []);
+      setGroupEnabled(group?.workAsGroup !== false && Boolean(group?.memberNames?.length));
     } catch (loadError) {
       setGroupError(loadError instanceof Error ? loadError.message : 'Could not load your available group size.');
     } finally {
@@ -529,14 +518,13 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
 
       {screen === 'setup' && <>
         <Text style={styles.pageTitle}>Your work profile</Text>
-        <Text style={styles.pageSubtitle}>Help nearby farmers find you.</Text>
+        <Text style={styles.pageSubtitle}>Choose the farm work you can do so nearby farmers can find you.</Text>
         <Field label="Your name" value={name} onChangeText={setName} placeholder="Enter your name" />
-        <Field label="Work you do" value={newSkill} onChangeText={setNewSkill} placeholder="Add a skill, such as harvesting" onSubmitEditing={addSkill} />
-        <Pressable style={styles.secondaryButton} onPress={addSkill} accessibilityRole="button">
-          <Icon name="add" size={18} color={colors.primary} />
-          <Text style={styles.secondaryButtonText}>Add skill</Text>
-        </Pressable>
-        <SkillChips skills={skills} onRemove={(skill) => setSkills((current) => current.filter((item) => item !== skill))} />
+        <Text style={styles.fieldLabel}>Farm work you can do</Text>
+        <Text style={styles.optionHint}>Choose all that apply.</Text>
+        <View style={styles.optionGrid}>
+          {FARM_WORK_SKILLS.map((skill) => <OptionChip key={skill} label={skill} selected={skills.includes(skill)} onPress={() => setSkills((current) => current.includes(skill) ? current.filter((item) => item !== skill) : [...current, skill])} />)}
+        </View>
         <PlaceAutocompleteField
           label="Location"
           value={area}
@@ -548,19 +536,26 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
           }}
           hint="Search and select your location."
         />
-        <Field label="How far can you travel? (km)" value={travelRadius} onChangeText={setTravelRadius} placeholder="Enter distance in km" keyboardType="number-pad" />
-        <Field label="Your daily rate (₹ per day)" value={rate} onChangeText={setRate} placeholder="Enter your rate" keyboardType="number-pad" />
+        <Text style={styles.fieldLabel}>How far can you travel?</Text>
+        <View style={styles.optionGrid}>
+          {TRAVEL_OPTIONS.map((option) => <OptionChip key={option} label={`${option} km`} selected={travelRadius === option} onPress={() => setTravelRadius(option)} />)}
+          <OptionChip label="Other distance" selected={travelRadius === 'other'} onPress={() => setTravelRadius('other')} />
+        </View>
+        {travelRadius === 'other' && <Field label="Travel distance (km)" value={customTravelRadius} onChangeText={setCustomTravelRadius} placeholder="For example: 15" keyboardType="number-pad" />}
+        <Text style={styles.fieldLabel}>Your daily pay</Text>
+        <View style={styles.optionGrid}>
+          {RATE_OPTIONS.map((option) => <OptionChip key={option} label={`₹${option}`} selected={rate === option} onPress={() => setRate(option)} />)}
+          <OptionChip label="Other amount" selected={rate === 'other'} onPress={() => setRate('other')} />
+        </View>
+        {rate === 'other' && <Field label="Daily pay (₹)" value={customRate} onChangeText={setCustomRate} placeholder="For example: 550" keyboardType="number-pad" />}
       </>}
 
       {screen === 'skills' && <>
         <Text style={styles.pageTitle}>What work can you do?</Text>
-        <Text style={styles.pageSubtitle}>Add the skills farmers should find you for.</Text>
-        <Field label="Add a skill" value={newSkill} onChangeText={setNewSkill} placeholder="For example, harvesting" onSubmitEditing={addSkill} />
-        <Pressable style={styles.secondaryButton} onPress={addSkill} accessibilityRole="button">
-          <Icon name="add" size={18} color={colors.primary} />
-          <Text style={styles.secondaryButtonText}>Add skill</Text>
-        </Pressable>
-        <SkillChips skills={skills} onRemove={(skill) => setSkills((current) => current.filter((item) => item !== skill))} />
+        <Text style={styles.pageSubtitle}>Choose the farm work you can do. You can choose more than one.</Text>
+        <View style={styles.optionGrid}>
+          {FARM_WORK_SKILLS.map((skill) => <OptionChip key={skill} label={skill} selected={skills.includes(skill)} onPress={() => setSkills((current) => current.includes(skill) ? current.filter((item) => item !== skill) : [...current, skill])} />)}
+        </View>
         <View style={styles.infoCard}>
           <Text style={styles.cardHeading}>Daily rate</Text>
           <Text style={styles.cardText}>{profile.labourDailyRate ? `₹${profile.labourDailyRate} per day` : 'Not set yet'}</Text>
@@ -665,7 +660,7 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
           <View style={styles.weeklyHeading}>
             <View style={styles.availabilityCopy}>
               <Text style={styles.cardHeading}>Next 7 days</Text>
-              <Text style={styles.cardText}>Choose booking dates.</Text>
+              <Text style={styles.cardText}>Tap a day, then choose solo or group work.</Text>
             </View>
             <View style={styles.availabilityCount}>
               <Text style={styles.availabilityCountValue}>{weeklyAvailableCount} of 7</Text>
@@ -711,7 +706,9 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
               ? 'Loading group size…'
               : groupError
                 ? 'Group unavailable; solo work is still open.'
-                : 'Choose solo or your group per date.'}</Text>
+                : groupEnabled
+                  ? 'Tap a day to choose: solo, group, or unavailable.'
+                  : 'Working alone. Turn on your group when your members are ready.'}</Text>
             {!!groupError && <Pressable onPress={() => { void reloadGroupSize(); }} disabled={groupLoading} accessibilityRole="button">
               <Text style={styles.calendarLink}>Retry</Text>
             </Pressable>}
@@ -741,8 +738,8 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
         <Pressable style={styles.infoCard} onPress={onOpenGroup} accessibilityRole="button">
           <Icon name="people-outline" color={colors.primary} size={25} />
           <View style={styles.availabilityCopy}>
-            <Text style={styles.cardHeading}>My work group</Text>
-            <Text style={styles.cardText}>Manage the people who work with you</Text>
+            <Text style={styles.cardHeading}>{groupEnabled ? 'Work group is on' : 'Work group is off'}</Text>
+            <Text style={styles.cardText}>{groupEnabled ? 'Manage members or switch to solo work' : 'Add members or turn group work on'}</Text>
           </View>
           <Icon name="chevron-forward" color={colors.muted} />
         </Pressable>
@@ -855,7 +852,7 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
         </Pressable>
 
         <Pressable style={styles.logoutButton} onPress={() => setConfirmSignOut(true)} disabled={signingOut} accessibilityRole="button">
-          <Icon name="log-out-outline" size={18} color={colors.danger} />
+          <Icon name="log-out-outline" size={18} color={colors.primary} />
           <Text style={styles.signOutText}>{signingOut ? 'Signing out…' : 'Log out'}</Text>
         </Pressable>
       </>}
@@ -919,18 +916,12 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
         </View>
       </View>
     </Modal>
-    <Modal visible={confirmSignOut} transparent animationType="fade" onRequestClose={() => setConfirmSignOut(false)}>
-      <View style={styles.modalBackdrop}>
-        <View style={styles.confirmCard}>
-          <Text style={styles.confirmTitle}>Sign out?</Text>
-          <Text style={styles.confirmCopy}>You can sign back in with your mobile number.</Text>
-          <View style={styles.confirmActions}>
-            <Pressable style={styles.confirmCancel} onPress={() => setConfirmSignOut(false)} accessibilityRole="button"><Text style={styles.confirmCancelText}>Stay signed in</Text></Pressable>
-            <Pressable style={styles.confirmSignOut} onPress={() => { setConfirmSignOut(false); void signOut(); }} disabled={signingOut} accessibilityRole="button"><Text style={styles.confirmSignOutText}>{signingOut ? 'Signing out…' : 'Sign out'}</Text></Pressable>
-          </View>
-        </View>
-      </View>
-    </Modal>
+    <LogoutConfirmModal
+      visible={confirmSignOut}
+      loading={signingOut}
+      onCancel={() => setConfirmSignOut(false)}
+      onConfirm={() => { setConfirmSignOut(false); void signOut(); }}
+    />
   </View>;
 }
 
@@ -971,6 +962,18 @@ function SkillChips({ skills, onRemove }: { skills: string[]; onRemove: (skill: 
       <Icon name="close" size={14} color={colors.primary} />
     </Pressable>)}
   </View>;
+}
+
+function OptionChip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
+  return <Pressable
+    style={[styles.optionChip, selected && styles.optionChipSelected]}
+    onPress={onPress}
+    accessibilityRole="radio"
+    accessibilityState={{ selected }}
+  >
+    <Icon name={selected ? 'checkmark-circle' : 'ellipse-outline'} size={17} color={selected ? colors.primary : colors.muted} />
+    <Text style={[styles.optionChipText, selected && styles.optionChipTextSelected]}>{label}</Text>
+  </Pressable>;
 }
 
 function MonthButton({ label, icon, onPress }: { label: string; icon: keyof typeof Ionicons.glyphMap; onPress: () => void }) {
@@ -1038,10 +1041,16 @@ const styles = StyleSheet.create({
   pageSubtitle: { color: colors.muted, fontSize: 16, lineHeight: 23, marginBottom: 24 },
   field: { marginBottom: 18 },
   fieldLabel: { color: colors.muted, fontSize: 15, fontWeight: '600', marginBottom: 8 },
+  optionHint: { color: colors.muted, fontSize: 13, lineHeight: 19, marginTop: -3, marginBottom: 10 },
   input: { minHeight: 56, borderWidth: 1, borderColor: colors.border, borderRadius: 20, paddingHorizontal: 17, color: colors.text, backgroundColor: colors.surface, fontSize: 17 },
   secondaryButton: { minHeight: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 18, borderRadius: 25, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, marginBottom: 14 },
   secondaryButtonText: { color: colors.text, fontSize: 15, fontWeight: '600' },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 18 },
+  optionGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 18 },
+  optionChip: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 13, borderWidth: 1, borderColor: colors.border, borderRadius: 22, backgroundColor: colors.surface },
+  optionChipSelected: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
+  optionChipText: { color: colors.text, fontSize: 13, fontWeight: '600' },
+  optionChipTextSelected: { color: colors.primary, fontWeight: '700' },
   skillChip: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 13, paddingVertical: 8, borderRadius: 22, borderWidth: 1, borderColor: '#CBD5E1', backgroundColor: colors.surface },
   skillChipText: { color: colors.text, fontSize: 14, fontWeight: '600' },
   helperText: { color: colors.muted, fontSize: 14, lineHeight: 21, marginBottom: 18 },
@@ -1200,5 +1209,5 @@ const styles = StyleSheet.create({
   profileRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   profileValue: { color: colors.text, fontSize: 15, fontWeight: '700', textAlign: 'right', flexShrink: 1 },
   rowDivider: { height: 1, backgroundColor: colors.border },
-  signOutText: { color: colors.danger, fontSize: 15, fontWeight: '600' },
+  signOutText: { color: colors.primary, fontSize: 15, fontWeight: '600' },
 });

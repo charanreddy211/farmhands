@@ -1,7 +1,8 @@
 import type { LabourGroup } from './labour-group.entity';
 
-export function labourGroupCapacity(group: Pick<LabourGroup, 'availableMemberNames' | 'memberNames'> | null | undefined): number {
+export function labourGroupCapacity(group: Pick<LabourGroup, 'availableMemberNames' | 'memberNames' | 'workAsGroup'> | null | undefined): number {
   if (!group) return 1;
+  if (!group.workAsGroup) return 1;
   return (group.availableMemberNames ?? group.memberNames).length + 1;
 }
 

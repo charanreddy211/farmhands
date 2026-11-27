@@ -13,6 +13,21 @@ export type CreateRequestInput = {
   imageUrl?: string | null;
 };
 
+export type RequestOptions = {
+  workTypes: string[];
+  crops: string[];
+  farms: Array<{ id: string; name: string; address: string; crop: string }>;
+};
+
+export async function fetchRequestOptions(farmerId: string): Promise<RequestOptions> {
+  const response = await fetch(`${API_URL}/requests/options?farmerId=${encodeURIComponent(farmerId)}`);
+  const options = await readResponse<RequestOptions>(response);
+  if (!Array.isArray(options.workTypes) || !Array.isArray(options.crops) || !Array.isArray(options.farms)) {
+    throw new Error('Request options response was invalid.');
+  }
+  return options;
+}
+
 export async function createRequest(input: CreateRequestInput): Promise<LabourRequest> {
   const response = await fetch(`${API_URL}/requests`, {
     method: 'POST',

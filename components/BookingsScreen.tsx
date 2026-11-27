@@ -432,6 +432,7 @@ function BookingCard({ item, bucket, onOpen, onCall, onCancel, responding }: {
         : <View style={styles.avatar}><Text style={styles.avatarText}>{name.charAt(0).toUpperCase() || '?'}</Text></View>}
       <View style={styles.cardCopy}>
         <View style={styles.nameAndBadge}><Text style={styles.personName}>{name}</Text><View style={[styles.statusBadge, bucket === 'pending' && styles.pendingBadge]}><Text style={[styles.statusText, bucket === 'pending' && styles.pendingText]}>{badge}</Text></View></View>
+        <Text style={styles.requestLabel}>WORK REQUEST</Text>
         <Text style={styles.cardMeta}>{item.request.workType} · {item.request.crop}</Text>
         <Text style={styles.cardMeta}>{formatDateRange(item.request.startDate, item.request.endDate)} · {item.booking
           ? `${item.booking.peopleCount ?? item.request.peopleNeeded} of ${item.request.peopleNeeded} people confirmed`
@@ -439,7 +440,7 @@ function BookingCard({ item, bucket, onOpen, onCall, onCancel, responding }: {
       </View>
     </Pressable>
     <Text style={styles.payLine}>₹{item.request.payPerDay.toLocaleString('en-IN')} / day</Text>
-    {bucket === 'pending' && item.expiresAt && <Text style={styles.deadlineText}><Icon name="time-outline" size={15} color={colors.muted} /> {countdown(item.expiresAt)}</Text>}
+    {bucket === 'pending' && item.expiresAt && <View style={styles.deadlineBox}><Icon name="time-outline" size={16} color={colors.warning} /><Text style={styles.deadlineText}>{countdown(item.expiresAt)} · Waiting for the worker to reply</Text></View>}
     {bucket === 'past' && item.responseStatus === 'declined' && item.declineReason === 'already_booked'
       && <Text style={styles.deadlineText}>Worker unavailable — they accepted another booking for overlapping dates.</Text>}
     {bucket === 'upcoming' && item.booking?.status === 'confirmed' && <View style={styles.actionRow}>
@@ -448,7 +449,7 @@ function BookingCard({ item, bucket, onOpen, onCall, onCancel, responding }: {
       </Pressable>
       <Pressable style={styles.detailsButton} onPress={onOpen} accessibilityRole="button"><Text style={styles.detailsButtonText}>Details</Text></Pressable>
     </View>}
-    {bucket === 'pending' && <Pressable style={styles.detailsButton} onPress={onCancel} accessibilityRole="button"><Text style={styles.detailsButtonText}>Cancel request</Text></Pressable>}
+    {bucket === 'pending' && <Pressable style={styles.cancelButton} onPress={onCancel} accessibilityRole="button"><Text style={styles.cancelButtonText}>Cancel request</Text></Pressable>}
     {bucket === 'past' && item.type !== 'expired' && <Pressable style={styles.detailsButton} onPress={onOpen} accessibilityRole="button"><Text style={styles.detailsButtonText}>Details</Text></Pressable>}
     {bucket === 'past' && item.type === 'expired' && <Text style={styles.deadlineText}>This worker did not reply before the deadline.</Text>}
   </View>;
@@ -494,25 +495,25 @@ function SecondaryButton({ label, icon, danger, onPress, disabled = false }: {
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: 'transparent' },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingTop: 16, paddingBottom: 14, backgroundColor: 'transparent' },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 12, backgroundColor: 'transparent' },
   backButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border, borderRadius: 24, backgroundColor: colors.surface },
   headerCopy: { flex: 1 },
-  heading: { color: colors.primary, fontSize: 30, lineHeight: 36, fontWeight: '800', letterSpacing: -0.6 },
-  subtitle: { color: colors.muted, fontSize: 16, lineHeight: 22, marginTop: 2 },
+  heading: { color: colors.text, fontSize: 28, lineHeight: 34, fontWeight: '800', letterSpacing: -0.6 },
+  subtitle: { color: colors.muted, fontSize: 14, lineHeight: 20, marginTop: 2 },
   refreshButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22, backgroundColor: colors.surface },
-  tabs: { flexDirection: 'row', paddingHorizontal: 8, borderBottomWidth: 1, borderColor: colors.border, backgroundColor: 'transparent' },
-  tab: { minHeight: 58, flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderBottomWidth: 3, borderBottomColor: 'transparent' },
-  tabSelected: { borderBottomColor: colors.primary },
+  tabs: { flexDirection: 'row', gap: 4, marginHorizontal: 20, marginBottom: 4, padding: 4, borderRadius: 17, backgroundColor: colors.surfaceMuted },
+  tab: { minHeight: 46, flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, borderRadius: 13 },
+  tabSelected: { backgroundColor: colors.surface },
   tabText: { color: colors.muted, fontSize: 15 },
   tabTextSelected: { color: colors.text, fontWeight: '700' },
   tabCount: { color: colors.muted, fontSize: 14 },
-  listContent: { width: '100%', maxWidth: 760, alignSelf: 'center', gap: 16, padding: 20, paddingBottom: 28 },
+  listContent: { width: '100%', maxWidth: 760, alignSelf: 'center', gap: 14, paddingHorizontal: 20, paddingTop: 10, paddingBottom: 28 },
   loadingState: { minHeight: 200, alignItems: 'center', justifyContent: 'center', gap: 12 },
   emptyState: { flex: 1, minHeight: 430, alignItems: 'center', justifyContent: 'center', gap: 16, paddingHorizontal: 16 },
   emptyIcon: { width: 112, height: 112, alignItems: 'center', justifyContent: 'center', borderRadius: 56, backgroundColor: colors.primarySoft },
   emptyTitle: { color: colors.text, fontSize: 24, fontWeight: '800', textAlign: 'center' },
   emptyText: { color: colors.muted, fontSize: 16, lineHeight: 23, textAlign: 'center' },
-  bookingCard: { gap: 14, padding: 18, borderWidth: 1, borderColor: colors.border, borderRadius: 24, backgroundColor: colors.surface },
+  bookingCard: { gap: 12, padding: 16, borderWidth: 1, borderColor: colors.border, borderRadius: 22, backgroundColor: colors.surface },
   cardMain: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   avatar: { width: 56, height: 56, alignItems: 'center', justifyContent: 'center', borderRadius: 28, backgroundColor: colors.surfaceMuted },
   avatarImage: { width: 56, height: 56, borderRadius: 28, backgroundColor: colors.surfaceMuted },
@@ -522,17 +523,21 @@ const styles = StyleSheet.create({
   personName: { color: colors.text, fontSize: 19, lineHeight: 25, fontWeight: '700' },
   personMeta: { color: colors.muted, fontSize: 15 },
   cardMeta: { color: colors.muted, fontSize: 14, lineHeight: 19 },
+  requestLabel: { color: colors.muted, fontSize: 10, fontWeight: '800', letterSpacing: 0.8, marginTop: 2 },
   statusBadge: { paddingHorizontal: 9, paddingVertical: 5, borderRadius: 10, backgroundColor: colors.successSoft },
   statusText: { color: colors.success, fontSize: 11, fontWeight: '800' },
   pendingBadge: { backgroundColor: colors.warningSoft },
   pendingText: { color: colors.warning },
   payLine: { color: colors.text, fontSize: 16, fontWeight: '700' },
-  deadlineText: { color: colors.muted, fontSize: 14, lineHeight: 20 },
+  deadlineBox: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 11, paddingVertical: 9, borderRadius: 12, backgroundColor: colors.warningSoft },
+  deadlineText: { flex: 1, color: colors.warning, fontSize: 13, lineHeight: 19 },
   actionRow: { flexDirection: 'row', gap: 10 },
   callButton: { minHeight: 52, flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 28, backgroundColor: colors.primary },
   callButtonText: { color: '#FFFFFF', fontSize: 17, fontWeight: '700' },
   detailsButton: { minHeight: 48, alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-start', paddingHorizontal: 18, borderWidth: 1, borderColor: colors.border, borderRadius: 25, backgroundColor: colors.surface },
   detailsButtonText: { color: colors.text, fontSize: 15, fontWeight: '600' },
+  cancelButton: { minHeight: 46, alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-start', paddingHorizontal: 17, borderWidth: 1, borderColor: '#FECACA', borderRadius: 23, backgroundColor: '#FFF7F7' },
+  cancelButtonText: { color: colors.danger, fontSize: 14, fontWeight: '700' },
   detailContent: { width: '100%', maxWidth: 760, alignSelf: 'center', gap: 16, padding: 20, paddingBottom: 34 },
   personCard: { minHeight: 88, flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderWidth: 1, borderColor: colors.border, borderRadius: 24, backgroundColor: colors.surface },
   personCopy: { flex: 1, gap: 5 },

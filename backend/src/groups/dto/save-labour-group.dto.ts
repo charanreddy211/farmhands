@@ -1,4 +1,4 @@
-import { ArrayMaxSize, ArrayUnique, IsArray, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
+import { ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class SaveLabourGroupDto {
   @IsString()
@@ -20,4 +20,8 @@ export class SaveLabourGroupDto {
   @IsString({ each: true })
   @MaxLength(80, { each: true })
   availableMemberNames?: string[];
+
+  @IsOptional()
+  @IsBoolean()
+  workAsGroup?: boolean;
 }

@@ -16,6 +16,7 @@ export default function MakeGroupScreen({ leaderId, leaderName, onBack }: Props)
   const [name, setName] = useState('');
   const [members, setMembers] = useState<string[]>([]);
   const [availableMembers, setAvailableMembers] = useState<boolean[]>([]);
+  const [groupEnabled, setGroupEnabled] = useState(true);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -27,8 +28,9 @@ export default function MakeGroupScreen({ leaderId, leaderName, onBack }: Props)
       .then((group) => {
         if (!active) return;
         if (group) {
-          setName(group.name);
+          setName(group.name || `${leaderName || 'My'}'s group`);
           setMembers(group.memberNames);
+          setGroupEnabled(group.workAsGroup !== false);
           const availableNames = new Set((group.availableMemberNames ?? group.memberNames).map((member) => member.toLocaleLowerCase()));
           setAvailableMembers(group.memberNames.map((member) => availableNames.has(member.toLocaleLowerCase())));
         }
@@ -41,10 +43,8 @@ export default function MakeGroupScreen({ leaderId, leaderName, onBack }: Props)
   }, [leaderId]);
 
   async function save() {
-    if (!name.trim()) {
-      setError('Give your group a name.');
-      return;
-    }
+    const groupName = name.trim() || `${leaderName || 'My'}'s group`;
+    if (!name.trim()) setName(groupName);
     if (members.some((member) => !member.trim())) {
       setError('Fill in or remove every blank member name.');
       return;
@@ -59,11 +59,13 @@ export default function MakeGroupScreen({ leaderId, leaderName, onBack }: Props)
     setSaved(false);
     try {
       const group = await saveLabourGroup(leaderId, {
-        name: name.trim(),
+        name: groupName,
         memberNames: cleanNames,
-        availableMemberNames: cleanNames.filter((_, index) => availableMembers[index]),
+        availableMemberNames: groupEnabled ? cleanNames.filter((_, index) => availableMembers[index]) : [],
+        workAsGroup: groupEnabled,
       });
       setMembers(group.memberNames);
+      setGroupEnabled(group.workAsGroup !== false);
       setAvailableMembers(group.memberNames.map((member) =>
         group.availableMemberNames.some((available) => available.toLocaleLowerCase() === member.toLocaleLowerCase())));
       setSaved(true);
@@ -87,7 +89,7 @@ export default function MakeGroupScreen({ leaderId, leaderName, onBack }: Props)
       {loading ? <View style={styles.loading}><ActivityIndicator color="#2563EB" /><Text style={styles.hint}>Loading your saved group…</Text></View> : <>
         <View style={styles.summaryCard}>
           <View style={styles.summaryIcon}><Ionicons name="people" size={22} color="#2563EB" /></View>
-          <View style={styles.summaryCopy}><Text style={styles.summaryTitle}>{name.trim() || 'Your group'}</Text><Text style={styles.summaryMeta}>{availableMembers.filter(Boolean).length + 1} {availableMembers.filter(Boolean).length ? 'people' : 'person'} available including you</Text></View>
+          <View style={styles.summaryCopy}><Text style={styles.summaryTitle}>{name.trim() || 'Your group'}</Text><Text style={styles.summaryMeta}>{groupEnabled ? `${availableMembers.filter(Boolean).length + 1} ${availableMembers.filter(Boolean).length ? 'people' : 'person'} available including you` : 'You are working alone'}</Text></View>
         </View>
         <Text style={styles.label}>GROUP NAME</Text>
         <AppTextInput style={styles.input} value={name} onChangeText={(value) => { setName(value); setSaved(false); }} placeholder="For example, Green Field Crew" maxLength={100} accessibilityLabel="Group name" />
@@ -96,6 +98,17 @@ export default function MakeGroupScreen({ leaderId, leaderName, onBack }: Props)
           <View style={styles.personIcon}><Ionicons name="person" size={17} color="#2563EB" /></View>
           <Text style={styles.memberName}>{leaderName || 'You'} (you)</Text>
           <Ionicons name="checkmark-circle" size={19} color="#46764D" />
+        </View>
+        <View style={styles.modeCard}>
+          <View style={styles.modeCopy}><Text style={styles.modeTitle}>{groupEnabled ? 'Work as a group' : 'Work alone'}</Text><Text style={styles.hint}>{groupEnabled ? 'Farmers can request you and ready members together.' : 'Only you will be shown as available.'}</Text></View>
+          <Switch
+            value={groupEnabled}
+            onValueChange={(value) => { setGroupEnabled(value); setSaved(false); }}
+            trackColor={{ false: colors.border, true: '#93C5FD' }}
+            thumbColor={groupEnabled ? colors.primary : colors.surfaceMuted}
+            ios_backgroundColor={colors.border}
+            accessibilityLabel="Work as a group"
+          />
         </View>
         <View style={styles.membersHeader}>
           <View><Text style={styles.label}>OTHER MEMBERS</Text><Text style={styles.hint}>Switch on members who are ready to join the group.</Text></View>
@@ -108,11 +121,12 @@ export default function MakeGroupScreen({ leaderId, leaderName, onBack }: Props)
             setSaved(false);
           }} placeholder={`Member ${index + 1} name`} maxLength={80} accessibilityLabel={`Member ${index + 1} name`} />
           <Switch
-            value={availableMembers[index] ?? true}
+            value={groupEnabled && (availableMembers[index] ?? true)}
             onValueChange={(value) => {
               setAvailableMembers((current) => current.map((enabled, itemIndex) => itemIndex === index ? value : enabled));
               setSaved(false);
             }}
+            disabled={!groupEnabled}
             trackColor={{ false: colors.border, true: '#93C5FD' }}
             thumbColor={(availableMembers[index] ?? true) ? colors.primary : colors.surfaceMuted}
             ios_backgroundColor={colors.border}
@@ -159,6 +173,9 @@ const styles = StyleSheet.create({
   summaryCopy: { flex: 1 },
   summaryTitle: { color: '#0F172A', fontSize: 18, fontWeight: '800' },
   summaryMeta: { color: '#64748B', fontSize: 14, marginTop: 4 },
+  modeCard: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, marginBottom: 18, borderRadius: 18, borderWidth: 1, borderColor: '#BFDBFE', backgroundColor: '#EFF6FF' },
+  modeCopy: { flex: 1 },
+  modeTitle: { color: '#0F172A', fontSize: 15, fontWeight: '800' },
   label: { color: '#64748B', fontSize: 12, fontWeight: '800', letterSpacing: 0.6, marginBottom: 7 },
   input: { minHeight: 54, borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 22, backgroundColor: '#FFFFFF', paddingHorizontal: 16, color: '#0F172A', fontSize: 16, marginBottom: 18 },
   memberRow: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 22, backgroundColor: '#FFFFFF', paddingHorizontal: 14, marginBottom: 10 },

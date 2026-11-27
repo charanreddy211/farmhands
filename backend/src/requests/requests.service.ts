@@ -8,6 +8,34 @@ import { RequestDeclineReason, RequestResponseAction } from './dto/respond-to-re
 import { Booking, BookingCancellationReason, BookingStatus } from './booking.entity';
 import { BookingCancellationReasonDto } from './dto/cancel-booking.dto';
 import { User } from '../users/user.entity';
+
+const DEFAULT_WORK_TYPES = [
+  'Seed sowing',
+  'Weeding (removing weeds)',
+  'Applying fertilizer',
+  'Harvesting crops',
+  'Other farm work',
+];
+
+const DEFAULT_CROPS = [
+  'Vegetables',
+  'Paddy (Rice)',
+  'Soybean',
+  'Maize (Corn)',
+  'Turmeric',
+  'Millets',
+  'Wheat',
+  'Cotton',
+  'Groundnut (Peanut)',
+  'Sunflower',
+  'Chilli',
+  'Onion',
+  'Tomato',
+  'Banana',
+  'Sugarcane',
+  'Chickpea (Gram)',
+  'Other crop',
+];
 import { labourAvailabilityRangeCapacity } from '../groups/group-capacity';
 import type { Coordinates } from '../common/distance';
 import { currentFarmDate, isReviewReminderDue, isSameDayAvailabilityOpen } from '../common/farm-time';
@@ -57,14 +85,9 @@ export class RequestsService {
   async getOptions(farmerId: string) {
     const farmer = await this.users.findOne({ where: { id: farmerId } });
     if (!farmer) throw new NotFoundException('Farmer profile not found.');
-    const workers = await this.users.createQueryBuilder('user')
-      .select(['user.labourSkills'])
-      .where(':role = ANY(user.roles)', { role: 'labour' })
-      .getMany();
-    const workTypes = [...new Set(workers.flatMap((worker) => worker.labourSkills.map((value) => value.trim()).filter(Boolean)))]
-      .sort((left, right) => left.localeCompare(right));
-    const crops = [...new Set((farmer.farms ?? []).map((farm) => farm.crop.trim()).filter(Boolean))]
-      .sort((left, right) => left.localeCompare(right));
+    const farmCrops = (farmer.farms ?? []).map((farm) => farm.crop.trim()).filter(Boolean);
+    const workTypes = DEFAULT_WORK_TYPES;
+    const crops = [...new Set([...DEFAULT_CROPS, ...farmCrops])];
     return {
       workTypes,
       crops,

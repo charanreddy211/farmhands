@@ -45,7 +45,7 @@ export class GroupsService {
       name: input.name.trim(),
       memberNames,
       availableMemberNames,
-      workAsGroup: true,
+      workAsGroup: input.workAsGroup ?? true,
     }));
     return { ...group, size: labourGroupCapacity(group) };
   }

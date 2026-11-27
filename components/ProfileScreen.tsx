@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Alert, Image, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Image, Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Text from './AppText';
 import AppTextInput from './AppTextInput';
@@ -10,6 +10,7 @@ import { fetchProfile, ProfileDetails, updateProfile, uploadProfileImage, UserPr
 import { BookingListItem, fetchBookings } from '../api/requests';
 import { fetchSavedWorkers } from '../api/workers';
 import { colors } from '../theme';
+import LogoutConfirmModal from './LogoutConfirmModal';
 
 type Props = {
   userId: string;
@@ -451,22 +452,16 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
         accessibilityRole="button"
         accessibilityLabel="Sign out"
       >
-        <Icon name="log-out-outline" size={19} color={colors.danger} />
+        <Icon name="log-out-outline" size={19} color={colors.primary} />
         <Text style={styles.signOutText}>{signingOut ? 'Signing out…' : 'Log out'}</Text>
       </Pressable>
     </View>
-    <Modal visible={confirmSignOut} transparent animationType="fade" onRequestClose={() => setConfirmSignOut(false)}>
-      <View style={styles.modalBackdrop}>
-        <View style={styles.confirmCard}>
-          <Text style={styles.confirmTitle}>Sign out?</Text>
-          <Text style={styles.confirmCopy}>You can sign back in with your mobile number.</Text>
-          <View style={styles.confirmActions}>
-            <Pressable style={styles.cancelButton} onPress={() => setConfirmSignOut(false)} accessibilityRole="button"><Text style={styles.cancelText}>Stay signed in</Text></Pressable>
-            <Pressable style={styles.confirmButton} onPress={() => { setConfirmSignOut(false); void signOut(); }} disabled={signingOut} accessibilityRole="button"><Text style={styles.confirmButtonText}>{signingOut ? 'Signing out…' : 'Sign out'}</Text></Pressable>
-          </View>
-        </View>
-      </View>
-    </Modal>
+    <LogoutConfirmModal
+      visible={confirmSignOut}
+      loading={signingOut}
+      onCancel={() => setConfirmSignOut(false)}
+      onConfirm={() => { setConfirmSignOut(false); void signOut(); }}
+    />
   </ScrollView>;
 }
 
@@ -569,7 +564,7 @@ const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: 'transparent' },
   content: { width: '100%', maxWidth: 480, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 8, paddingBottom: 28 },
   headingRow: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 },
-  heading: { flex: 1, color: colors.text, fontSize: 15, fontWeight: '700', textAlign: 'center' },
+  heading: { flex: 1, color: colors.text, fontSize: 19, fontWeight: '800', textAlign: 'center' },
   headerIconButton: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, shadowColor: colors.text, shadowOpacity: 0.04, shadowRadius: 7, shadowOffset: { width: 0, height: 2 }, elevation: 1 },
   loadingState: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingVertical: 22 },
   message: { color: colors.muted, fontSize: 14 },
@@ -668,14 +663,17 @@ const styles = StyleSheet.create({
   saveText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
   disabled: { opacity: 0.6 },
   accountActions: { alignItems: 'center', marginTop: 18, marginBottom: 8 },
-  signOutButton: { minHeight: 54, width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, borderWidth: 1, borderColor: '#FECDD3', borderRadius: 19, backgroundColor: colors.surface, paddingHorizontal: 18 },
-  signOutText: { color: colors.danger, fontSize: 13, fontWeight: '700' },
+  signOutButton: { minHeight: 54, width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, borderWidth: 1, borderColor: '#BFDBFE', borderRadius: 19, backgroundColor: colors.surface, paddingHorizontal: 18 },
+  signOutText: { color: colors.primary, fontSize: 13, fontWeight: '700' },
   signOutError: { color: colors.danger, fontSize: 12, marginBottom: 8 },
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.48)', justifyContent: 'center', padding: 22 },
-  confirmCard: { width: '100%', maxWidth: 420, alignSelf: 'center', backgroundColor: colors.surface, borderRadius: 24, padding: 22 },
-  confirmTitle: { color: colors.text, fontSize: 22, fontWeight: '800' },
+  confirmCard: { width: '100%', maxWidth: 420, alignSelf: 'center', backgroundColor: colors.surface, borderRadius: 26, padding: 22 },
+  confirmIcon: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', marginBottom: 12, borderRadius: 16, backgroundColor: '#FEF2F2' },
+  confirmTitle: { color: colors.text, fontSize: 22, lineHeight: 28, fontWeight: '800' },
   confirmCopy: { color: colors.muted, fontSize: 14, lineHeight: 21, marginTop: 8 },
-  confirmActions: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 8, marginTop: 18 },
-  confirmButton: { minHeight: 46, paddingHorizontal: 18, justifyContent: 'center', alignItems: 'center', borderRadius: 23, backgroundColor: colors.danger },
-  confirmButtonText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+  confirmActions: { gap: 9, marginTop: 20 },
+  confirmButton: { minHeight: 52, width: '100%', justifyContent: 'center', alignItems: 'center', borderRadius: 26, backgroundColor: colors.danger },
+  confirmButtonText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
+  stayButton: { minHeight: 48, width: '100%', justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: colors.border, borderRadius: 24, backgroundColor: colors.surface },
+  stayButtonText: { color: colors.text, fontSize: 14, fontWeight: '700' },
 });

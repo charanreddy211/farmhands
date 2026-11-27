@@ -142,10 +142,10 @@ export default function AlertsScreen({ farmerId, onAlertsViewed, onBack, onFindW
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: 'transparent' },
-  header: { minHeight: 88, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20 },
+  header: { minHeight: 82, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20 },
   backButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22, backgroundColor: colors.surfaceMuted },
   headerCopy: { flex: 1 },
-  heading: { color: colors.primary, fontSize: 30, fontWeight: '800' },
+  heading: { color: colors.text, fontSize: 28, fontWeight: '800', letterSpacing: -0.5 },
   subtitle: { color: colors.muted, fontSize: 14, marginTop: 2 },
   refreshButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22, backgroundColor: colors.surfaceMuted },
   list: { flexGrow: 1, gap: 14, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 24 },

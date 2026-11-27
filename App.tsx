@@ -313,7 +313,11 @@ export default function App() {
   }
 
   if (fontError) throw fontError;
-  if (!fontsLoaded) return <View style={styles.fontLoading}><ActivityIndicator color={colors.primary} /></View>;
+  if (!fontsLoaded) return <FullScreenLoader
+    title="Preparing Farmhands…"
+    subtitle="Getting your app ready."
+    statusLabel="Farmhands is getting things ready"
+  />;
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -323,7 +327,11 @@ export default function App() {
         style={StyleSheet.absoluteFill}
         pointerEvents="none"
       />
-      {!authReady ? <View style={authStyles.restoringSession}><ActivityIndicator color={colors.primary} /><Text style={authStyles.restoringText}>Restoring your sign-in…</Text></View> : !userPhone ? <ScrollView style={authStyles.authScroll} contentContainerStyle={authStyles.authScreen} keyboardShouldPersistTaps="handled">
+      {!authReady ? <FullScreenLoader
+        title="Restoring your sign-in…"
+        subtitle="Checking for your saved account."
+        statusLabel="Farmhands is getting things ready"
+      /> : !userPhone ? <ScrollView style={authStyles.authScroll} contentContainerStyle={authStyles.authScreen} keyboardShouldPersistTaps="handled">
         <View style={authStyles.authHeader}><BrandLogo /></View>
         <View style={authStyles.authCopy}>
           <Text style={authStyles.authHeading}>{otpRequested ? <>Enter the <Text style={authStyles.authAccent}>code</Text></> : <>Enter your <Text style={authStyles.authAccent}>mobile number</Text></>}</Text>

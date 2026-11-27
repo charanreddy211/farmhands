@@ -5,6 +5,7 @@ export type LabourGroup = {
   name: string;
   memberNames: string[];
   availableMemberNames: string[];
+  workAsGroup: boolean;
   size: number;
   updatedAt: string;
 };
@@ -29,11 +30,17 @@ export async function fetchLabourGroup(leaderId: string): Promise<LabourGroup | 
   return readResponse<LabourGroup | null>(response);
 }
 
-export async function saveLabourGroup(leaderId: string, input: Pick<LabourGroup, 'name' | 'memberNames' | 'availableMemberNames'>): Promise<LabourGroup> {
+export async function saveLabourGroup(leaderId: string, input: Pick<LabourGroup, 'name' | 'memberNames' | 'availableMemberNames' | 'workAsGroup'>): Promise<LabourGroup> {
   const response = await fetch(`${API_URL}/groups/${encodeURIComponent(leaderId)}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
   });
-  return readResponse<LabourGroup>(response);
+  const body = await response.text();
+  if (!body.trim()) throw new Error('The server returned an empty response. Please try again.');
+  try {
+    return JSON.parse(body) as LabourGroup;
+  } catch {
+    throw new Error('The server returned an invalid group response. Please try again.');
+  }
 }

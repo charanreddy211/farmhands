@@ -1,10 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import AppTextInput from './AppTextInput';
 import Text from './AppText';
 import type { FarmLocation } from '../api/profile';
-import { createRequest } from '../api/requests';
+import { createRequest, fetchRequestOptions } from '../api/requests';
 import type { LabourRequest } from '../api/requests';
 import type { WorkerProfile } from '../api/workers';
 import { colors } from '../theme';
@@ -19,6 +19,14 @@ type Props = {
   onRequestCreated: () => void | Promise<void>;
   onViewRequests: () => void;
 };
+
+const FALLBACK_WORK_TYPES = ['Seed sowing', 'Weeding (removing weeds)', 'Applying fertilizer', 'Harvesting crops', 'Other farm work'];
+const FALLBACK_CROPS = [
+  'Vegetables', 'Paddy (Rice)', 'Soybean', 'Maize (Corn)', 'Turmeric', 'Millets', 'Wheat', 'Cotton',
+  'Groundnut (Peanut)', 'Sunflower', 'Chilli', 'Onion', 'Tomato', 'Banana', 'Sugarcane',
+  'Chickpea (Gram)', 'Other crop',
+];
+const PAY_OPTIONS = ['300', '400', '500', '600', '800', '1000'];
 
 function isValidDateKey(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -71,33 +79,54 @@ export default function WorkRequestForm({
 }: Props) {
   const initialFarm = farms[0] ?? null;
   const [workType, setWorkType] = useState('');
+  const [customWorkType, setCustomWorkType] = useState('');
   const [crop, setCrop] = useState(initialFarm?.crop ?? '');
+  const [customCrop, setCustomCrop] = useState('');
   const [farmLocationId, setFarmLocationId] = useState<string | null>(initialFarm?.id ?? null);
   const [area, setArea] = useState(initialFarm?.address || homeLocation.address);
   const selectedCapacity = selectedWorkers.reduce((total, worker) => total + (worker.groupSize ?? 1), 0);
   const [people, setPeople] = useState(String(Math.min(Math.max(selectedCapacity, 1), 100)));
   const [pay, setPay] = useState('');
+  const [customPay, setCustomPay] = useState('');
   const [step, setStep] = useState<'details' | 'review'>('details');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [createdRequest, setCreatedRequest] = useState<LabourRequest | null>(null);
-
-  const skillOptions = useMemo(
-    () => [...new Set(selectedWorkers.flatMap((worker) => worker.skills).map((skill) => skill.trim()).filter(Boolean))].slice(0, 10),
-    [selectedWorkers],
-  );
+  const [workOptions, setWorkOptions] = useState(FALLBACK_WORK_TYPES);
+  const [cropOptions, setCropOptions] = useState(FALLBACK_CROPS);
+  const [optionsLoading, setOptionsLoading] = useState(true);
+  const [optionsError, setOptionsError] = useState('');
+  const effectiveWorkType = workType === 'Other farm work' ? customWorkType : workType;
+  const effectiveCrop = crop === 'Other crop' ? customCrop : crop;
   const peopleNeeded = Number(people);
-  const payPerDay = Number(pay);
+  const payPerDay = Number(pay === 'other' ? customPay : pay);
   const requestDays = dateKeysBetween(initialDates.from, initialDates.to);
   const dayCount = requestDays.length;
   const estimatedTotal = peopleNeeded * dayCount * payPerDay;
 
+  useEffect(() => {
+    let active = true;
+    fetchRequestOptions(farmerId)
+      .then((options) => {
+        if (!active) return;
+        const allowedWorkTypes = new Set(FALLBACK_WORK_TYPES);
+        setWorkOptions([...new Set([...FALLBACK_WORK_TYPES, ...options.workTypes.filter((option) => allowedWorkTypes.has(option))])]);
+        setCropOptions([...new Set([...FALLBACK_CROPS, ...options.crops.filter(Boolean), ...(initialFarm?.crop ? [initialFarm.crop] : [])])]);
+        setOptionsError('');
+      })
+      .catch(() => {
+        if (active) setOptionsError('Showing standard farm options. You can still choose Other.');
+      })
+      .finally(() => { if (active) setOptionsLoading(false); });
+    return () => { active = false; };
+  }, [farmerId, initialFarm?.crop]);
+
   function validateDetails(): boolean {
-    const work = workType.trim();
-    const selectedCrop = crop.trim();
+    const work = effectiveWorkType.trim();
+    const selectedCrop = effectiveCrop.trim();
     const farmArea = area.trim();
     if (!work || !selectedCrop || !farmArea) {
-      setError('Enter the work, crop, and farm location.');
+      setError('Choose the work, crop, and farm location. Select Other when you need to enter a custom value.');
       return false;
     }
     if (work.length > 80 || selectedCrop.length > 80 || farmArea.length > 160
@@ -133,8 +162,8 @@ export default function WorkRequestForm({
 
   async function submitRequest() {
     if (!validateDetails()) return;
-    const work = workType.trim();
-    const selectedCrop = crop.trim();
+    const work = effectiveWorkType.trim();
+    const selectedCrop = effectiveCrop.trim();
     const farmArea = area.trim();
     setSubmitting(true);
     try {
@@ -218,8 +247,8 @@ export default function WorkRequestForm({
 
         <View style={styles.reviewCard}>
           <ReviewRow icon="calendar-outline" label="Dates" value={`${formatDate(initialDates.from)} – ${formatDate(initialDates.to)}`} />
-          <ReviewRow icon="list-outline" label="Work" value={workType.trim()} />
-          <ReviewRow icon="leaf-outline" label="Crop" value={crop.trim()} />
+          <ReviewRow icon="list-outline" label="Work" value={effectiveWorkType.trim()} />
+          <ReviewRow icon="leaf-outline" label="Crop" value={effectiveCrop.trim()} />
           <ReviewRow icon="location-outline" label={selectedFarm?.name || 'Farm'} value={area.trim()} />
         </View>
 
@@ -271,13 +300,22 @@ export default function WorkRequestForm({
 
       <View style={styles.sectionCard}>
         <Text style={styles.sectionTitle}>What work is needed?</Text>
-        {skillOptions.length > 0 && <View style={styles.choiceRow}>
-          {skillOptions.map((skill) => <Pressable key={skill} style={[styles.choice, workType === skill && styles.choiceSelected]} onPress={() => setWorkType(skill)} accessibilityRole="button">
-            <Text style={[styles.choiceText, workType === skill && styles.choiceTextSelected]}>{skill}</Text>
+        <Text style={styles.fieldLabel}>Choose the work</Text>
+        <View style={styles.choiceRow}>
+          {workOptions.map((option) => <Pressable key={option} style={[styles.choice, workType === option && styles.choiceSelected]} onPress={() => setWorkType(option)} accessibilityRole="radio" accessibilityState={{ selected: workType === option }}>
+            <Text style={[styles.choiceText, workType === option && styles.choiceTextSelected]}>{option}</Text>
           </Pressable>)}
-        </View>}
-        <Field label="Work type" value={workType} onChangeText={setWorkType} placeholder="e.g. Harvesting" />
-        <Field label="Crop" value={crop} onChangeText={setCrop} placeholder="e.g. Tomato" />
+        </View>
+        {workType === 'Other farm work' && <Field label="Tell us the work" value={customWorkType} onChangeText={setCustomWorkType} placeholder="For example: bund repair" />}
+        <Text style={styles.fieldLabel}>Choose the crop</Text>
+        <View style={styles.choiceRow}>
+          {cropOptions.map((option) => <Pressable key={option} style={[styles.choice, crop === option && styles.choiceSelected]} onPress={() => setCrop(option)} accessibilityRole="radio" accessibilityState={{ selected: crop === option }}>
+            <Text style={[styles.choiceText, crop === option && styles.choiceTextSelected]}>{option}</Text>
+          </Pressable>)}
+        </View>
+        {crop === 'Other crop' && <Field label="Tell us the crop" value={customCrop} onChangeText={setCustomCrop} placeholder="For example: tomato" />}
+        {optionsLoading && <Text style={styles.optionsHint}>Loading your farm options…</Text>}
+        {!!optionsError && <Text style={styles.optionsHint}>{optionsError}</Text>}
       </View>
 
       <View style={styles.sectionCard}>
@@ -312,8 +350,25 @@ export default function WorkRequestForm({
 
       <View style={styles.sectionCard}>
         <Text style={styles.sectionTitle}>People and pay</Text>
-        <Field label={`People needed (up to ${selectedCapacity} selected)`} value={people} onChangeText={setPeople} placeholder="Number of people" keyboardType="number-pad" />
-        <Field label="Pay per worker per day (₹)" value={pay} onChangeText={setPay} placeholder="Enter daily pay" keyboardType="number-pad" />
+        <Text style={styles.fieldLabel}>How many people do you need?</Text>
+        <View style={styles.choiceRow}>
+          {Array.from({ length: Math.min(selectedCapacity, 6) }, (_, index) => String(index + 1)).map((option) => <Pressable key={option} style={[styles.choice, people === option && styles.choiceSelected]} onPress={() => setPeople(option)} accessibilityRole="radio" accessibilityState={{ selected: people === option }}>
+            <Text style={[styles.choiceText, people === option && styles.choiceTextSelected]}>{option} {option === '1' ? 'person' : 'people'}</Text>
+          </Pressable>)}
+          {selectedCapacity > 6 && <Pressable style={[styles.choice, people === String(selectedCapacity) && styles.choiceSelected]} onPress={() => setPeople(String(selectedCapacity))} accessibilityRole="radio" accessibilityState={{ selected: people === String(selectedCapacity) }}>
+            <Text style={[styles.choiceText, people === String(selectedCapacity) && styles.choiceTextSelected]}>All {selectedCapacity}</Text>
+          </Pressable>}
+        </View>
+        <Text style={styles.fieldLabel}>Pay per worker per day</Text>
+        <View style={styles.choiceRow}>
+          {PAY_OPTIONS.map((option) => <Pressable key={option} style={[styles.choice, pay === option && styles.choiceSelected]} onPress={() => setPay(option)} accessibilityRole="radio" accessibilityState={{ selected: pay === option }}>
+            <Text style={[styles.choiceText, pay === option && styles.choiceTextSelected]}>₹{option}</Text>
+          </Pressable>)}
+          <Pressable style={[styles.choice, pay === 'other' && styles.choiceSelected]} onPress={() => setPay('other')} accessibilityRole="radio" accessibilityState={{ selected: pay === 'other' }}>
+            <Text style={[styles.choiceText, pay === 'other' && styles.choiceTextSelected]}>Other amount</Text>
+          </Pressable>
+        </View>
+        {pay === 'other' && <Field label="Enter daily pay (₹)" value={customPay} onChangeText={setCustomPay} placeholder="For example: 550" keyboardType="number-pad" />}
         {Number.isInteger(peopleNeeded) && peopleNeeded > 0 && Number.isInteger(payPerDay) && payPerDay > 0 && dayCount > 0
           && <View style={styles.totalRow}>
             <Text style={styles.totalLabel}>{peopleNeeded} people × {dayCount} {dayCount === 1 ? 'day' : 'days'} × ₹{payPerDay}</Text>
@@ -386,6 +441,7 @@ const styles = StyleSheet.create({
   choiceTextSelected: { color: colors.primary },
   field: { marginBottom: 12 },
   fieldLabel: { color: colors.muted, fontSize: 12, fontWeight: '700', marginBottom: 6 },
+  optionsHint: { color: colors.muted, fontSize: 12, lineHeight: 18, marginTop: 2 },
   input: { minHeight: 48, borderWidth: 1, borderColor: colors.border, borderRadius: 14, backgroundColor: colors.surface, paddingHorizontal: 13, color: colors.text, fontSize: 15 },
   farmChoices: { gap: 7, marginBottom: 12 },
   farmChoice: { minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 11, borderWidth: 1, borderColor: colors.border, borderRadius: 14 },
