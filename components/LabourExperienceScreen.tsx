@@ -478,11 +478,6 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
     openAvailabilityChoice(date);
   }
 
-  async function updateShift(shift: 'morning' | 'full_day') {
-    if (shift === profile.labourShift || saving) return;
-    await saveProfile({ labourShift: shift });
-  }
-
   async function chooseProfileImage() {
     setError('');
     try {
@@ -759,7 +754,7 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
           <View style={styles.weeklyHeading}>
             <View style={styles.availabilityCopy}>
               <Text style={styles.cardHeading}>Next 7 days</Text>
-              <Text style={styles.cardText}>Choose the days you can work.</Text>
+              <Text style={styles.cardText}>Tap a day to set your work.</Text>
             </View>
             <View style={styles.availabilityCount}>
               <Text style={styles.availabilityCountValue}>{weeklyAvailableCount} of 7</Text>
@@ -775,7 +770,7 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
               const capacity = availabilityCapacity(key);
               const disabled = saving || bookingsLoading || !!bookingsError || groupLoading || booked || (today && !canSetSameDayAvailability(now));
               const status = booked ? 'Booked'
-                : available ? groupLoading ? '…' : `${capacity} free`
+                  : available ? groupLoading ? '…' : `${capacity} ${capacity === 1 ? 'person' : 'people'}`
                   : 'Off';
               return <Pressable
                 key={key}
@@ -806,32 +801,30 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
               : groupError
                 ? 'Group unavailable; solo work is still open.'
                 : groupEnabled
-                  ? 'Tap a day to choose solo, group, or off.'
-                  : 'You are working alone. Add a group anytime.'}</Text>
+                  ? 'Choose solo, group, or off for each day.'
+                  : 'Working alone. Add a group anytime.'}</Text>
             {!!groupError && <Pressable onPress={() => { void reloadGroupSize(); }} disabled={groupLoading} accessibilityRole="button">
               <Text style={styles.calendarLink}>Retry</Text>
             </Pressable>}
             <Pressable onPress={() => navigateScreen('availability')} accessibilityRole="button" accessibilityLabel="Open full availability calendar">
-              <Text style={styles.calendarLink}>Full calendar</Text>
+              <View style={styles.calendarLinkRow}>
+                <Icon name="calendar-outline" size={17} color={colors.primary} />
+                <Text style={styles.calendarLink}>All dates</Text>
+              </View>
             </Pressable>
           </View>
         </View>
         <View style={styles.shiftCard}>
           <View style={styles.weeklyHeading}>
             <View style={styles.availabilityCopy}>
-              <Text style={styles.cardHeading}>Weekly Availability & Shifts</Text>
-              <Text style={styles.cardText}>Set your usual work hours.</Text>
+              <Text style={styles.cardHeading}>Your work availability</Text>
+              <Text style={styles.cardText}>Choose your days and work mode.</Text>
             </View>
             <View style={[styles.activeStatus, weeklyAvailableCount ? styles.activeStatusOn : styles.activeStatusOff]}>
               <Text style={[styles.activeStatusText, weeklyAvailableCount ? styles.activeStatusTextOn : styles.activeStatusTextOff]}>
                 {weeklyAvailableCount ? 'Active' : 'Not scheduled'}
               </Text>
             </View>
-          </View>
-          <Text style={styles.presetLabel}>Preferred shift</Text>
-          <View style={styles.shiftOptions} accessibilityRole="radiogroup">
-            <ShiftOption label="Morning" detail="Morning hours" selected={profile.labourShift === 'morning'} disabled={saving} onPress={() => { void updateShift('morning'); }} />
-            <ShiftOption label="Full day" detail="Morning to evening" selected={profile.labourShift === 'full_day'} disabled={saving} onPress={() => { void updateShift('full_day'); }} />
           </View>
           <Pressable style={styles.workModeRow} onPress={onOpenGroup} accessibilityRole="button">
             <View style={styles.workModeIcon}><Icon name="people-outline" color={colors.primary} size={21} /></View>
@@ -1119,25 +1112,6 @@ function TabButton({ label, icon, selected, badgeCount = 0, onPress }: { label: 
   </Pressable>;
 }
 
-function ShiftOption({ label, detail, selected, disabled, onPress }: {
-  label: string;
-  detail: string;
-  selected: boolean;
-  disabled: boolean;
-  onPress: () => void;
-}) {
-  return <Pressable
-    style={[styles.shiftOption, selected && styles.shiftOptionSelected, disabled && styles.buttonDisabled]}
-    onPress={onPress}
-    disabled={disabled}
-    accessibilityRole="radio"
-    accessibilityState={{ checked: selected, disabled }}
-  >
-    <Text style={[styles.shiftOptionLabel, selected && styles.shiftOptionLabelSelected]}>{label}</Text>
-    <Text style={styles.shiftOptionDetail}>{detail}</Text>
-  </Pressable>;
-}
-
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: 'transparent' },
   content: { width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: 20, paddingTop: 22, paddingBottom: 24 },
@@ -1219,6 +1193,7 @@ const styles = StyleSheet.create({
   weekDayStatusBooked: { color: colors.warning, backgroundColor: '#FEF3C7', overflow: 'hidden', paddingHorizontal: 3, paddingVertical: 2, borderRadius: 5 },
   weeklyFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   cutoffNote: { color: colors.warning, fontSize: 12, lineHeight: 18, marginTop: 6 },
+  calendarLinkRow: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 6, paddingLeft: 6 },
   calendarLink: { color: colors.primary, fontSize: 12, fontWeight: '700' },
   calendarDetails: { padding: 14, marginBottom: 16, borderRadius: 16, backgroundColor: colors.primarySoft },
   shiftCard: { padding: 18, marginBottom: 16, borderWidth: 1, borderColor: colors.border, borderRadius: 22, backgroundColor: colors.surface },
@@ -1228,13 +1203,6 @@ const styles = StyleSheet.create({
   activeStatusText: { fontSize: 11, fontWeight: '700' },
   activeStatusTextOn: { color: colors.success },
   activeStatusTextOff: { color: colors.muted },
-  presetLabel: { color: colors.muted, fontSize: 11, fontWeight: '700', letterSpacing: 0.6, textTransform: 'uppercase', marginBottom: 9 },
-  shiftOptions: { flexDirection: 'row', gap: 9 },
-  shiftOption: { minHeight: 68, flex: 1, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  shiftOptionSelected: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
-  shiftOptionLabel: { color: colors.text, fontSize: 14, fontWeight: '700' },
-  shiftOptionLabelSelected: { color: colors.primary },
-  shiftOptionDetail: { color: colors.muted, fontSize: 10, marginTop: 3 },
   workModeRow: { minHeight: 68, flexDirection: 'row', alignItems: 'center', gap: 12, paddingTop: 16, marginTop: 16, borderTopWidth: 1, borderTopColor: colors.border },
   workModeIcon: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 19, backgroundColor: colors.primarySoft },
   workModeTitle: { color: colors.text, fontSize: 15, fontWeight: '800' },

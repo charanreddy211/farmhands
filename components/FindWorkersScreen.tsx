@@ -9,7 +9,7 @@ import PlaceAutocompleteField from './PlaceAutocompleteField';
 import { FarmLocation, updateProfile } from '../api/profile';
 import WorkRequestForm from './WorkRequestForm';
 import { autocompletePlaces, fetchPlaceDetails, PlaceDetails } from '../api/places';
-import { fetchWorkers, saveWorkerSearchAlert, WorkerProfile, WorkerSearchParams, WorkerSearchResponse } from '../api/workers';
+import { fetchWorkers, saveWorkerSearchAlert, FarmerAlert, WorkerProfile, WorkerSearchParams, WorkerSearchResponse } from '../api/workers';
 import { colors } from '../theme';
 
 type Props = {
@@ -22,7 +22,7 @@ type Props = {
   onOpenProfile: () => void;
   onOpenBookings: (bucket?: 'upcoming' | 'pending' | 'past') => void;
   onOpenAlerts: () => void;
-  onOpenSavedWorkers: () => void;
+  latestAlert?: FarmerAlert | null;
   initialSearchDates?: { from: string; to: string } | null;
 };
 
@@ -140,7 +140,7 @@ export default function FindWorkersScreen({
   onOpenProfile,
   onOpenBookings,
   onOpenAlerts,
-  onOpenSavedWorkers,
+  latestAlert,
   initialSearchDates,
 }: Props) {
   const now = new Date();
@@ -709,6 +709,16 @@ export default function FindWorkersScreen({
       <View style={styles.stickyFooter}>
         <PrimaryButton label={loading ? 'Checking availability…' : `Show ${result?.availableCount ?? 0} ${result?.availableCount === 1 ? 'group' : 'groups'} · ${availablePeopleCount} ${availablePeopleCount === 1 ? 'person' : 'people'}`} onPress={() => setPickingDates(false)} disabled={loading} />
       </View>
+
+      {latestAlert?.type === 'accepted' && <Pressable style={styles.acceptedBanner} onPress={() => onOpenBookings('upcoming')} accessibilityRole="button">
+        <View style={styles.acceptedIcon}><Icon name="checkmark" size={19} color={colors.success} /></View>
+        <View style={styles.acceptedCopy}>
+          <Text style={styles.acceptedTitle}>{latestAlert.title}</Text>
+          <Text style={styles.acceptedMessage} numberOfLines={1}>{latestAlert.message}</Text>
+        </View>
+        <Text style={styles.acceptedAction}>Booking</Text>
+        <Icon name="chevron-forward" size={17} color={colors.primary} />
+      </Pressable>}
     </View>;
   }
 
@@ -739,8 +749,6 @@ export default function FindWorkersScreen({
         </View>
         <View style={styles.infoCard}>
           <ProfileRow label="Daily rate" value={selectedWorker.dailyRate === null ? 'Not set' : `₹${selectedWorker.dailyRate}`} />
-          <View style={styles.divider} />
-          <ProfileRow label="Preferred shift" value={selectedWorker.labourShift === 'morning' ? 'Morning' : 'Full day'} />
           {(selectedWorker.groupSize ?? 1) > 1 && <>
             <View style={styles.divider} />
             <ProfileRow label={selectedWorker.groupName || 'Work group'} value={`${selectedWorker.groupSize} people free`} />
@@ -824,19 +832,6 @@ export default function FindWorkersScreen({
           <Text style={styles.heading}>Find <Text style={styles.headingAccent}>workers</Text></Text>
           <Text style={styles.subtitle}>పనివారిని వెతకండి</Text>
         </View>
-        <View style={styles.headingActions}>
-          <Pressable style={styles.avatarButton} onPress={onOpenSavedWorkers} accessibilityRole="button" accessibilityLabel="Open My workers">
-            <Icon name="bookmark-outline" size={21} color={colors.primary} />
-          </Pressable>
-          <Pressable style={styles.avatarButton} onPress={() => {
-            setOriginQuery(originLabel);
-            setEditingFarmId(null);
-            setOriginPickerOpen(true);
-            setOriginError('');
-          }} accessibilityRole="button" accessibilityLabel={location ? `Search location: ${originLabel}` : 'Choose a location or farm'}>
-            <Icon name={location ? 'location' : 'search-outline'} size={22} />
-          </Pressable>
-        </View>
       </View>
 
       <View style={styles.topFilters}>
@@ -844,27 +839,29 @@ export default function FindWorkersScreen({
           <Icon name="options-outline" size={20} />
           <Text style={styles.filterButtonText}>Filters</Text>
         </Pressable>
-        <Pressable
-          style={[styles.pill, from === today && to === today && styles.pillActive, !sameDaySearchAvailable && styles.pillDisabled]}
-          onPress={() => chooseQuickDate(today)}
-          disabled={!sameDaySearchAvailable}
-          accessibilityRole="button"
-          accessibilityState={{ selected: from === today && to === today, disabled: !sameDaySearchAvailable }}
-        >
-          <Text style={[styles.pillText, from === today && to === today && styles.pillActiveText]}>{dateChipLabel(today, today)}</Text>
-        </Pressable>
-        <Pressable
-          style={[styles.pill, from === tomorrow && to === tomorrow && styles.pillActive]}
-          onPress={() => chooseQuickDate(tomorrow)}
-          accessibilityRole="button"
-          accessibilityState={{ selected: from === tomorrow && to === tomorrow }}
-        >
-          <Text style={[styles.pillText, from === tomorrow && to === tomorrow && styles.pillActiveText]}>{dateChipLabel(tomorrow, today)}</Text>
-        </Pressable>
-        <Pressable style={styles.pill} onPress={() => { setSelectingEndDate(false); setPickingDates(true); }} accessibilityRole="button">
-          <Icon name="calendar-outline" size={17} />
-          <Text style={styles.pillText}>Choose dates</Text>
-        </Pressable>
+        <ScrollView style={styles.datePillsScroll} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.datePills}>
+          <Pressable
+            style={[styles.pill, from === today && to === today && styles.pillActive, !sameDaySearchAvailable && styles.pillDisabled]}
+            onPress={() => chooseQuickDate(today)}
+            disabled={!sameDaySearchAvailable}
+            accessibilityRole="button"
+            accessibilityState={{ selected: from === today && to === today, disabled: !sameDaySearchAvailable }}
+          >
+            <Text style={[styles.pillText, from === today && to === today && styles.pillActiveText]}>Today</Text>
+          </Pressable>
+          <Pressable
+            style={[styles.pill, from === tomorrow && to === tomorrow && styles.pillActive]}
+            onPress={() => chooseQuickDate(tomorrow)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: from === tomorrow && to === tomorrow }}
+          >
+            <Text style={[styles.pillText, from === tomorrow && to === tomorrow && styles.pillActiveText]}>Tomorrow</Text>
+          </Pressable>
+          <Pressable style={styles.pill} onPress={() => { setSelectingEndDate(false); setPickingDates(true); }} accessibilityRole="button">
+            <Icon name="calendar-outline" size={17} />
+            <Text style={styles.pillText}>Dates</Text>
+          </Pressable>
+        </ScrollView>
       </View>
 
       <View style={styles.distancePanel}>
@@ -1314,6 +1311,8 @@ const styles = StyleSheet.create({
   subtitle: { color: colors.muted, fontSize: 15, marginTop: 3 },
   avatarButton: { width: 52, height: 52, alignItems: 'center', justifyContent: 'center', borderRadius: 26, backgroundColor: colors.surfaceMuted },
   topFilters: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 15 },
+  datePillsScroll: { flex: 1, minWidth: 0 },
+  datePills: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingRight: 8 },
   distancePanel: { padding: 16, marginBottom: 15, borderRadius: 22, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
   distancePanelHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 12 },
   distancePanelTitle: { color: colors.text, fontSize: 15, fontWeight: '800' },

@@ -52,6 +52,7 @@ export default function App() {
   const [networkTab, setNetworkTab] = useState<NetworkTab>('find');
   const networkHistory = useRef<NetworkTab[]>([]);
   const [farmerAlertCount, setFarmerAlertCount] = useState(0);
+  const [latestFarmerAlert, setLatestFarmerAlert] = useState<FarmerAlert | null>(null);
   const [farmerAlertError, setFarmerAlertError] = useState('');
   const [farmerAlertReadError, setFarmerAlertReadError] = useState('');
   const [farmerAlertSeenAt, setFarmerAlertSeenAt] = useState<{ userId: string; timestamp: number } | null>(null);
@@ -142,6 +143,7 @@ export default function App() {
         const alerts = await fetchFarmerAlerts(userId);
         if (active) {
           const unreadCount = alerts.filter((alert) => Date.parse(alert.createdAt) > farmerAlertSeenAt.timestamp).length;
+          setLatestFarmerAlert(alerts.find((alert) => Date.parse(alert.createdAt) > farmerAlertSeenAt.timestamp) ?? null);
           setFarmerAlertCount(networkTab === 'alerts' ? 0 : unreadCount);
           setFarmerAlertError('');
         }
@@ -439,7 +441,7 @@ export default function App() {
               navigateNetworkTab('bookings');
             }}
             onOpenAlerts={() => navigateNetworkTab('alerts')}
-            onOpenSavedWorkers={() => navigateNetworkTab('workers')}
+            latestAlert={latestFarmerAlert}
             initialSearchDates={initialWorkerDates}
           />}
           {networkTab === 'bookings' && userId && <BookingsScreen
