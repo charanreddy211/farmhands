@@ -1,3 +1,5 @@
+import { readResponse as readApiResponse } from './http';
+
 export type CreateRequestInput = {
   title: string;
   workType: string;
@@ -21,7 +23,7 @@ export type RequestOptions = {
 
 export async function fetchRequestOptions(farmerId: string): Promise<RequestOptions> {
   const response = await fetch(`${API_URL}/requests/options?farmerId=${encodeURIComponent(farmerId)}`);
-  const options = await readResponse<RequestOptions>(response);
+  const options = await readApiResponse<RequestOptions>(response, 'Could not load work and crop options. Please try again.');
   if (!Array.isArray(options.workTypes) || !Array.isArray(options.crops) || !Array.isArray(options.farms)) {
     throw new Error('Request options response was invalid.');
   }
@@ -34,7 +36,7 @@ export async function createRequest(input: CreateRequestInput): Promise<LabourRe
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
   });
-  return readResponse<LabourRequest>(response);
+  return readApiResponse<LabourRequest>(response, 'Could not send the work request. Please try again.');
 }
 
 export type LabourRequest = CreateRequestInput & {
@@ -96,19 +98,11 @@ if (process.env.NODE_ENV !== 'production') {
   console.info('[Farmhands] API base URL:', API_URL);
 }
 
-async function readResponse<T>(response: Response): Promise<T> {
-  if (!response.ok) {
-    const message = await response.text();
-    throw new Error(message || `Request failed (${response.status})`);
-  }
-  return response.json() as Promise<T>;
-}
-
 export async function fetchWorkerRequests(workerId: string, bucket: WorkerRequestBucket): Promise<WorkerRequest[]> {
   const response = await fetch(
     `${API_URL}/requests/worker/${encodeURIComponent(workerId)}?bucket=${bucket}`,
   );
-  return readResponse<WorkerRequest[]>(response);
+  return readApiResponse<WorkerRequest[]>(response, 'Could not load work requests. Please try again.');
 }
 
 export async function respondToRequest(
@@ -122,14 +116,14 @@ export async function respondToRequest(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ workerId, status, declineReason }),
   });
-  await readResponse<{ requestId: string; workerId: string; status: string }>(response);
+  await readApiResponse<{ requestId: string; workerId: string; status: string }>(response, 'Could not save your response. Please try again.');
 }
 
 export async function fetchBookings(userId: string, role: 'farmer' | 'labour', bucket: BookingBucket): Promise<BookingListItem[]> {
   const response = await fetch(
     `${API_URL}/requests/bookings/${encodeURIComponent(userId)}?role=${role}&bucket=${bucket}`,
   );
-  const bookings = await readResponse<BookingListItem[]>(response);
+  const bookings = await readApiResponse<BookingListItem[]>(response, 'Could not load bookings. Please try again.');
   if (!Array.isArray(bookings)) {
     throw new Error('Bookings response was invalid. Please refresh and try again.');
   }
@@ -140,7 +134,7 @@ export async function fetchBookingDetails(requestId: string, workerId: string, u
   const response = await fetch(
     `${API_URL}/requests/bookings/${encodeURIComponent(requestId)}/${encodeURIComponent(workerId)}?userId=${encodeURIComponent(userId)}`,
   );
-  return readResponse<BookingDetails>(response);
+  return readApiResponse<BookingDetails>(response, 'Could not load booking details. Please try again.');
 }
 
 export async function cancelBooking(
@@ -157,7 +151,7 @@ export async function cancelBooking(
       body: JSON.stringify({ userId, reason }),
     },
   );
-  await readResponse<{ requestId: string; workerId: string; status: string }>(response);
+  await readApiResponse<{ requestId: string; workerId: string; status: string }>(response, 'Could not cancel this booking. Please try again.');
 }
 
 export async function cancelRequest(
@@ -170,5 +164,6 @@ export async function cancelRequest(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ userId, reason }),
   });
-  await readResponse<{ requestId: string; status: string }>(response);
+  await readApiResponse<{ requestId: string; status: string }>(response, 'Could not cancel this request. Please try again.');
 }
+

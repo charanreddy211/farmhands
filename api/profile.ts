@@ -1,4 +1,5 @@
 import { API_URL } from './requests';
+import { readResponse as readApiResponse } from './http';
 import { Platform } from 'react-native';
 import type { ImagePickerAsset } from 'expo-image-picker';
 
@@ -47,25 +48,9 @@ export type ProfileDetails = Pick<UserProfile, 'firstName' | 'lastName' | 'email
 };
 export type UpdateProfileInput = Partial<ProfileDetails>;
 
-async function readResponse<T>(response: Response): Promise<T> {
-  if (!response.ok) {
-    const body = await response.text();
-    let message = body;
-    try {
-      const error = JSON.parse(body) as { message?: string | string[] };
-      if (Array.isArray(error.message)) message = error.message.join(' ');
-      else if (error.message) message = error.message;
-    } catch {
-      // Keep the raw response text when the server does not return JSON.
-    }
-    throw new Error(message || `Request failed (${response.status})`);
-  }
-  return response.json() as Promise<T>;
-}
-
 export async function fetchProfile(userId: string): Promise<UserProfile> {
   const response = await fetch(`${API_URL}/users/${encodeURIComponent(userId)}`);
-  return readResponse<UserProfile>(response);
+  return readApiResponse<UserProfile>(response, 'Could not load your profile. Please try again.');
 }
 
 export async function updateProfile(userId: string, input: UpdateProfileInput): Promise<UserProfile> {
@@ -74,7 +59,7 @@ export async function updateProfile(userId: string, input: UpdateProfileInput): 
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
   });
-  return readResponse<UserProfile>(response);
+  return readApiResponse<UserProfile>(response, 'Could not save your profile. Please try again.');
 }
 
 export async function uploadProfileImage(userId: string, asset: ImagePickerAsset): Promise<string> {
@@ -94,6 +79,6 @@ export async function uploadProfileImage(userId: string, asset: ImagePickerAsset
     method: 'POST',
     body: formData,
   });
-  const result = await readResponse<{ url: string }>(response);
+  const result = await readApiResponse<{ url: string }>(response, 'Could not save your profile photo. Please try again.');
   return new URL(result.url, API_URL).toString();
 }

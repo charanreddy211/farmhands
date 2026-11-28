@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import Text from './AppText';
 import AppTextInput from './AppTextInput';
 import { autocompletePlaces, fetchPlaceDetails, PlaceDetails, PlacePrediction } from '../api/places';
+import { userFacingError } from '../api/http';
 import { colors } from '../theme';
 
 type Props = {
@@ -65,7 +66,7 @@ export default function PlaceAutocompleteField({
         .catch((error: unknown) => {
           if (!controller.signal.aborted) {
             setPredictions([]);
-            setSearchError(error instanceof Error ? error.message : 'Could not search places.');
+            setSearchError(userFacingError(error, 'Could not search places. Try again.'));
           }
         })
         .finally(() => {
@@ -91,7 +92,7 @@ export default function PlaceAutocompleteField({
       setFocused(false);
       Keyboard.dismiss();
     } catch (error) {
-      setSearchError(error instanceof Error ? error.message : 'Could not load the selected place.');
+      setSearchError(userFacingError(error, 'Could not load this location. Try again.'));
     } finally {
       setSelecting(false);
     }

@@ -1,4 +1,5 @@
 import { API_URL } from './requests';
+import { readResponse as readApiResponse } from './http';
 
 export type PlacePrediction = {
   placeId: string;
@@ -13,20 +14,12 @@ export type PlaceDetails = {
   longitude: number;
 };
 
-async function readResponse<T>(response: Response): Promise<T> {
-  if (!response.ok) {
-    const message = await response.text();
-    throw new Error(message || `Request failed (${response.status})`);
-  }
-  return response.json() as Promise<T>;
-}
-
 export async function autocompletePlaces(input: string, signal?: AbortSignal): Promise<PlacePrediction[]> {
   const response = await fetch(`${API_URL}/places/autocomplete?input=${encodeURIComponent(input)}`, { signal });
-  return readResponse<PlacePrediction[]>(response);
+  return readApiResponse<PlacePrediction[]>(response, 'Could not search places. Try again.');
 }
 
 export async function fetchPlaceDetails(placeId: string): Promise<PlaceDetails> {
   const response = await fetch(`${API_URL}/places/${encodeURIComponent(placeId)}`);
-  return readResponse<PlaceDetails>(response);
+  return readApiResponse<PlaceDetails>(response, 'Could not load this location. Try again.');
 }
