@@ -8,6 +8,7 @@ import { RequestDeclineReason, RequestResponseAction } from './dto/respond-to-re
 import { Booking, BookingCancellationReason, BookingStatus } from './booking.entity';
 import { BookingCancellationReasonDto } from './dto/cancel-booking.dto';
 import { User } from '../users/user.entity';
+import { LabourGroup } from '../groups/labour-group.entity';
 
 const DEFAULT_WORK_TYPES = [
   'Seed sowing',
@@ -69,6 +70,8 @@ export class RequestsService {
     private readonly bookings: Repository<Booking>,
     @InjectRepository(User)
     private readonly users: Repository<User>,
+    @InjectRepository(LabourGroup)
+    private readonly labourGroups: Repository<LabourGroup>,
     @InjectRepository(FarmerReview)
     private readonly farmerReviews: Repository<FarmerReview>,
     private readonly dataSource: DataSource,
@@ -120,8 +123,12 @@ export class RequestsService {
       if (selectedWorkers.length !== input.workerIds.length) {
         throw new BadRequestException('One or more selected workers are not available profiles.');
       }
+      const groups = await this.labourGroups.find({ where: { leaderId: In(input.workerIds) } });
+      const groupByLeader = new Map(groups.map((group) => [group.leaderId, group]));
       const selectedPeople = selectedWorkers.reduce(
-        (total, worker) => total + labourAvailabilityRangeCapacity(worker.labourAvailablePeopleByDate, dates),
+        (total, worker) => total + (groupByLeader.get(worker.id)?.workAsGroup === false
+          ? 1
+          : labourAvailabilityRangeCapacity(worker.labourAvailablePeopleByDate, dates)),
         0,
       );
       if (selectedPeople < input.peopleNeeded) {

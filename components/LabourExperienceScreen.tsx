@@ -179,6 +179,9 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   const [error, setError] = useState('');
   function availabilityCapacity(date: string): number {
+    // Turning group work off is a global safety switch. Older per-date values
+    // must not make the UI look like a group is still available.
+    if (!groupEnabled) return 1;
     const savedCapacity = availabilityPeopleByDate[date];
     if (typeof savedCapacity === 'number' && Number.isInteger(savedCapacity) && savedCapacity >= 1) return savedCapacity;
     return selectedDates.has(date) ? 1 : groupCapacity;
@@ -981,7 +984,7 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
             <Text style={styles.availabilityChoiceTitle}>Just me — 1 person</Text>
             <Text style={styles.availabilityChoiceCopy}>Only you will be available on this date.</Text>
           </Pressable>
-          {groupCapacity > 1 && <Pressable style={styles.availabilityChoice} onPress={() => chooseAvailability(groupCapacity)} accessibilityRole="button">
+          {groupEnabled && groupCapacity > 1 && <Pressable style={styles.availabilityChoice} onPress={() => chooseAvailability(groupCapacity)} accessibilityRole="button">
             <Text style={styles.availabilityChoiceTitle}>My ready group — {groupCapacity} people</Text>
             <Text style={styles.availabilityChoiceCopy}>You and the members marked ready to work.</Text>
           </Pressable>}

@@ -766,7 +766,9 @@ export class WorkersService {
         labourShift: worker.labourShift,
         groupName: groupsByLeader.get(worker.id)?.name ?? null,
         groupSize: requestedDates.length
-          ? labourAvailabilityRangeCapacity(worker.labourAvailablePeopleByDate, requestedDates)
+          ? (groupsByLeader.get(worker.id)?.workAsGroup === false
+            ? 1
+            : labourAvailabilityRangeCapacity(worker.labourAvailablePeopleByDate, requestedDates))
           : labourGroupCapacity(groupsByLeader.get(worker.id)),
         groupSizeByDate: worker.labourAvailablePeopleByDate ?? {},
         rating: stats.averageRating === null ? null : Math.round(stats.averageRating * 10) / 10,
