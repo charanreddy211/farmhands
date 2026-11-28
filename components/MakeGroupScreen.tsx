@@ -16,7 +16,8 @@ export default function MakeGroupScreen({ leaderId, leaderName, onBack }: Props)
   const [name, setName] = useState('');
   const [members, setMembers] = useState<string[]>([]);
   const [availableMembers, setAvailableMembers] = useState<boolean[]>([]);
-  const [groupEnabled, setGroupEnabled] = useState(true);
+  // A worker is solo until at least one crew member has been added.
+  const [groupEnabled, setGroupEnabled] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -30,13 +31,15 @@ export default function MakeGroupScreen({ leaderId, leaderName, onBack }: Props)
         if (group) {
           setName(group.name || `${leaderName || 'My'}'s group`);
           setMembers(group.memberNames);
-          setGroupEnabled(group.workAsGroup !== false);
+          setGroupEnabled(group.workAsGroup !== false && group.memberNames.length > 0);
           const availableNames = new Set((group.availableMemberNames ?? group.memberNames).map((member) => member.toLocaleLowerCase()));
           setAvailableMembers(group.memberNames.map((member) => availableNames.has(member.toLocaleLowerCase())));
         }
       })
-      .catch((loadError) => {
-        if (active) setError(loadError instanceof Error ? loadError.message : 'Could not load your group.');
+      .catch(() => {
+        // Loading an optional group must not look like a form failure. Keep the
+        // safe solo defaults and let the worker create/save a group normally.
+        if (active) setError('');
       })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
@@ -65,7 +68,7 @@ export default function MakeGroupScreen({ leaderId, leaderName, onBack }: Props)
         workAsGroup: groupEnabled,
       });
       setMembers(group.memberNames);
-      setGroupEnabled(group.workAsGroup !== false);
+      setGroupEnabled(group.workAsGroup !== false && group.memberNames.length > 0);
       setAvailableMembers(group.memberNames.map((member) =>
         group.availableMemberNames.some((available) => available.toLocaleLowerCase() === member.toLocaleLowerCase())));
       setSaved(true);
@@ -84,7 +87,7 @@ export default function MakeGroupScreen({ leaderId, leaderName, onBack }: Props)
         </Pressable>
         <View style={styles.headerCopy}><Text style={styles.kicker}>YOUR CREW</Text><Text style={styles.title}>My work group</Text></View>
       </View>
-      <Text style={styles.subtitle}>Add your crew and mark who is ready.</Text>
+      <Text style={styles.subtitle}>Work alone or add trusted workers to work together.</Text>
 
       {loading ? <View style={styles.loading}><ActivityIndicator color="#2563EB" /><Text style={styles.hint}>Loading your saved group…</Text></View> : <>
         <View style={styles.summaryCard}>
@@ -100,10 +103,11 @@ export default function MakeGroupScreen({ leaderId, leaderName, onBack }: Props)
           <Ionicons name="checkmark-circle" size={19} color="#46764D" />
         </View>
         <View style={styles.modeCard}>
-          <View style={styles.modeCopy}><Text style={styles.modeTitle}>{groupEnabled ? 'Work as a group' : 'Work alone'}</Text><Text style={styles.hint}>{groupEnabled ? 'Farmers can request you and ready members together.' : 'Only you will be shown as available.'}</Text></View>
+          <View style={styles.modeCopy}><Text style={styles.modeTitle}>{groupEnabled ? 'Group work is on' : 'Work alone'}</Text><Text style={styles.hint}>{members.length === 0 ? 'Add at least one member to turn on group work.' : groupEnabled ? 'You and ready members can work together.' : 'Only you will be shown as available.'}</Text></View>
           <Switch
             value={groupEnabled}
-            onValueChange={(value) => { setGroupEnabled(value); setSaved(false); }}
+            onValueChange={(value) => { if (value && members.length === 0) return; setGroupEnabled(value); setSaved(false); }}
+            disabled={members.length === 0}
             trackColor={{ false: colors.border, true: '#93C5FD' }}
             thumbColor={groupEnabled ? colors.primary : colors.surfaceMuted}
             ios_backgroundColor={colors.border}
@@ -111,7 +115,7 @@ export default function MakeGroupScreen({ leaderId, leaderName, onBack }: Props)
           />
         </View>
         <View style={styles.membersHeader}>
-          <View><Text style={styles.label}>OTHER MEMBERS</Text><Text style={styles.hint}>Switch on members who are ready to join the group.</Text></View>
+          <View><Text style={styles.label}>CREW MEMBERS</Text><Text style={styles.hint}>Add workers, then switch on the ones ready today.</Text></View>
           <Text style={styles.count}>{members.length}/29</Text>
         </View>
         {members.map((member, index) => <View style={styles.memberRow} key={`member-${index}`}>

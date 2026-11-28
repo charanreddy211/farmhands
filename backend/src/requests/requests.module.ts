@@ -7,10 +7,11 @@ import { Booking } from './booking.entity';
 import { RequestsService } from './requests.service';
 import { User } from '../users/user.entity';
 import { FarmerReview } from '../workers/farmer-review.entity';
+import { LabourGroup } from '../groups/labour-group.entity';
 import { PlacesModule } from '../places/places.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([RequestEntity, RequestRecipient, Booking, User, FarmerReview]), PlacesModule],
+  imports: [TypeOrmModule.forFeature([RequestEntity, RequestRecipient, Booking, User, FarmerReview, LabourGroup]), PlacesModule],
   controllers: [RequestsController],
   providers: [RequestsService],
 })

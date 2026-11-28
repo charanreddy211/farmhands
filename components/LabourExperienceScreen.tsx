@@ -759,7 +759,7 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
           <View style={styles.weeklyHeading}>
             <View style={styles.availabilityCopy}>
               <Text style={styles.cardHeading}>Next 7 days</Text>
-              <Text style={styles.cardText}>Tap a day, then choose solo or group work.</Text>
+              <Text style={styles.cardText}>Choose the days you can work.</Text>
             </View>
             <View style={styles.availabilityCount}>
               <Text style={styles.availabilityCountValue}>{weeklyAvailableCount} of 7</Text>
@@ -806,8 +806,8 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
               : groupError
                 ? 'Group unavailable; solo work is still open.'
                 : groupEnabled
-                  ? 'Tap a day to choose: solo, group, or unavailable.'
-                  : 'Working alone. Turn on your group when your members are ready.'}</Text>
+                  ? 'Tap a day to choose solo, group, or off.'
+                  : 'You are working alone. Add a group anytime.'}</Text>
             {!!groupError && <Pressable onPress={() => { void reloadGroupSize(); }} disabled={groupLoading} accessibilityRole="button">
               <Text style={styles.calendarLink}>Retry</Text>
             </Pressable>}
@@ -833,15 +833,15 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
             <ShiftOption label="Morning" detail="Morning hours" selected={profile.labourShift === 'morning'} disabled={saving} onPress={() => { void updateShift('morning'); }} />
             <ShiftOption label="Full day" detail="Morning to evening" selected={profile.labourShift === 'full_day'} disabled={saving} onPress={() => { void updateShift('full_day'); }} />
           </View>
+          <Pressable style={styles.workModeRow} onPress={onOpenGroup} accessibilityRole="button">
+            <View style={styles.workModeIcon}><Icon name="people-outline" color={colors.primary} size={21} /></View>
+            <View style={styles.availabilityCopy}>
+              <Text style={styles.workModeTitle}>{groupEnabled ? 'Group work is on' : 'Working alone'}</Text>
+              <Text style={styles.workModeText}>{groupEnabled ? `${groupCapacity} people ready` : 'Add workers if you want to work together'}</Text>
+            </View>
+            <Icon name="chevron-forward" color={colors.muted} />
+          </Pressable>
         </View>
-        <Pressable style={styles.infoCard} onPress={onOpenGroup} accessibilityRole="button">
-          <Icon name="people-outline" color={colors.primary} size={25} />
-          <View style={styles.availabilityCopy}>
-            <Text style={styles.cardHeading}>{groupEnabled ? 'Work group is on' : 'Work group is off'}</Text>
-            <Text style={styles.cardText}>{groupEnabled ? 'Manage members or switch to solo work' : 'Add members or turn group work on'}</Text>
-          </View>
-          <Icon name="chevron-forward" color={colors.muted} />
-        </Pressable>
       </>}
 
       {screen === 'profile' && <>
@@ -1235,6 +1235,10 @@ const styles = StyleSheet.create({
   shiftOptionLabel: { color: colors.text, fontSize: 14, fontWeight: '700' },
   shiftOptionLabelSelected: { color: colors.primary },
   shiftOptionDetail: { color: colors.muted, fontSize: 10, marginTop: 3 },
+  workModeRow: { minHeight: 68, flexDirection: 'row', alignItems: 'center', gap: 12, paddingTop: 16, marginTop: 16, borderTopWidth: 1, borderTopColor: colors.border },
+  workModeIcon: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 19, backgroundColor: colors.primarySoft },
+  workModeTitle: { color: colors.text, fontSize: 15, fontWeight: '800' },
+  workModeText: { color: colors.muted, fontSize: 12, lineHeight: 17, marginTop: 2 },
   infoCard: { minHeight: 94, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 14, padding: 18, marginBottom: 16, borderWidth: 1, borderColor: colors.border, borderRadius: 22, backgroundColor: colors.surface },
   availabilityCopy: { flex: 1, gap: 5 },
   cardHeading: { color: colors.text, fontSize: 18, lineHeight: 24, fontWeight: '700' },
