@@ -7,7 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import PlaceAutocompleteField from './PlaceAutocompleteField';
 import { ProfileDetails, updateProfile, uploadProfileImage, UserProfile } from '../api/profile';
-import { fetchWorkerRequests } from '../api/requests';
+import { fetchWorkerRequests, respondToRequest, type RequestDeclineReason, type WorkerRequest } from '../api/requests';
 import { fetchLabourGroup } from '../api/groups';
 import { colors } from '../theme';
 import LogoutConfirmModal from './LogoutConfirmModal';
@@ -26,6 +26,12 @@ type Props = {
 const FARM_WORK_SKILLS = ['Seed sowing', 'Weeding (removing weeds)', 'Applying fertilizer', 'Harvesting crops', 'Other farm work'];
 const TRAVEL_OPTIONS = ['5', '10', '20', '30', '50'];
 const RATE_OPTIONS = ['300', '400', '500', '600', '800', '1000'];
+const QUICK_DECLINE_REASONS: Array<{ value: RequestDeclineReason; label: string }> = [
+  { value: 'too_far', label: 'Too far' },
+  { value: 'pay_too_low', label: 'Pay is too low' },
+  { value: 'already_booked', label: 'Already booked' },
+  { value: 'not_available', label: 'Not available' },
+];
 
 function Icon({ name, size = 20, color = colors.text }: { name: keyof typeof Ionicons.glyphMap; size?: number; color?: string }) {
   return <Ionicons name={name} size={size} color={color} />;
@@ -33,6 +39,26 @@ function Icon({ name, size = 20, color = colors.text }: { name: keyof typeof Ion
 
 function dateKey(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function countdown(expiresAt: string): string {
+  const remaining = new Date(expiresAt).getTime() - Date.now();
+  if (remaining <= 0) return 'Response time ended';
+  const hours = Math.floor(remaining / 3600000);
+  const minutes = Math.floor((remaining % 3600000) / 60000);
+  return hours ? `Reply within ${hours}h` : `Reply within ${minutes}m`;
+}
+
+function requestDateLabel(start: string, end: string): string {
+  const format = (value: string, includeYear = false) => new Date(`${value.slice(0, 10)}T00:00:00`).toLocaleDateString('en-IN', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    ...(includeYear ? { year: 'numeric' } : {}),
+  });
+  return start.slice(0, 10) === end.slice(0, 10)
+    ? format(start, true)
+    : `${format(start)} - ${format(end, true)}`;
 }
 
 function canSetSameDayAvailability(now: Date): boolean {
@@ -93,6 +119,10 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
   const [groupLoading, setGroupLoading] = useState(true);
   const [groupError, setGroupError] = useState('');
   const [newRequestCount, setNewRequestCount] = useState(0);
+  const [newRequestPreview, setNewRequestPreview] = useState<WorkerRequest | null>(null);
+  const [dismissedRequestId, setDismissedRequestId] = useState<string | null>(null);
+  const [quickAction, setQuickAction] = useState<'decline' | null>(null);
+  const [quickResponding, setQuickResponding] = useState(false);
   const [requestCountError, setRequestCountError] = useState('');
   const [requestCountRetry, setRequestCountRetry] = useState(0);
   const [signingOut, setSigningOut] = useState(false);
@@ -112,6 +142,39 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
   function goHome() {
     screenHistory.current = [];
     setScreen('home');
+  }
+
+  async function acceptNewRequest() {
+    if (!newRequestPreview) return;
+    setQuickResponding(true);
+    setError('');
+    try {
+      await respondToRequest(newRequestPreview.request.id, userId, 'accepted');
+      setNewRequestPreview(null);
+      setNewRequestCount((count) => Math.max(0, count - 1));
+      setDismissedRequestId(null);
+    } catch (responseError) {
+      setError(responseError instanceof Error ? responseError.message : 'Could not accept this request. Please try again.');
+    } finally {
+      setQuickResponding(false);
+    }
+  }
+
+  async function declineNewRequest(reason: RequestDeclineReason) {
+    if (!newRequestPreview) return;
+    setQuickResponding(true);
+    setError('');
+    try {
+      await respondToRequest(newRequestPreview.request.id, userId, 'declined', reason);
+      setQuickAction(null);
+      setNewRequestPreview(null);
+      setNewRequestCount((count) => Math.max(0, count - 1));
+      setDismissedRequestId(null);
+    } catch (responseError) {
+      setError(responseError instanceof Error ? responseError.message : 'Could not decline this request. Please try again.');
+    } finally {
+      setQuickResponding(false);
+    }
   }
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   const [error, setError] = useState('');
@@ -203,7 +266,12 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
           fetchWorkerRequests(userId, 'past'),
         ]);
         if (active) {
+          const firstNewRequest = newRequests[0] ?? null;
           setNewRequestCount(newRequests.length + pastRequests.filter((item) => item.reviewReminderDue).length);
+          setNewRequestPreview(firstNewRequest);
+          if (!firstNewRequest || dismissedRequestId !== firstNewRequest.request.id) {
+            setDismissedRequestId(null);
+          }
           setRequestCountError('');
         }
       } catch (requestError) {
@@ -226,7 +294,7 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
       clearInterval(interval);
       subscription.remove();
     };
-  }, [userId, requestCountRetry]);
+  }, [userId, requestCountRetry, dismissedRequestId]);
   const weekDates = useMemo(() => {
     const firstDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     return Array.from({ length: 7 }, (_, index) => {
@@ -513,6 +581,34 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
         <Text style={styles.requestCountErrorText} accessibilityRole="alert">{requestCountError}</Text>
         <Pressable onPress={() => setRequestCountRetry((attempt) => attempt + 1)} accessibilityRole="button" accessibilityLabel="Retry checking new requests">
           <Icon name="refresh-outline" size={18} color={colors.danger} />
+        </Pressable>
+      </View>}
+      {screen === 'home' && newRequestPreview && dismissedRequestId !== newRequestPreview.request.id && <View style={styles.newRequestCard}>
+        <View style={styles.newRequestIcon}><Icon name="notifications" size={21} color={colors.primary} /></View>
+        <View style={styles.newRequestCopy}>
+          <Text style={styles.newRequestEyebrow}>NEW WORK REQUEST</Text>
+          <Text style={styles.newRequestTitle}>{newRequestPreview.farmer?.name ?? 'A farmer'} needs your help</Text>
+          <Text style={styles.newRequestDetails}>{newRequestPreview.request.workType} · {newRequestPreview.request.crop}</Text>
+          <Text style={styles.newRequestDetails}>{requestDateLabel(newRequestPreview.request.startDate, newRequestPreview.request.endDate)} · ₹{newRequestPreview.request.payPerDay.toLocaleString('en-IN')}/day</Text>
+          <Text style={[styles.newRequestDistance, newRequestPreview.distanceKm == null && styles.newRequestDistanceUnavailable]}>
+            {newRequestPreview.distanceKm == null ? 'Distance unavailable' : `${newRequestPreview.distanceKm.toFixed(1)} km driving distance`}
+          </Text>
+          <Text style={styles.newRequestDeadline}>{countdown(newRequestPreview.expiresAt)}</Text>
+        </View>
+        <Pressable style={styles.newRequestClose} onPress={() => setDismissedRequestId(newRequestPreview.request.id)} accessibilityRole="button" accessibilityLabel="Dismiss new request reminder">
+          <Icon name="close" size={18} color={colors.muted} />
+        </Pressable>
+        <View style={styles.newRequestActions}>
+          <Pressable style={styles.newRequestAccept} onPress={() => { void acceptNewRequest(); }} disabled={quickResponding} accessibilityRole="button">
+            <Text style={styles.newRequestButtonText}>{quickResponding ? 'Saving…' : 'Accept'}</Text>
+          </Pressable>
+          <Pressable style={styles.newRequestDecline} onPress={() => setQuickAction('decline')} disabled={quickResponding} accessibilityRole="button">
+            <Text style={styles.newRequestDeclineText}>Decline</Text>
+          </Pressable>
+        </View>
+        <Pressable style={styles.newRequestButton} onPress={onOpenRequests} disabled={quickResponding} accessibilityRole="button">
+          <Text style={styles.newRequestButtonText}>Review request</Text>
+          <Icon name="arrow-forward" size={16} color="#FFFFFF" />
         </Pressable>
       </View>}
 
@@ -922,6 +1018,21 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
       onCancel={() => setConfirmSignOut(false)}
       onConfirm={() => { setConfirmSignOut(false); void signOut(); }}
     />
+    <Modal visible={quickAction === 'decline'} transparent animationType="slide" onRequestClose={() => setQuickAction(null)}>
+      <View style={styles.modalBackdrop}>
+        <View style={styles.confirmCard}>
+          <Text style={styles.confirmTitle}>Why decline?</Text>
+          <Text style={styles.confirmCopy}>Choose one reason so the farmer gets a clear answer.</Text>
+          {QUICK_DECLINE_REASONS.map((reason) => <Pressable key={reason.value} style={styles.quickReason} onPress={() => { void declineNewRequest(reason.value); }} disabled={quickResponding} accessibilityRole="button">
+            <Text style={styles.quickReasonText}>{reason.label}</Text>
+            <Icon name="chevron-forward" color={colors.muted} size={18} />
+          </Pressable>)}
+          <Pressable style={styles.confirmCancel} onPress={() => setQuickAction(null)} disabled={quickResponding} accessibilityRole="button">
+            <Text style={styles.confirmCancelText}>Go back</Text>
+          </Pressable>
+        </View>
+      </View>
+    </Modal>
   </View>;
 }
 
@@ -1067,6 +1178,24 @@ const styles = StyleSheet.create({
   tabLabelSelected: { color: colors.primary },
   requestCountError: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingHorizontal: 12, paddingVertical: 8, marginBottom: 12, borderRadius: 12, backgroundColor: '#FEF2F2' },
   requestCountErrorText: { flex: 1, color: colors.danger, fontSize: 13, lineHeight: 18 },
+  newRequestCard: { position: 'relative', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: 12, padding: 16, marginBottom: 14, borderWidth: 1, borderColor: '#BFD5FF', borderRadius: 22, backgroundColor: colors.primarySoft },
+  newRequestIcon: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 21, backgroundColor: colors.surface },
+  newRequestCopy: { flex: 1, paddingRight: 22 },
+  newRequestEyebrow: { color: colors.primary, fontSize: 11, fontWeight: '800', letterSpacing: 0.8, marginBottom: 3 },
+  newRequestTitle: { color: colors.text, fontSize: 16, lineHeight: 21, fontWeight: '800' },
+  newRequestDetails: { color: colors.muted, fontSize: 13, lineHeight: 19 },
+  newRequestDistance: { color: colors.primary, fontSize: 13, lineHeight: 19, fontWeight: '700' },
+  newRequestDistanceUnavailable: { color: colors.warning },
+  newRequestDeadline: { color: colors.warning, fontSize: 12, lineHeight: 18, fontWeight: '700' },
+  newRequestClose: { position: 'absolute', top: 12, right: 12, width: 30, height: 30, alignItems: 'center', justifyContent: 'center' },
+  newRequestButton: { minHeight: 44, width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 22, backgroundColor: colors.primary },
+  newRequestButtonText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
+  newRequestActions: { width: '100%', flexDirection: 'row', gap: 8 },
+  newRequestAccept: { minHeight: 42, flex: 1, alignItems: 'center', justifyContent: 'center', borderRadius: 21, backgroundColor: colors.primary },
+  newRequestDecline: { minHeight: 42, flex: 1, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border, borderRadius: 21, backgroundColor: colors.surface },
+  newRequestDeclineText: { color: colors.text, fontSize: 15, fontWeight: '700' },
+  quickReason: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 15, borderWidth: 1, borderColor: colors.border, borderRadius: 16, backgroundColor: colors.surface },
+  quickReasonText: { color: colors.text, fontSize: 15, fontWeight: '700' },
   weeklySection: { padding: 16, marginBottom: 14, borderWidth: 1, borderColor: colors.border, borderRadius: 22, backgroundColor: colors.surface },
   weeklyHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   availabilityCount: { minWidth: 82, alignItems: 'center', paddingHorizontal: 10, paddingVertical: 7, borderRadius: 13, backgroundColor: colors.primarySoft },

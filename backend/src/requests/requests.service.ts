@@ -234,9 +234,17 @@ export class RequestsService {
       const farm = recipient.request.farmLocationId
         ? farmer?.farms?.find((location) => location.id === recipient.request.farmLocationId)
         : undefined;
-      if (typeof farm?.latitude === 'number' && Number.isFinite(farm.latitude)
-        && typeof farm.longitude === 'number' && Number.isFinite(farm.longitude)) {
-        destinationByRequestId.set(recipient.requestId, { latitude: farm.latitude, longitude: farm.longitude });
+      const latitude = typeof farm?.latitude === 'number' && Number.isFinite(farm.latitude)
+        ? farm.latitude
+        : farmer?.homeLatitude;
+      const longitude = typeof farm?.longitude === 'number' && Number.isFinite(farm.longitude)
+        ? farm.longitude
+        : farmer?.homeLongitude;
+      if (typeof latitude === 'number' && Number.isFinite(latitude)
+        && typeof longitude === 'number' && Number.isFinite(longitude)) {
+        // Use the selected farm pin first; fall back to the farmer's saved home/farm location
+        // when the request was created from the typed location field.
+        destinationByRequestId.set(recipient.requestId, { latitude, longitude });
       }
     }
     const uniqueDestinations = new Map<string, Coordinates>();

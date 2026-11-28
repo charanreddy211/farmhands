@@ -408,17 +408,16 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
     <Modal transparent animationType="slide" visible={acceptOpen} onRequestClose={() => setAcceptOpen(false)}>
       <View style={styles.modalBackdrop}>
         <View style={styles.modalSheet}>
-          <Text style={styles.modalTitle}>Confirm your availability</Text>
-          <Text style={styles.helperText}>
-            Your availability choice covers {acceptingPeopleCount} {acceptingPeopleCount === 1 ? 'person' : 'people'}. Accepting confirms that headcount.
-          </Text>
-          <Text style={styles.helperText}>
-            {selectedRequest?.maxAcceptingPeople
-              ? `The farmer requested ${selectedRequest.request.peopleNeeded} people.`
-              : 'No places remain on this request. Refresh your requests to check for updates.'}
-          </Text>
-          <Text style={styles.helperText}>Distance to farm: {distanceLabel(selectedRequest?.distanceKm)}</Text>
-          {selectedRequest?.distanceKm == null && <Text style={styles.helperText}>Set both locations to show road distance.</Text>}
+          <Text style={styles.modalTitle}>Accept this work?</Text>
+          {selectedRequest && <View style={styles.acceptSummary}>
+            <SummaryValue label="People" value={`${acceptingPeopleCount}`} />
+            <SummaryValue label="Pay" value={`₹${selectedRequest.request.payPerDay.toLocaleString('en-IN')} / day`} />
+            <SummaryValue label="Work" value={selectedRequest.request.workType} />
+            <SummaryValue label="Crop" value={selectedRequest.request.crop} />
+            <SummaryValue label="Date" value={formatDateRange(selectedRequest.request.startDate, selectedRequest.request.endDate)} />
+            <SummaryValue label="Distance" value={distanceLabel(selectedRequest.distanceKm)} last />
+          </View>}
+          {!selectedRequest?.maxAcceptingPeople && <Text style={styles.errorText}>No places remain. Refresh and try again.</Text>}
           {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
           <Pressable
             style={[styles.primaryButton, (!selectedRequest?.maxAcceptingPeople || responding) && styles.buttonDisabled]}
@@ -505,6 +504,10 @@ function RequestCard({ item, bucket, onOpen, onAccept, onCall, onDecline, respon
 }) {
   const farmerName = item.farmer?.name || 'Farmer profile unavailable';
   return <View style={styles.requestCard}>
+    {bucket === 'new' && <View style={styles.newRequestLabel}>
+      <Icon name="flash-outline" size={15} color={colors.primary} />
+      <Text style={styles.newRequestLabelText}>New request - please review</Text>
+    </View>}
     <Pressable style={styles.cardMain} onPress={onOpen} accessibilityRole="button" accessibilityLabel={`View request from ${farmerName}`}>
       {item.farmer?.profileImageUrl
         ? <Image source={{ uri: item.farmer.profileImageUrl }} style={styles.avatarImage} />
@@ -518,12 +521,18 @@ function RequestCard({ item, bucket, onOpen, onAccept, onCall, onDecline, respon
     <Text style={styles.requestSummary}>
       {formatDateRange(item.request.startDate, item.request.endDate)} · <Text style={styles.payText}>₹{item.request.payPerDay.toLocaleString('en-IN')}/day</Text>
     </Text>
+    <View style={styles.distanceRow}>
+      <Icon name="navigate-outline" size={16} color={item.distanceKm == null ? colors.warning : colors.primary} />
+      <Text style={[styles.distanceText, item.distanceKm == null && styles.distanceUnavailable]}>
+        {item.distanceKm == null ? 'Distance unavailable' : `${item.distanceKm.toFixed(1)} km driving distance`}
+      </Text>
+    </View>
     {item.reviewReminderDue && <Pressable style={styles.reviewReminder} onPress={onOpen} accessibilityRole="button">
       <Icon name="star-outline" color={colors.primary} size={17} />
       <Text style={styles.reviewReminderText}>Feedback due · Rate farmer</Text>
       <Icon name="chevron-forward" color={colors.primary} size={16} />
     </Pressable>}
-    {bucket === 'new' && <Text style={styles.helperText}>{countdown(item.expiresAt)}</Text>}
+    {bucket === 'new' && <Text style={styles.deadlineText}>{countdown(item.expiresAt)}</Text>}
     {bucket === 'new' ? <View style={styles.actionRow}>
       <Pressable style={[styles.acceptButton, responding && styles.buttonDisabled]} onPress={onAccept} disabled={responding} accessibilityRole="button">
         {responding && <ActivityIndicator color="#FFFFFF" />}
@@ -563,6 +572,13 @@ function DetailRow({ icon, label, value, last = false }: {
   </View>;
 }
 
+function SummaryValue({ label, value, last = false }: { label: string; value: string; last?: boolean }) {
+  return <View style={[styles.summaryValueRow, last && styles.summaryValueRowLast]}>
+    <Text style={styles.summaryValueLabel}>{label}</Text>
+    <Text style={styles.summaryValueText} numberOfLines={2}>{value}</Text>
+  </View>;
+}
+
 function PrimaryButton({ label, onPress, disabled }: { label: string; onPress: () => void; disabled: boolean }) {
   return <Pressable style={[styles.primaryButton, disabled && styles.buttonDisabled]} onPress={onPress} disabled={disabled} accessibilityRole="button">
     {disabled && <ActivityIndicator color="#FFFFFF" />}
@@ -599,6 +615,8 @@ const styles = StyleSheet.create({
   emptyTitle: { color: colors.text, fontSize: 20, fontWeight: '700', textAlign: 'center' },
   emptyText: { color: colors.muted, fontSize: 15, lineHeight: 22, textAlign: 'center' },
   requestCard: { padding: 18, borderWidth: 1, borderColor: colors.border, borderRadius: 24, backgroundColor: colors.surface },
+  newRequestLabel: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 10, paddingHorizontal: 10, paddingVertical: 7, alignSelf: 'flex-start', borderRadius: 12, backgroundColor: colors.primarySoft },
+  newRequestLabelText: { color: colors.primary, fontSize: 12, fontWeight: '800' },
   cardMain: { minHeight: 68, flexDirection: 'row', alignItems: 'center', gap: 12 },
   avatar: { width: 56, height: 56, alignItems: 'center', justifyContent: 'center', borderRadius: 28, backgroundColor: colors.surfaceMuted },
   avatarImage: { width: 56, height: 56, borderRadius: 28, backgroundColor: colors.surfaceMuted },
@@ -608,6 +626,9 @@ const styles = StyleSheet.create({
   farmerName: { color: colors.text, fontSize: 19, lineHeight: 25, fontWeight: '700' },
   cardMeta: { color: colors.muted, fontSize: 15, lineHeight: 21 },
   requestSummary: { color: colors.muted, fontSize: 16, lineHeight: 24, marginTop: 14, marginBottom: 14 },
+  distanceRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 12 },
+  distanceText: { color: colors.primary, fontSize: 14, fontWeight: '700' },
+  distanceUnavailable: { color: colors.warning },
   reviewReminder: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12, paddingHorizontal: 12, borderRadius: 16, backgroundColor: colors.primarySoft },
   reviewReminderText: { flex: 1, color: colors.primary, fontSize: 14, fontWeight: '700' },
   payText: { color: colors.text, fontWeight: '700' },
@@ -619,6 +640,7 @@ const styles = StyleSheet.create({
   responseLabel: { color: colors.muted, fontSize: 14, fontWeight: '600' },
   declineReasonText: { color: colors.muted, fontSize: 14, lineHeight: 20, marginTop: 5 },
   helperText: { color: colors.muted, fontSize: 14, lineHeight: 20 },
+  deadlineText: { color: colors.warning, fontSize: 14, lineHeight: 20, fontWeight: '700', marginBottom: 10 },
   detailContent: { width: '100%', maxWidth: 760, alignSelf: 'center', gap: 18, padding: 20, paddingBottom: 32 },
   loadingRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   detailActions: { gap: 10, marginTop: 4 },
@@ -644,6 +666,11 @@ const styles = StyleSheet.create({
   modalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(17, 26, 46, 0.48)' },
   modalSheet: { gap: 12, padding: 20, paddingBottom: 30, borderTopLeftRadius: 28, borderTopRightRadius: 28, backgroundColor: colors.background },
   modalTitle: { color: colors.text, fontSize: 24, lineHeight: 30, fontWeight: '800', marginBottom: 4 },
+  acceptSummary: { paddingHorizontal: 14, borderRadius: 18, backgroundColor: colors.surface },
+  summaryValueRow: { minHeight: 43, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, borderBottomWidth: 1, borderBottomColor: colors.border },
+  summaryValueRowLast: { borderBottomWidth: 0 },
+  summaryValueLabel: { color: colors.muted, fontSize: 14 },
+  summaryValueText: { flex: 1, color: colors.text, fontSize: 15, fontWeight: '800', textAlign: 'right' },
   reasonOption: { minHeight: 62, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 17, borderWidth: 1, borderColor: colors.border, borderRadius: 20, backgroundColor: colors.surface },
   reasonOptionSelected: { borderWidth: 2, borderColor: colors.primary },
   reasonText: { color: colors.text, fontSize: 17, fontWeight: '600' },
