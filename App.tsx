@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Image, Pressable, SafeAreaView, ScrollView, StyleSheet, TextInput as NativeTextInput, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, AppState, Image, Platform, Pressable, SafeAreaView, ScrollView, StyleSheet, TextInput as NativeTextInput, View, useWindowDimensions } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import Constants from 'expo-constants';
+import * as Device from 'expo-device';
+import * as Notifications from 'expo-notifications';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -28,6 +31,7 @@ import AppTextInput from './components/AppTextInput';
 import { fetchProfile, FarmLocation, UserProfile } from './api/profile';
 import { API_URL } from './api/requests';
 import { fetchFarmerAlerts, type FarmerAlert } from './api/workers';
+import { registerExpoPushToken, unregisterExpoPushToken } from './api/push-notifications';
 import { colors, screenBackgroundGradient } from './theme';
 
 type NetworkTab = 'find' | 'bookings' | 'alerts' | 'workers';
@@ -36,6 +40,14 @@ type StoredSession = { userId: string; phone: string; expiresAt: number };
 const SESSION_STORAGE_KEY = 'farmhands.session';
 const FARMER_ALERTS_SEEN_KEY = 'farmhands.alerts.seenAt';
 const SESSION_DURATION_MS = 30 * 24 * 60 * 60 * 1000;
+
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowAlert: true,
+    shouldPlaySound: true,
+    shouldSetBadge: false,
+  }),
+});
 
 function Icon({ name, size = 20, color = '#2563EB' }: { name: keyof typeof Ionicons.glyphMap; size?: number; color?: string }) {
   return <Ionicons name={name} size={size} color={color} />;
@@ -166,6 +178,49 @@ export default function App() {
       subscription.remove();
     };
   }, [userId, isFarmer, networkTab, farmerAlertSeenAt]);
+
+  useEffect(() => {
+    if (!userId || !Device.isDevice) return;
+
+    let active = true;
+    let token: string | null = null;
+    const registration = (async () => {
+      if (Platform.OS === 'android') {
+        await Notifications.setNotificationChannelAsync('default', {
+          name: 'Default',
+          importance: Notifications.AndroidImportance.MAX,
+          vibrationPattern: [0, 250, 250, 250],
+          lightColor: '#1B52BC',
+        });
+      }
+
+      let permission = await Notifications.getPermissionsAsync();
+      if (permission.status !== 'granted') {
+        permission = await Notifications.requestPermissionsAsync();
+      }
+      if (permission.status !== 'granted') return;
+
+      const projectId = Constants.easConfig?.projectId ?? Constants.expoConfig?.extra?.eas?.projectId;
+      if (!projectId) throw new Error('Expo project ID is missing from the app configuration.');
+
+      const pushToken = (await Notifications.getExpoPushTokenAsync({ projectId })).data;
+      if (!active) return;
+      token = pushToken;
+      await registerExpoPushToken(userId, pushToken);
+    })().catch((error: unknown) => {
+      if (active) console.error('[Farmhands] Could not register push notifications.', error);
+    });
+
+    return () => {
+      active = false;
+      const registeredToken = token;
+      if (registeredToken) {
+        void registration
+          .then(() => unregisterExpoPushToken(userId, registeredToken))
+          .catch((error: unknown) => console.error('[Farmhands] Could not unregister push notifications.', error));
+      }
+    };
+  }, [userId]);
 
   const markFarmerAlertsSeen = useCallback(async (alerts: FarmerAlert[]) => {
     if (!userId || !alerts.length) return;

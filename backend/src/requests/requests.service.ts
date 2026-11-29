@@ -42,6 +42,7 @@ import type { Coordinates } from '../common/distance';
 import { currentFarmDate, isReviewReminderDue, isSameDayAvailabilityOpen } from '../common/farm-time';
 import { PlacesService } from '../places/places.service';
 import { FarmerReview } from '../workers/farmer-review.entity';
+import { NotificationsService } from '../notifications/notifications.service';
 
 export type RequestStatus = RequestEntity['status'];
 export type WorkerRequestBucket = 'new' | 'accepted' | 'past';
@@ -76,6 +77,7 @@ export class RequestsService {
     private readonly farmerReviews: Repository<FarmerReview>,
     private readonly dataSource: DataSource,
     private readonly places: PlacesService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   findAll(status?: RequestStatus): Promise<RequestEntity[]> {
@@ -140,7 +142,7 @@ export class RequestsService {
         throw new BadRequestException('One or more selected workers are no longer available for those dates.');
       }
     }
-    return this.dataSource.transaction(async (manager) => {
+    const request = await this.dataSource.transaction(async (manager) => {
       for (const workerId of [...input.workerIds].sort()) {
         await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [workerId]);
       }
@@ -170,6 +172,12 @@ export class RequestsService {
       }
       return request;
     });
+    void this.notifications.sendToUsers(input.workerIds, {
+      title: 'New work request',
+      body: `${input.title} - ${input.peopleNeeded} worker${input.peopleNeeded === 1 ? '' : 's'} needed`,
+      data: { type: 'request_created', requestId: request.id },
+    });
+    return request;
   }
 
   async findForWorker(workerId: string, bucket: WorkerRequestBucket) {
@@ -318,7 +326,7 @@ export class RequestsService {
     if (!worker.roles.includes('labour')) throw new ForbiddenException('Only labour profiles can respond to requests.');
 
     await this.expirePendingRequests();
-    return this.dataSource.transaction(async (manager) => {
+    const result = await this.dataSource.transaction(async (manager) => {
       if (status === RequestResponseAction.ACCEPT) {
         await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [workerId]);
       }
@@ -401,8 +409,21 @@ export class RequestsService {
         }
       }
 
-      return { requestId, workerId, status };
+      return {
+        response: { requestId, workerId, status },
+        farmerId: request.farmerId,
+        requestTitle: request.title,
+      };
     });
+    void this.notifications.sendToUsers([result.farmerId], {
+      title: status === RequestResponseAction.ACCEPT ? 'Request accepted' : 'Request declined',
+      body: `${worker.firstName} ${worker.lastName} ${status === RequestResponseAction.ACCEPT ? 'accepted' : 'declined'} "${result.requestTitle}".`.trim(),
+      data: {
+        type: status === RequestResponseAction.ACCEPT ? 'request_accepted' : 'request_declined',
+        requestId,
+      },
+    });
+    return result.response;
   }
 
   async cancelRequest(requestId: string, farmerId: string, reason?: BookingCancellationReasonDto) {
@@ -578,7 +599,7 @@ export class RequestsService {
   }
 
   async cancelBooking(requestId: string, workerId: string, userId: string, reason: BookingCancellationReasonDto) {
-    return this.dataSource.transaction(async (manager) => {
+    const result = await this.dataSource.transaction(async (manager) => {
       const bookingRepository = manager.getRepository(Booking);
       const booking = await bookingRepository.findOne({
         where: { requestId, workerId },
@@ -613,8 +634,20 @@ export class RequestsService {
         request.status = 'open';
         await requestRepository.save(request);
       }
-      return { requestId, workerId, status: booking.status, cancellationReason: booking.cancellationReason };
+      return {
+        response: { requestId, workerId, status: booking.status, cancellationReason: booking.cancellationReason },
+        farmerId: booking.farmerId,
+        requestTitle: request?.title ?? 'A work',
+      };
     });
+    const recipientId = userId === workerId ? result.farmerId : workerId;
+    const actor = userId === workerId ? 'A worker' : 'The farmer';
+    void this.notifications.sendToUsers([recipientId], {
+      title: 'Booking cancelled',
+      body: `${actor} cancelled the booking for "${result.requestTitle}".`,
+      data: { type: 'booking_cancelled', requestId },
+    });
+    return result.response;
   }
 
   private async expirePendingRequests(): Promise<void> {
