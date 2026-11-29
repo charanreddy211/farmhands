@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "752902386433",
+    "project_id": "farmhands-93f07",
+    "storage_bucket": "farmhands-93f07.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:752902386433:android:6214659ca412c4b1b5e100",
+        "android_client_info": {
+          "package_name": "com.farmhands.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDPla0-pcknDdSViwfYduyEuRNP8aZfZtw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
