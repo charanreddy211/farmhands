@@ -796,21 +796,9 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
             })}
           </View>
           <View style={styles.weeklyFooter}>
-            <Text style={styles.cardText}>{groupLoading
-              ? 'Loading group size…'
-              : groupError
-                ? 'Group unavailable; solo work is still open.'
-                : groupEnabled
-                  ? 'Choose solo, group, or off for each day.'
-                  : 'Working alone. Add a group anytime.'}</Text>
-            {!!groupError && <Pressable onPress={() => { void reloadGroupSize(); }} disabled={groupLoading} accessibilityRole="button">
-              <Text style={styles.calendarLink}>Retry</Text>
-            </Pressable>}
-            <Pressable onPress={() => navigateScreen('availability')} accessibilityRole="button" accessibilityLabel="Open full availability calendar">
-              <View style={styles.calendarLinkRow}>
-                <Icon name="calendar-outline" size={17} color={colors.primary} />
-                <Text style={styles.calendarLink}>All dates</Text>
-              </View>
+            <Pressable style={styles.calendarLinkRow} onPress={() => navigateScreen('availability')} accessibilityRole="button" accessibilityLabel="Open full availability calendar">
+              <Icon name="calendar-outline" size={17} color={colors.primary} />
+              <Text style={styles.calendarLink}>All dates</Text>
             </Pressable>
           </View>
         </View>
@@ -1191,9 +1179,9 @@ const styles = StyleSheet.create({
   weekDayStatus: { minWidth: 32, textAlign: 'center', color: colors.muted, fontSize: 9, fontWeight: '700' },
   weekDayStatusAvailable: { color: colors.primary, backgroundColor: '#FFFFFF', overflow: 'hidden', paddingHorizontal: 5, paddingVertical: 2, borderRadius: 5 },
   weekDayStatusBooked: { color: colors.warning, backgroundColor: '#FEF3C7', overflow: 'hidden', paddingHorizontal: 3, paddingVertical: 2, borderRadius: 5 },
-  weeklyFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  weeklyFooter: { width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 12, marginTop: 2 },
   cutoffNote: { color: colors.warning, fontSize: 12, lineHeight: 18, marginTop: 6 },
-  calendarLinkRow: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 6, paddingLeft: 6 },
+  calendarLinkRow: { minHeight: 32, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingHorizontal: 6, flexShrink: 0 },
   calendarLink: { color: colors.primary, fontSize: 12, fontWeight: '700' },
   calendarDetails: { padding: 14, marginBottom: 16, borderRadius: 16, backgroundColor: colors.primarySoft },
   shiftCard: { padding: 18, marginBottom: 16, borderWidth: 1, borderColor: colors.border, borderRadius: 22, backgroundColor: colors.surface },
