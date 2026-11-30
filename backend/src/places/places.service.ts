@@ -1,4 +1,5 @@
-import { BadGatewayException, BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { BadGatewayException, BadRequestException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { distanceInKm } from '../common/distance';
 
 type PlacePrediction = {
   placeId: string;
@@ -14,6 +15,7 @@ type PlaceDetails = {
 };
 
 export type Coordinates = { latitude: number; longitude: number };
+export type DistanceResult = { distanceKm: number | null; isApproximate: boolean };
 
 type RouteMatrixElement = {
   originIndex?: number;
@@ -25,9 +27,10 @@ type RouteMatrixElement = {
 
 @Injectable()
 export class PlacesService {
+  private readonly logger = new Logger(PlacesService.name);
   private readonly apiKey = process.env.GOOGLE_MAPS_API_KEY;
   private readonly routeMatrixUrl = 'https://routes.googleapis.com/distanceMatrix/v2:computeRouteMatrix';
-  private readonly drivingDistanceCache = new Map<string, { distanceKm: number | null; expiresAt: number }>();
+  private readonly drivingDistanceCache = new Map<string, DistanceResult & { expiresAt: number }>();
 
   async autocomplete(input: string): Promise<PlacePrediction[]> {
     if (!input?.trim()) return [];
@@ -76,25 +79,26 @@ export class PlacesService {
     };
   }
 
-  async drivingDistances(origin: Coordinates, destinations: Coordinates[]): Promise<Array<number | null>> {
+  async drivingDistances(origin: Coordinates, destinations: Coordinates[]): Promise<DistanceResult[]> {
     if (!destinations.length) return [];
     for (const point of [origin, ...destinations]) {
       if (!Number.isFinite(point.latitude) || point.latitude < -90 || point.latitude > 90
         || !Number.isFinite(point.longitude) || point.longitude < -180 || point.longitude > 180) {
-        throw new BadRequestException('Valid coordinates are required for road distance calculations.');
+        throw new BadRequestException('Valid coordinates are required for distance calculations.');
       }
     }
-    if (!this.apiKey) {
-      throw new ServiceUnavailableException('Google Routes is not configured. Set GOOGLE_MAPS_API_KEY on the backend.');
-    }
+    const apiKey = this.apiKey;
 
-    const distances: Array<number | null> = Array(destinations.length).fill(null);
+    const distances: DistanceResult[] = Array.from(
+      { length: destinations.length },
+      () => ({ distanceKm: null, isApproximate: false }),
+    );
     const pendingByKey = new Map<string, { indexes: number[]; destination: Coordinates }>();
     destinations.forEach((destination, index) => {
       const key = `${origin.latitude},${origin.longitude}>${destination.latitude},${destination.longitude}`;
       const cached = this.drivingDistanceCache.get(key);
       if (cached && cached.expiresAt > Date.now()) {
-        distances[index] = cached.distanceKm;
+        distances[index] = { distanceKm: cached.distanceKm, isApproximate: cached.isApproximate };
         return;
       }
       if (cached) this.drivingDistanceCache.delete(key);
@@ -103,66 +107,103 @@ export class PlacesService {
       else pendingByKey.set(key, { indexes: [index], destination });
     });
     const uncached = [...pendingByKey.entries()].map(([key, value]) => ({ key, ...value }));
-    const batchSize = 625;
-    for (let start = 0; start < uncached.length; start += batchSize) {
-      const batch = uncached.slice(start, start + batchSize);
-      const response = await fetch(this.routeMatrixUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Goog-Api-Key': this.apiKey,
-          'X-Goog-FieldMask': 'originIndex,destinationIndex,distanceMeters,condition,status',
-        },
-        body: JSON.stringify({
-          origins: [{ waypoint: { location: { latLng: origin } } }],
-          destinations: batch.map(({ destination }) => ({ waypoint: { location: { latLng: destination } } })),
-          travelMode: 'DRIVE',
-          routingPreference: 'TRAFFIC_UNAWARE',
-        }),
-      });
-      if (!response.ok) {
-        const body = await response.text();
-        throw new BadGatewayException(`Google Routes request failed (${response.status}): ${body}`);
-      }
-
-      const elements = await response.json() as RouteMatrixElement[];
-      if (!Array.isArray(elements) || elements.length !== batch.length) {
-        throw new BadGatewayException('Google Routes returned an incomplete distance matrix.');
-      }
-      const batchDistances: Array<number | null> = Array(batch.length).fill(null);
-      const seenIndexes = new Set<number>();
-      for (const element of elements) {
-        const index = element.destinationIndex;
-        if (element.originIndex !== 0 || typeof index !== 'number'
-          || !Number.isInteger(index) || index < 0 || index >= batch.length) {
-          throw new BadGatewayException('Google Routes returned an invalid distance matrix.');
-        }
-        if (seenIndexes.has(index)) throw new BadGatewayException('Google Routes returned a duplicate distance result.');
-        seenIndexes.add(index);
-        if (element.condition === 'ROUTE_NOT_FOUND') continue;
-        if (element.status?.code && element.status.code !== 0) {
-          throw new BadGatewayException(`Google Routes could not calculate a distance: ${element.status.message ?? 'unknown route error'}`);
-        }
-        if (element.condition === 'ROUTE_EXISTS' && typeof element.distanceMeters === 'number'
-          && Number.isFinite(element.distanceMeters) && element.distanceMeters >= 0) {
-          batchDistances[index] = element.distanceMeters / 1000;
-        } else {
-          throw new BadGatewayException('Google Routes returned an invalid route result.');
-        }
-      }
-      if (seenIndexes.size !== batch.length) {
-        throw new BadGatewayException('Google Routes returned an incomplete distance matrix.');
-      }
-      for (let index = 0; index < batch.length; index += 1) {
-        const { indexes, key } = batch[index];
-        const distanceKm = batchDistances[index];
-        for (const destinationIndex of indexes) distances[destinationIndex] = distanceKm;
-        this.drivingDistanceCache.set(key, { distanceKm, expiresAt: Date.now() + 60 * 60 * 1000 });
-      }
+    const cacheDistance = (key: string, result: DistanceResult, ttl: number) => {
+      this.drivingDistanceCache.set(key, { ...result, expiresAt: Date.now() + ttl });
       while (this.drivingDistanceCache.size > 10000) {
         const oldestKey = this.drivingDistanceCache.keys().next().value;
         if (typeof oldestKey !== 'string') break;
         this.drivingDistanceCache.delete(oldestKey);
+      }
+    };
+    const setIndexes = (indexes: number[], result: DistanceResult) => {
+      for (const index of indexes) distances[index] = result;
+    };
+    const fallbackDistance = (destination: Coordinates): DistanceResult => ({
+      distanceKm: distanceInKm(origin, destination),
+      isApproximate: true,
+    });
+
+    if (!apiKey) {
+      if (uncached.length) {
+        this.logger.warn('Google Routes is not configured; using straight-line distance estimates.');
+        for (const { key, indexes, destination } of uncached) {
+          const result = fallbackDistance(destination);
+          setIndexes(indexes, result);
+          cacheDistance(key, result, 5 * 60 * 1000);
+        }
+      }
+      return distances;
+    }
+
+    const batchSize = 625;
+    for (let start = 0; start < uncached.length; start += batchSize) {
+      const batch = uncached.slice(start, start + batchSize);
+      try {
+        const response = await fetch(this.routeMatrixUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Goog-Api-Key': apiKey,
+            'X-Goog-FieldMask': 'originIndex,destinationIndex,distanceMeters,condition,status',
+          },
+          body: JSON.stringify({
+            origins: [{ waypoint: { location: { latLng: origin } } }],
+            destinations: batch.map(({ destination }) => ({ waypoint: { location: { latLng: destination } } })),
+            travelMode: 'DRIVE',
+            routingPreference: 'TRAFFIC_UNAWARE',
+          }),
+          signal: AbortSignal.timeout(10000),
+        });
+        if (!response.ok) {
+          const body = await response.text();
+          throw new Error(`Google Routes request failed (${response.status}): ${body}`);
+        }
+
+        const elements = await response.json() as RouteMatrixElement[];
+        if (!Array.isArray(elements) || elements.length !== batch.length) {
+          throw new Error('Google Routes returned an incomplete distance matrix.');
+        }
+        const batchDistances: DistanceResult[] = Array.from(
+          { length: batch.length },
+          () => ({ distanceKm: null, isApproximate: false }),
+        );
+        const seenIndexes = new Set<number>();
+        for (const element of elements) {
+          const index = element.destinationIndex;
+          if (element.originIndex !== 0 || typeof index !== 'number'
+            || !Number.isInteger(index) || index < 0 || index >= batch.length) {
+            throw new Error('Google Routes returned an invalid distance matrix.');
+          }
+          if (seenIndexes.has(index)) throw new Error('Google Routes returned a duplicate distance result.');
+          seenIndexes.add(index);
+          if (element.condition === 'ROUTE_NOT_FOUND') continue;
+          if (element.status?.code && element.status.code !== 0) {
+            throw new Error(`Google Routes could not calculate a distance: ${element.status.message ?? 'unknown route error'}`);
+          }
+          if (element.condition === 'ROUTE_EXISTS' && typeof element.distanceMeters === 'number'
+            && Number.isFinite(element.distanceMeters) && element.distanceMeters >= 0) {
+            batchDistances[index] = { distanceKm: element.distanceMeters / 1000, isApproximate: false };
+          } else {
+            throw new Error('Google Routes returned an invalid route result.');
+          }
+        }
+        if (seenIndexes.size !== batch.length) {
+          throw new Error('Google Routes returned an incomplete distance matrix.');
+        }
+        for (let index = 0; index < batch.length; index += 1) {
+          const { indexes, key } = batch[index];
+          const result = batchDistances[index];
+          setIndexes(indexes, result);
+          cacheDistance(key, result, 60 * 60 * 1000);
+        }
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        this.logger.warn(`Google Routes unavailable (${reason}); using straight-line distance estimates.`);
+        for (const { key, indexes, destination } of batch) {
+          const result = fallbackDistance(destination);
+          setIndexes(indexes, result);
+          cacheDistance(key, result, 5 * 60 * 1000);
+        }
       }
     }
     return distances;

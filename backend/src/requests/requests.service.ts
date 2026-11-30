@@ -270,15 +270,19 @@ export class RequestsService {
     const roadDistances = workerCoordinates
       ? await this.places.drivingDistances(workerCoordinates, destinationEntries.map(([, coordinates]) => coordinates))
       : [];
-    const roadDistanceByDestination = new Map(destinationEntries.map(([key], index) => [key, roadDistances[index] ?? null]));
+    const roadDistanceByDestination = new Map(destinationEntries.map(([key], index) => [
+      key,
+      roadDistances[index] ?? { distanceKm: null, isApproximate: false },
+    ]));
 
     return visible.map((recipient) => {
       const farmer = recipient.request.farmerId ? farmerById.get(recipient.request.farmerId) : undefined;
       const farmCoordinates = destinationByRequestId.get(recipient.requestId);
       const destinationKey = farmCoordinates ? `${farmCoordinates.latitude},${farmCoordinates.longitude}` : null;
-      const rawDistanceKm = workerCoordinates && destinationKey
-        ? roadDistanceByDestination.get(destinationKey) ?? null
-        : null;
+      const distanceResult = workerCoordinates && destinationKey
+        ? roadDistanceByDestination.get(destinationKey)
+        : undefined;
+      const rawDistanceKm = distanceResult?.distanceKm ?? null;
       return {
         request: {
           id: recipient.request.id,
@@ -294,6 +298,7 @@ export class RequestsService {
         },
         responseStatus: recipient.status,
         distanceKm: rawDistanceKm === null ? null : Math.round(rawDistanceKm * 10) / 10,
+        distanceIsApproximate: distanceResult?.isApproximate ?? false,
         declineReason: recipient.declineReason,
         maxAcceptingPeople: Math.min(
           labourAvailabilityRangeCapacity(

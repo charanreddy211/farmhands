@@ -55,6 +55,7 @@ export type WorkerRequest = {
   request: Pick<LabourRequest, 'id' | 'title' | 'workType' | 'crop' | 'area' | 'startDate' | 'endDate' | 'peopleNeeded' | 'payPerDay' | 'status'>;
   responseStatus: 'pending' | 'accepted' | 'declined' | 'expired' | 'cancelled';
   distanceKm: number | null;
+  distanceIsApproximate?: boolean;
   declineReason: RequestDeclineReason | null;
   maxAcceptingPeople: number;
   respondedAt: string | null;

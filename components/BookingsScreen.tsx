@@ -69,7 +69,16 @@ function countdown(expiresAt: string): string {
   return hours ? `Reply due in ${hours}h` : `Reply due in ${minutes}m`;
 }
 
-export default function BookingsScreen({ farmerId, alertCount, alertCountError, initialBucket = 'upcoming', onFindWorkers, onBack, onOpenAlerts, onOpenProfile }: Props) {
+export default function BookingsScreen({
+  farmerId,
+  alertCount,
+  alertCountError,
+  initialBucket = 'upcoming',
+  onFindWorkers,
+  onBack,
+  onOpenAlerts,
+  onOpenProfile,
+}: Props) {
   const [bucket, setBucket] = useState<BookingBucket>(initialBucket);
   const [items, setItems] = useState<Record<BookingBucket, BookingListItem[]>>({
     upcoming: [],

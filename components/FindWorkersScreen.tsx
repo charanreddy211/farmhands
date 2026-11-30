@@ -735,7 +735,7 @@ export default function FindWorkersScreen({
           <View style={styles.profileAvatar}><Text style={styles.profileAvatarText}>{initials(selectedWorker.name)}</Text></View>
           <View style={styles.profileHeaderCopy}>
             <Text style={styles.profileName}>{selectedWorker.name}</Text>
-            <Text style={styles.profileMeta}><Icon name="location-outline" size={17} color={colors.muted} /> {selectedWorker.distanceKm === null ? selectedWorker.area || 'Location not set' : `About ${selectedWorker.distanceKm.toFixed(1)} km away · ${selectedWorker.area}`}</Text>
+            <Text style={styles.profileMeta}><Icon name="location-outline" size={17} color={colors.muted} /> {selectedWorker.distanceKm === null ? selectedWorker.area || 'Location not set' : `About ${selectedWorker.distanceKm.toFixed(1)} km away${selectedWorker.distanceIsApproximate ? ' (straight-line estimate)' : ''} · ${selectedWorker.area}`}</Text>
           </View>
         </View>
         <View style={styles.statsRow}>
@@ -1049,7 +1049,7 @@ export default function FindWorkersScreen({
               </View>
               <Text style={styles.workerMeta}>
                 {worker.rating === null ? 'No ratings yet' : `★ ${worker.rating.toFixed(1)} · ${worker.reviewCount} reviews`}
-                {worker.distanceKm === null ? '' : ` · About ${worker.distanceKm.toFixed(1)} km away`}
+                {worker.distanceKm === null ? '' : ` · About ${worker.distanceKm.toFixed(1)} km away${worker.distanceIsApproximate ? ' (straight-line estimate)' : ''}`}
               </Text>
               <Text style={styles.workerRate}>
                 {worker.dailyRate === null ? 'Daily rate not set' : `₹${worker.dailyRate}/day`}

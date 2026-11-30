@@ -11,6 +11,7 @@ export type WorkerProfile = {
   dailyRate: number | null;
   travelRadius: number | null;
   distanceKm: number | null;
+  distanceIsApproximate?: boolean;
   available: boolean;
   availableDates: string[];
   labourShift: 'morning' | 'full_day';

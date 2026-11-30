@@ -589,7 +589,9 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
           <Text style={styles.newRequestDetails}>{newRequestPreview.request.workType} · {newRequestPreview.request.crop}</Text>
           <Text style={styles.newRequestDetails}>{requestDateLabel(newRequestPreview.request.startDate, newRequestPreview.request.endDate)} · ₹{newRequestPreview.request.payPerDay.toLocaleString('en-IN')}/day</Text>
           <Text style={[styles.newRequestDistance, newRequestPreview.distanceKm == null && styles.newRequestDistanceUnavailable]}>
-            {newRequestPreview.distanceKm == null ? 'Distance unavailable' : `${newRequestPreview.distanceKm.toFixed(1)} km driving distance`}
+            {newRequestPreview.distanceKm == null
+              ? 'Distance unavailable'
+              : `${newRequestPreview.distanceKm.toFixed(1)} km ${newRequestPreview.distanceIsApproximate ? '(approx. straight-line)' : 'driving distance'}`}
           </Text>
           <Text style={styles.newRequestDeadline}>{countdown(newRequestPreview.expiresAt)}</Text>
         </View>

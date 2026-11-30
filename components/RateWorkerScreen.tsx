@@ -124,7 +124,7 @@ export default function RateWorkerScreen({
       {workerImageUrl
         ? <Image source={{ uri: workerImageUrl }} style={styles.avatarImage} />
         : <View style={styles.avatar}><Text style={styles.avatarText}>{workerName.charAt(0).toUpperCase() || '?'}</Text></View>}
-      <Text style={styles.title}>How was {workerName}'s work?</Text>
+      <Text style={styles.title}>How was {workerName}{peopleNeeded > 1 ? "'s group?" : "'s work?"}</Text>
       <Text style={styles.subtitle}>{formatDate(startDate)} – {formatDate(endDate)} · {requestTitle}</Text>
 
       <View style={styles.stars} accessibilityRole="radiogroup" accessibilityLabel="Rating">

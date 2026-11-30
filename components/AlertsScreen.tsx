@@ -12,6 +12,7 @@ type Props = {
   onBack: () => void;
   onFindWorkers: (alert?: FarmerAlert) => void;
   onOpenBookings: (bucket?: BookingBucket) => void;
+  onRateWorker: (alert: FarmerAlert) => void;
   onOpenProfile: () => void;
 };
 
@@ -40,7 +41,7 @@ function alertTone(type: FarmerAlert['type']): { background: string; foreground:
   return { background: colors.warningSoft, foreground: colors.warning };
 }
 
-export default function AlertsScreen({ farmerId, onAlertsViewed, onBack, onFindWorkers, onOpenBookings, onOpenProfile }: Props) {
+export default function AlertsScreen({ farmerId, onAlertsViewed, onBack, onFindWorkers, onOpenBookings, onRateWorker, onOpenProfile }: Props) {
   const [alerts, setAlerts] = useState<FarmerAlert[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -80,8 +81,10 @@ export default function AlertsScreen({ farmerId, onAlertsViewed, onBack, onFindW
   function openAlert(alert: FarmerAlert) {
     if (alert.type === 'availability') onFindWorkers(alert);
     else if (alert.type === 'expired') onFindWorkers();
-    else if (alert.type === 'review') onOpenBookings('past');
-    else onOpenBookings(alert.type === 'accepted' ? 'upcoming' : 'past');
+    else if (alert.type === 'review') {
+      if (alert.requestId && alert.workerId) onRateWorker(alert);
+      else onOpenBookings('past');
+    } else onOpenBookings(alert.type === 'accepted' ? 'upcoming' : 'past');
   }
 
   return <View style={styles.page}>

@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository } from 'typeorm';
 import { User } from '../users/user.entity';
@@ -39,6 +39,11 @@ function isWithinDistance(distanceKm: number, radiusKm: number): boolean {
   return distanceKm <= radiusKm + DISTANCE_EPSILON_KM;
 }
 
+function isValidCoordinates(latitude: number | null, longitude: number | null): boolean {
+  return typeof latitude === 'number' && Number.isFinite(latitude) && latitude >= -90 && latitude <= 90
+    && typeof longitude === 'number' && Number.isFinite(longitude) && longitude >= -180 && longitude <= 180;
+}
+
 function parseDate(value: string | undefined, field: string): Date | null {
   if (!value) return null;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new BadRequestException(`${field} must use YYYY-MM-DD.`);
@@ -73,6 +78,8 @@ function parseNumber(value: string | undefined, name: string, minimum: number, m
 
 @Injectable()
 export class WorkersService {
+  private readonly logger = new Logger(WorkersService.name);
+
   constructor(
     @InjectRepository(User) private readonly users: Repository<User>,
     @InjectRepository(WorkerReview) private readonly reviews: Repository<WorkerReview>,
@@ -738,8 +745,8 @@ export class WorkersService {
       }
       if (workedWithIds && !workedWithIds.has(worker.id)) return [];
 
-      const coordinates = worker.labourLatitude !== null && worker.labourLongitude !== null
-        ? { latitude: worker.labourLatitude, longitude: worker.labourLongitude }
+      const coordinates = isValidCoordinates(worker.labourLatitude, worker.labourLongitude)
+        ? { latitude: worker.labourLatitude as number, longitude: worker.labourLongitude as number }
         : null;
       const directDistanceKm = center && coordinates ? distanceInKm(center, coordinates) : null;
       if (directDistanceKm !== null && worker.labourTravelRadius !== null
@@ -787,17 +794,28 @@ export class WorkersService {
     });
     const routeCandidates = candidates.filter((worker) => worker._coordinates && worker._needsRoute);
     const routeDestinations = routeCandidates.flatMap((worker) => worker._coordinates ? [worker._coordinates] : []);
-    const roadDistances = center
-      ? await this.places.drivingDistances(center, routeDestinations)
-      : [];
+    let roadDistances: Awaited<ReturnType<PlacesService['drivingDistances']>> = [];
+    if (center && routeDestinations.length) {
+      try {
+        roadDistances = await this.places.drivingDistances(center, routeDestinations);
+      } catch (distanceError) {
+        this.logger.warn(`Worker route lookup failed; using straight-line distances: ${distanceError instanceof Error ? distanceError.message : String(distanceError)}`);
+        roadDistances = routeDestinations.map((destination) => ({
+          distanceKm: distanceInKm(center, destination),
+          isApproximate: true,
+        }));
+      }
+    }
     const roadDistanceByWorker = new Map(routeCandidates.map((worker, index) => [worker.id, roadDistances[index]]));
     const allMatching = candidates.flatMap((candidate) => {
       const { _coordinates, _needsRoute, _travelRadiusKm, ...worker } = candidate;
-      const distanceKmRaw = _needsRoute ? roadDistanceByWorker.get(worker.id) ?? null : null;
+      const distanceResult = _needsRoute ? roadDistanceByWorker.get(worker.id) : undefined;
+      const distanceKmRaw = distanceResult?.distanceKm ?? null;
       if (distanceKmRaw !== null && _travelRadiusKm !== null && !isWithinDistance(distanceKmRaw, _travelRadiusKm)) return [];
       return [{
         ...worker,
         distanceKm: distanceKmRaw === null ? null : Math.round(distanceKmRaw * 10) / 10,
+        distanceIsApproximate: distanceResult?.isApproximate ?? false,
         distanceKmRaw,
       }];
     });

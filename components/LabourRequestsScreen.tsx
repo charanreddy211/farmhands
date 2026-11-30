@@ -76,9 +76,9 @@ function declineReasonLabel(reason: RequestDeclineReason | null): string | null 
   return declineReasons.find((item) => item.value === reason)?.label ?? reason;
 }
 
-function distanceLabel(distanceKm: number | null | undefined): string {
+function distanceLabel(distanceKm: number | null | undefined, isApproximate = false): string {
   return typeof distanceKm === 'number'
-    ? `${distanceKm.toFixed(1)} km (driving)`
+    ? `${distanceKm.toFixed(1)} km (${isApproximate ? 'approx. straight-line' : 'driving'})`
     : 'Driving distance unavailable';
 }
 
@@ -322,7 +322,7 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
         <DetailRow icon="people-outline" label="People needed" value={String(detail.request.peopleNeeded)} />
         <DetailRow icon="cash-outline" label="Pay per day" value={`₹${detail.request.payPerDay.toLocaleString('en-IN')}`} />
         <DetailRow icon="location-outline" label="Farm location" value={detail.request.area} />
-        <DetailRow icon="navigate-outline" label="Distance to farm" value={distanceLabel(detail.distanceKm)} last={!bookingDetails?.farmer.phone} />
+        <DetailRow icon="navigate-outline" label="Distance to farm" value={distanceLabel(detail.distanceKm, detail.distanceIsApproximate)} last={!bookingDetails?.farmer.phone} />
         {bookingDetails?.farmer.phone && <DetailRow icon="call-outline" label="Farmer phone" value={bookingDetails.farmer.phone} />}
       </View>
       {!!farmerRatingSummary?.reviews.length && <View style={styles.farmerReviewsCard}>
@@ -415,7 +415,7 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
             <SummaryValue label="Work" value={selectedRequest.request.workType} />
             <SummaryValue label="Crop" value={selectedRequest.request.crop} />
             <SummaryValue label="Date" value={formatDateRange(selectedRequest.request.startDate, selectedRequest.request.endDate)} />
-            <SummaryValue label="Distance" value={distanceLabel(selectedRequest.distanceKm)} last />
+            <SummaryValue label="Distance" value={distanceLabel(selectedRequest.distanceKm, selectedRequest.distanceIsApproximate)} last />
           </View>}
           {!selectedRequest?.maxAcceptingPeople && <Text style={styles.errorText}>No places remain. Refresh and try again.</Text>}
           {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
@@ -524,7 +524,9 @@ function RequestCard({ item, bucket, onOpen, onAccept, onCall, onDecline, respon
     <View style={styles.distanceRow}>
       <Icon name="navigate-outline" size={16} color={item.distanceKm == null ? colors.warning : colors.primary} />
       <Text style={[styles.distanceText, item.distanceKm == null && styles.distanceUnavailable]}>
-        {item.distanceKm == null ? 'Distance unavailable' : `${item.distanceKm.toFixed(1)} km driving distance`}
+        {item.distanceKm == null
+          ? 'Distance unavailable'
+          : `${item.distanceKm.toFixed(1)} km ${item.distanceIsApproximate ? '(approx. straight-line)' : 'driving distance'}`}
       </Text>
     </View>
     {item.reviewReminderDue && <Pressable style={styles.reviewReminder} onPress={onOpen} accessibilityRole="button">

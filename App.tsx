@@ -22,6 +22,7 @@ import BookingsScreen from './components/BookingsScreen';
 import AlertsScreen from './components/AlertsScreen';
 import MyWorkersScreen from './components/MyWorkersScreen';
 import ProfileScreen from './components/ProfileScreen';
+import RateWorkerFlowScreen from './components/RateWorkerFlowScreen';
 import OnboardingScreen from './components/OnboardingScreen';
 import MakeGroupScreen from './components/MakeGroupScreen';
 import FullScreenLoader from './components/FullScreenLoader';
@@ -70,6 +71,7 @@ export default function App() {
   const [farmerAlertSeenAt, setFarmerAlertSeenAt] = useState<{ userId: string; timestamp: number } | null>(null);
   const [initialWorkerDates, setInitialWorkerDates] = useState<{ from: string; to: string } | null>(null);
   const [initialBookingBucket, setInitialBookingBucket] = useState<'upcoming' | 'pending' | 'past'>('upcoming');
+  const [ratingTarget, setRatingTarget] = useState<{ requestId: string; workerId: string } | null>(null);
   const [phone, setPhone] = useState('');
   const [otp, setOtp] = useState('');
   const otpRefs = useRef<Array<NativeTextInput | null>>([]);
@@ -92,7 +94,7 @@ export default function App() {
   const isNewWorkerSearch = networkTab === 'find' && !profileOpen;
   const isBookingsScreen = networkTab === 'bookings' && !profileOpen;
   const isFarmer = Boolean(profile?.roles.includes('farmer'));
-  const isFullScreenFlow = isNewWorkerSearch || isBookingsScreen
+  const isFullScreenFlow = Boolean(ratingTarget) || isNewWorkerSearch || isBookingsScreen
     || ((networkTab === 'alerts' || networkTab === 'workers') && !profileOpen);
 
   function navigateNetworkTab(nextTab: NetworkTab, rememberCurrent = true) {
@@ -463,7 +465,13 @@ export default function App() {
           </Pressable>
         </View>}
 
-        {profileOpen && userId ? <ProfileScreen
+        {ratingTarget && userId ? <RateWorkerFlowScreen
+          requestId={ratingTarget.requestId}
+          workerId={ratingTarget.workerId}
+          farmerId={userId}
+          onBack={() => setRatingTarget(null)}
+          onSubmitted={() => setRatingTarget(null)}
+        /> : profileOpen && userId ? <ProfileScreen
           userId={userId}
           phone={userPhone ?? ''}
           onBack={() => setProfileOpen(false)}
@@ -520,6 +528,14 @@ export default function App() {
             onOpenBookings={(bucket = 'upcoming') => {
               setInitialBookingBucket(bucket);
               navigateNetworkTab('bookings');
+            }}
+            onRateWorker={(alert) => {
+              if (!alert.requestId || !alert.workerId) {
+                setInitialBookingBucket('past');
+                navigateNetworkTab('bookings');
+                return;
+              }
+              setRatingTarget({ requestId: alert.requestId, workerId: alert.workerId });
             }}
             onOpenProfile={() => setProfileOpen(true)}
           />}
