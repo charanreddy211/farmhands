@@ -15,7 +15,9 @@ export class BookingMessage {
   @Column({ type: 'uuid' })
   senderId!: string;
 
-  @Column({ type: 'text', length: 500 })
+  // PostgreSQL does not support a length option for the `text` type.
+  // Keep the database column as text; request validation limits message size.
+  @Column({ type: 'text' })
   message!: string;
 
   @CreateDateColumn({ type: 'timestamptz' })
