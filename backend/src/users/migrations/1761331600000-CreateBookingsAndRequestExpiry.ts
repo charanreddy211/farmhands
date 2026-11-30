@@ -11,13 +11,23 @@ export class CreateBookingsAndRequestExpiry1761331600000 implements MigrationInt
     await queryRunner.query(`ALTER TABLE "labour_requests" ADD COLUMN IF NOT EXISTS "closeReason" character varying(40)`);
     await queryRunner.query(`ALTER TABLE "labour_requests" ADD COLUMN IF NOT EXISTS "closedAt" TIMESTAMP WITH TIME ZONE`);
     await queryRunner.query(`
-      ALTER TABLE "labour_requests"
-      ADD CONSTRAINT "CHK_labour_requests_status" CHECK ("status" IN ('open', 'filled', 'closed', 'expired'))
+      DO $$
+      BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'CHK_labour_requests_status') THEN
+          ALTER TABLE "labour_requests"
+          ADD CONSTRAINT "CHK_labour_requests_status" CHECK ("status" IN ('open', 'filled', 'closed', 'expired'));
+        END IF;
+      END $$
     `);
-    await queryRunner.query(`ALTER TABLE "request_recipients" DROP CONSTRAINT "CHK_request_recipients_status"`);
+    await queryRunner.query(`ALTER TABLE "request_recipients" DROP CONSTRAINT IF EXISTS "CHK_request_recipients_status"`);
     await queryRunner.query(`
-      ALTER TABLE "request_recipients"
-      ADD CONSTRAINT "CHK_request_recipients_status" CHECK ("status" IN ('pending', 'accepted', 'declined', 'expired', 'cancelled'))
+      DO $$
+      BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'CHK_request_recipients_status') THEN
+          ALTER TABLE "request_recipients"
+          ADD CONSTRAINT "CHK_request_recipients_status" CHECK ("status" IN ('pending', 'accepted', 'declined', 'expired', 'cancelled'));
+        END IF;
+      END $$
     `);
     await queryRunner.query(`
       CREATE TABLE IF NOT EXISTS "bookings" (
@@ -53,12 +63,12 @@ export class CreateBookingsAndRequestExpiry1761331600000 implements MigrationInt
     await queryRunner.query(`DROP INDEX IF EXISTS "IDX_bookings_worker_status"`);
     await queryRunner.query(`DROP INDEX IF EXISTS "IDX_bookings_farmer_status"`);
     await queryRunner.query(`DROP TABLE IF EXISTS "bookings"`);
-    await queryRunner.query(`ALTER TABLE "request_recipients" DROP CONSTRAINT "CHK_request_recipients_status"`);
+    await queryRunner.query(`ALTER TABLE "request_recipients" DROP CONSTRAINT IF EXISTS "CHK_request_recipients_status"`);
     await queryRunner.query(`
       ALTER TABLE "request_recipients"
       ADD CONSTRAINT "CHK_request_recipients_status" CHECK ("status" IN ('pending', 'accepted', 'declined'))
     `);
-    await queryRunner.query(`ALTER TABLE "labour_requests" DROP CONSTRAINT "CHK_labour_requests_status"`);
+    await queryRunner.query(`ALTER TABLE "labour_requests" DROP CONSTRAINT IF EXISTS "CHK_labour_requests_status"`);
     await queryRunner.query(`ALTER TABLE "labour_requests" DROP COLUMN IF EXISTS "closedAt"`);
     await queryRunner.query(`ALTER TABLE "labour_requests" DROP COLUMN IF EXISTS "closeReason"`);
     await queryRunner.query(`ALTER TABLE "labour_requests" DROP COLUMN IF EXISTS "expiresAt"`);
