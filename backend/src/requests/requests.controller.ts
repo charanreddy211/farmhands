@@ -9,6 +9,7 @@ import { BookingBucket, BookingPartyRole, RequestsService, RequestStatus, worker
 import { RespondToRequestDto } from './dto/respond-to-request.dto';
 import { CancelBookingDto } from './dto/cancel-booking.dto';
 import { RepeatRequestDto, RequestPartyDto } from './dto/request-party.dto';
+import { SendBookingMessageDto } from './dto/send-booking-message.dto';
 
 function isWorkerRequestBucket(value: string): value is WorkerRequestBucket {
   return workerRequestBuckets.some((bucket) => bucket === value);
@@ -55,6 +56,24 @@ export class RequestsController {
     @Query('userId', new ParseUUIDPipe()) userId: string,
   ) {
     return this.requestsService.getBookingDetails(requestId, workerId, userId);
+  }
+
+  @Get('bookings/:requestId/:workerId/messages')
+  bookingMessages(
+    @Param('requestId', new ParseUUIDPipe()) requestId: string,
+    @Param('workerId', new ParseUUIDPipe()) workerId: string,
+    @Query('userId', new ParseUUIDPipe()) userId: string,
+  ) {
+    return this.requestsService.listBookingMessages(requestId, workerId, userId);
+  }
+
+  @Post('bookings/:requestId/:workerId/messages')
+  sendBookingMessage(
+    @Param('requestId', new ParseUUIDPipe()) requestId: string,
+    @Param('workerId', new ParseUUIDPipe()) workerId: string,
+    @Body() input: SendBookingMessageDto,
+  ) {
+    return this.requestsService.sendBookingMessage(requestId, workerId, input.userId, input.message);
   }
 
   @Post('bookings/:requestId/:workerId/cancel')

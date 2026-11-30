@@ -21,6 +21,7 @@ import {
 } from '../api/workers';
 import RateFarmerScreen from './RateFarmerScreen';
 import { colors } from '../theme';
+import BookingChat from './BookingChat';
 
 type Props = {
   workerId: string;
@@ -341,6 +342,12 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
         {!!bookingDetails?.farmer.farmMapLink && <SecondaryButton label="Open in Maps" onPress={() => { void openFarmMap(); }} disabled={false} />}
         <SecondaryButton label="Cancel job" onPress={() => { setCancelReason(null); setCancelOpen(true); }} disabled={responding} />
       </View>}
+      {detail.responseStatus === 'accepted' && bookingDetails && bookingDetails.booking.status !== 'cancelled' && <BookingChat
+        requestId={bookingDetails.booking.requestId}
+        workerId={bookingDetails.booking.workerId}
+        userId={workerId}
+        otherName={bookingDetails.farmer.name}
+      />}
       {detail.responseStatus === 'accepted' && detail.bookingStatus === 'completed' && bookingFarmerReview?.canRate
         && !bookingFarmerReview.review && <View style={styles.detailActions}>
           <PrimaryButton label="Rate farmer" onPress={() => setRatingFarmer(true)} disabled={detailsLoading} />

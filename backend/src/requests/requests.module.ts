@@ -10,10 +10,11 @@ import { FarmerReview } from '../workers/farmer-review.entity';
 import { LabourGroup } from '../groups/labour-group.entity';
 import { PlacesModule } from '../places/places.module';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { BookingMessage } from './booking-message.entity';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([RequestEntity, RequestRecipient, Booking, User, FarmerReview, LabourGroup]),
+    TypeOrmModule.forFeature([RequestEntity, RequestRecipient, Booking, BookingMessage, User, FarmerReview, LabourGroup]),
     PlacesModule,
     NotificationsModule,
   ],

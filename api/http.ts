@@ -34,10 +34,9 @@ export async function readResponse<T>(response: Response, fallback = 'Something 
     throw new Error(userFacingError(new Error(serverMessage ?? ''), fallback));
   }
 
-  if (!body.trim()) {
-    if (process.env.NODE_ENV !== 'production') console.error('[Farmhands] API returned an empty success response', { status: response.status });
-    throw new Error(fallback);
-  }
+  // DELETE/PUT endpoints may intentionally return 204 with no body. Treat
+  // that as a successful response instead of turning it into a false error.
+  if (!body.trim()) return undefined as T;
 
   try {
     return JSON.parse(body) as T;

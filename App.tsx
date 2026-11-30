@@ -130,7 +130,7 @@ export default function App() {
     }
     setPendingPushData(null);
     if (profile.roles.includes('labour')) {
-      if (type === 'request_created' || type === 'booking_cancelled') {
+      if (type === 'request_created' || type === 'booking_cancelled' || type === 'booking_message') {
         setLabourReviewsOpen(false);
         setLabourGroupOpen(false);
         setLabourHomeScreen('home');
@@ -138,7 +138,7 @@ export default function App() {
       }
       return;
     }
-    if (type === 'request_accepted') {
+    if (type === 'request_accepted' || type === 'booking_message') {
       setInitialBookingBucket('upcoming');
       setProfileOpen(false);
       resetNetworkTab('bookings');
@@ -247,7 +247,9 @@ export default function App() {
   }, [userId, isFarmer, networkTab, farmerAlertSeenAt]);
 
   useEffect(() => {
-    if (!userId || !Device.isDevice) return;
+    // Expo push tokens are not supported by this app's web build. Native APKs
+    // still register normally; web stays quiet until VAPID web push is added.
+    if (Platform.OS === 'web' || !userId || !Device.isDevice) return;
 
     let active = true;
     let token: string | null = null;

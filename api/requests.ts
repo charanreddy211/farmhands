@@ -93,6 +93,14 @@ export type BookingDetails = {
   farmer: NonNullable<BookingListItem['farmer']> & { phone: string | null; farmMapLink: string | null };
 };
 
+export type BookingMessage = {
+  id: string;
+  senderId: string;
+  senderName: string;
+  message: string;
+  createdAt: string;
+};
+
 export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? 'https://farmhands-73ad.onrender.com/api'; //'http://localhost:3000/api';
 
 if (process.env.NODE_ENV !== 'production') {
@@ -136,6 +144,27 @@ export async function fetchBookingDetails(requestId: string, workerId: string, u
     `${API_URL}/requests/bookings/${encodeURIComponent(requestId)}/${encodeURIComponent(workerId)}?userId=${encodeURIComponent(userId)}`,
   );
   return readApiResponse<BookingDetails>(response, 'Could not load booking details. Please try again.');
+}
+
+export async function fetchBookingMessages(requestId: string, workerId: string, userId: string): Promise<BookingMessage[]> {
+  const response = await fetch(
+    `${API_URL}/requests/bookings/${encodeURIComponent(requestId)}/${encodeURIComponent(workerId)}/messages?userId=${encodeURIComponent(userId)}`,
+  );
+  const messages = await readApiResponse<BookingMessage[]>(response, 'Could not load booking messages. Please try again.');
+  if (!Array.isArray(messages)) throw new Error('Booking messages response was invalid.');
+  return messages;
+}
+
+export async function sendBookingMessage(requestId: string, workerId: string, userId: string, message: string): Promise<BookingMessage> {
+  const response = await fetch(
+    `${API_URL}/requests/bookings/${encodeURIComponent(requestId)}/${encodeURIComponent(workerId)}/messages`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId, message }),
+    },
+  );
+  return readApiResponse<BookingMessage>(response, 'Could not send your message. Please try again.');
 }
 
 export async function cancelBooking(

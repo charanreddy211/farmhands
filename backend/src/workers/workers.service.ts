@@ -18,6 +18,7 @@ import { labourAvailabilityCapacity, labourAvailabilityRangeCapacity, labourGrou
 import { distanceInKm } from '../common/distance';
 import { PlacesService } from '../places/places.service';
 import { currentFarmDate, filterCurrentAvailabilityDates, isReviewReminderDue, isSameDayAvailabilityOpen } from '../common/farm-time';
+import { allowedFarmWorkSkills } from './farm-work-skills';
 
 type WorkerSearchInput = {
   from?: string;
@@ -410,7 +411,7 @@ export class WorkersService {
           id: worker.id,
           name: `${worker.firstName} ${worker.lastName}`.trim(),
           area: worker.labourArea,
-          skills: worker.labourSkills,
+          skills: allowedFarmWorkSkills(worker.labourSkills),
           dailyRate: worker.labourDailyRate,
           travelRadius: worker.labourTravelRadius,
           available: freeToday,
@@ -759,10 +760,11 @@ export class WorkersService {
       if (requestedWorkerIds.has(worker.id)) return [];
       const stats = reviewStats.get(worker.id) ?? { averageRating: null, reviewCount: 0 };
       if (minRating !== undefined && (stats.averageRating === null || stats.averageRating < minRating)) return [];
-      if (input.skill && !worker.labourSkills.some((value) => value.toLocaleLowerCase() === input.skill?.trim().toLocaleLowerCase())) return [];
+      const workerSkills = allowedFarmWorkSkills(worker.labourSkills);
+      if (input.skill && !workerSkills.some((value) => value.toLocaleLowerCase() === input.skill?.trim().toLocaleLowerCase())) return [];
       if (input.query) {
         const search = input.query.trim().toLocaleLowerCase();
-        if (search && !`${worker.firstName} ${worker.lastName} ${worker.labourArea} ${worker.labourSkills.join(' ')}`.toLocaleLowerCase().includes(search)) return [];
+        if (search && !`${worker.firstName} ${worker.lastName} ${worker.labourArea} ${workerSkills.join(' ')}`.toLocaleLowerCase().includes(search)) return [];
       }
       if (workedWithIds && !workedWithIds.has(worker.id)) return [];
 
@@ -784,7 +786,7 @@ export class WorkersService {
         id: worker.id,
         name: `${worker.firstName} ${worker.lastName}`.trim(),
         area: worker.labourArea,
-        skills: worker.labourSkills,
+        skills: workerSkills,
         dailyRate: worker.labourDailyRate,
         travelRadius: worker.labourTravelRadius,
         available: requestedDates.length
@@ -879,7 +881,7 @@ export class WorkersService {
       }
     }
 
-    const skills = [...new Set(workers.flatMap((worker) => worker.labourSkills.map((value) => value.trim()).filter(Boolean)))]
+    const skills = [...new Set(workers.flatMap((worker) => allowedFarmWorkSkills(worker.labourSkills).map((value) => value.trim()).filter(Boolean)))]
       .sort((left, right) => left.localeCompare(right));
     const bookedWorkerIds = requestedDates.length
       ? workers

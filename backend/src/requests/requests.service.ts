@@ -43,6 +43,7 @@ import { currentFarmDate, isReviewReminderDue, isSameDayAvailabilityOpen } from 
 import { PlacesService } from '../places/places.service';
 import { FarmerReview } from '../workers/farmer-review.entity';
 import { NotificationsService } from '../notifications/notifications.service';
+import { BookingMessage } from './booking-message.entity';
 
 export type RequestStatus = RequestEntity['status'];
 export type WorkerRequestBucket = 'new' | 'accepted' | 'past';
@@ -69,6 +70,8 @@ export class RequestsService {
     private readonly recipients: Repository<RequestRecipient>,
     @InjectRepository(Booking)
     private readonly bookings: Repository<Booking>,
+    @InjectRepository(BookingMessage)
+    private readonly bookingMessages: Repository<BookingMessage>,
     @InjectRepository(User)
     private readonly users: Repository<User>,
     @InjectRepository(LabourGroup)
@@ -601,6 +604,47 @@ export class RequestsService {
         farmMapLink: farm?.mapLink ?? null,
       },
     };
+  }
+
+  async listBookingMessages(requestId: string, workerId: string, userId: string) {
+    const booking = await this.bookings.findOne({ where: { requestId, workerId } });
+    if (!booking) throw new NotFoundException('Booking not found.');
+    if (userId !== booking.workerId && userId !== booking.farmerId) throw new ForbiddenException('You are not part of this booking.');
+    const messages = await this.bookingMessages.find({
+      where: { requestId, workerId },
+      order: { createdAt: 'ASC' },
+      take: 100,
+    });
+    const users = await this.users.find({ where: [{ id: booking.farmerId }, { id: booking.workerId }] });
+    const names = new Map(users.map((user) => [user.id, `${user.firstName} ${user.lastName}`.trim() || 'Farmhands user']));
+    return messages.map((message) => ({
+      id: message.id,
+      senderId: message.senderId,
+      senderName: names.get(message.senderId) ?? 'Farmhands user',
+      message: message.message,
+      createdAt: message.createdAt,
+    }));
+  }
+
+  async sendBookingMessage(requestId: string, workerId: string, userId: string, messageText: string) {
+    const booking = await this.bookings.findOne({ where: { requestId, workerId }, relations: { request: true } });
+    if (!booking) throw new NotFoundException('Booking not found.');
+    if (userId !== booking.workerId && userId !== booking.farmerId) throw new ForbiddenException('You are not part of this booking.');
+    if (booking.status === 'cancelled') throw new BadRequestException('Messages are unavailable for a cancelled booking.');
+    const message = await this.bookingMessages.save(this.bookingMessages.create({
+      requestId,
+      workerId,
+      senderId: userId,
+      message: messageText.trim(),
+    }));
+    const recipientId = userId === booking.workerId ? booking.farmerId : booking.workerId;
+    const sender = userId === booking.workerId ? 'The worker' : 'The farmer';
+    void this.notifications.sendToUsers([recipientId], {
+      title: 'New booking message',
+      body: `${sender} sent you a message about "${booking.request.title}".`,
+      data: { type: 'booking_message', requestId },
+    });
+    return { id: message.id, senderId: message.senderId, message: message.message, createdAt: message.createdAt };
   }
 
   async cancelBooking(requestId: string, workerId: string, userId: string, reason: BookingCancellationReasonDto) {

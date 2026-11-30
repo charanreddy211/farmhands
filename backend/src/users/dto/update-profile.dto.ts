@@ -1,4 +1,5 @@
 import { Type } from 'class-transformer';
+import { FARM_WORK_SKILLS } from '../../workers/farm-work-skills';
 import {
   ArrayUnique,
   ArrayMaxSize,
@@ -154,6 +155,7 @@ export class UpdateProfileDto {
   @ArrayMaxSize(20)
   @ArrayUnique()
   @IsString({ each: true })
+  @IsIn([...FARM_WORK_SKILLS], { each: true })
   @MaxLength(40, { each: true })
   labourSkills?: string[];
 

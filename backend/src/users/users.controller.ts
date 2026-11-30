@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { getImageExtension } from '../image-upload';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { UsersService } from './users.service';
+import { allowedFarmWorkSkills } from '../workers/farm-work-skills';
 
 @Controller('users')
 export class UsersController {
@@ -25,6 +26,7 @@ export class UsersController {
     const { labourLatitude, labourLongitude, ...profile } = user;
     return {
       ...profile,
+      labourSkills: allowedFarmWorkSkills(profile.labourSkills),
       labourLatitude: null,
       labourLongitude: null,
       labourLocationSet: labourLatitude !== null && labourLongitude !== null,

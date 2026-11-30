@@ -15,6 +15,7 @@ import {
 import { BookingWorkerReview, fetchBookingWorkerReview } from '../api/workers';
 import RateWorkerScreen from './RateWorkerScreen';
 import { colors } from '../theme';
+import BookingChat from './BookingChat';
 
 type Props = {
   farmerId: string;
@@ -390,6 +391,12 @@ export default function BookingsScreen({
         />}
         {selectedType === 'expired' && <PrimaryButton label="Find another worker" onPress={onFindWorkers} disabled={false} />}
       </View>
+      {selectedType === 'booking' && detail && detail.booking.status !== 'cancelled' && <BookingChat
+        requestId={detail.booking.requestId}
+        workerId={detail.booking.workerId}
+        userId={farmerId}
+        otherName={detail.worker.name}
+      />}
     </ScrollView>}
 
     <Modal transparent animationType="slide" visible={cancelOpen} onRequestClose={() => setCancelOpen(false)}>
