@@ -10,9 +10,10 @@ type Props = {
   userId: string;
   profile: UserProfile;
   onProfileChange: (profile: UserProfile) => void;
+  onBack: () => void;
 };
 
-export default function OnboardingScreen({ userId, profile, onProfileChange }: Props) {
+export default function OnboardingScreen({ userId, profile, onProfileChange, onBack }: Props) {
   const [role, setRole] = useState<'farmer' | 'labour' | null>(() => profile.roles[0] ?? null);
   const language = 'en';
   const [step, setStep] = useState<'role' | 'language' | 'farmer'>(() =>
@@ -83,6 +84,14 @@ export default function OnboardingScreen({ userId, profile, onProfileChange }: P
   }
 
   return <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
+    {step === 'role' && <Pressable
+      style={styles.stepBackButton}
+      onPress={onBack}
+      accessibilityRole="button"
+      accessibilityLabel="Back to sign in"
+    >
+      <Ionicons name="chevron-back" size={22} color="#2563EB" />
+    </Pressable>}
     <Text style={styles.title}>{step === 'role'
       ? <>How will you <Text style={styles.titleAccent}>use Farmhands?</Text></>
       : step === 'language'
@@ -154,6 +163,7 @@ export default function OnboardingScreen({ userId, profile, onProfileChange }: P
 
 const styles = StyleSheet.create({
   page: { flexGrow: 1, width: '100%', maxWidth: 760, alignSelf: 'center', padding: 24, paddingTop: 38, paddingBottom: 26, backgroundColor: 'transparent' },
+  stepBackButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22, backgroundColor: '#EFF6FF', marginBottom: 18 },
   title: { color: '#0F172A', fontSize: 32, lineHeight: 39, fontWeight: '800', letterSpacing: -0.7 },
   titleAccent: { color: '#3477F6' },
   subtitle: { color: '#64748B', fontSize: 16, lineHeight: 23, marginTop: 8, marginBottom: 24 },

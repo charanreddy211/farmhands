@@ -20,6 +20,7 @@ type Props = {
   onProfileChange: (profile: UserProfile) => void;
   onOpenRequests: () => void;
   onOpenGroup: () => void;
+  onOpenReviews: () => void;
   onSignOut: () => Promise<void>;
 };
 
@@ -85,7 +86,7 @@ function isProfileComplete(profile: UserProfile): boolean {
   );
 }
 
-export default function LabourExperienceScreen({ userId, profile, initialScreen, onProfileChange, onOpenRequests, onOpenGroup, onSignOut }: Props) {
+export default function LabourExperienceScreen({ userId, profile, initialScreen, onProfileChange, onOpenRequests, onOpenGroup, onOpenReviews, onSignOut }: Props) {
   const firstScreen = profile.onboardingComplete && isProfileComplete(profile) ? initialScreen ?? 'home' : 'setup';
   const [screen, setScreen] = useState<Screen | 'setup'>(firstScreen);
   const screenHistory = useRef<Array<Screen | 'setup'>>([]);
@@ -930,6 +931,12 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
             <Text style={styles.languageLabel}>Preferred Language</Text>
             <Text style={styles.languageValue}>{profile.preferredLanguage === 'en' ? 'English' : 'Telugu'}</Text>
           </View>
+          <Icon name="chevron-forward" size={19} color={colors.muted} />
+        </Pressable>
+
+        <Pressable style={styles.languageRow} onPress={onOpenReviews} accessibilityRole="button" accessibilityLabel="Open my reviews">
+          <View style={styles.languageIcon}><Icon name="star-outline" size={20} color={colors.primary} /></View>
+          <View style={styles.languageCopy}><Text style={styles.languageLabel}>My reviews</Text><Text style={styles.languageValue}>See what farmers say about you</Text></View>
           <Icon name="chevron-forward" size={19} color={colors.muted} />
         </Pressable>
 

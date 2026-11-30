@@ -20,6 +20,7 @@ type Props = {
   onSignOut: () => Promise<void>;
   onOpenBookings: () => void;
   onOpenSavedWorkers: () => void;
+  onOpenReviews: () => void;
 };
 
 type FarmerActivity = {
@@ -33,7 +34,7 @@ function Icon({ name, size = 18, color = colors.primary }: { name: keyof typeof 
   return <Ionicons name={name} size={size} color={color} />;
 }
 
-export default function ProfileScreen({ userId, phone, onBack, onProfileChange, onSignOut, onOpenBookings, onOpenSavedWorkers }: Props) {
+export default function ProfileScreen({ userId, phone, onBack, onProfileChange, onSignOut, onOpenBookings, onOpenSavedWorkers, onOpenReviews }: Props) {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [draft, setDraft] = useState<ProfileDetails | null>(null);
   const [loading, setLoading] = useState(true);
@@ -415,6 +416,12 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
             <View style={styles.workersTitleRow}><Text style={styles.workersTitle}>My workers</Text><Text style={styles.savedCount}>{activityLoading ? '… saved' : `${activity?.savedWorkers ?? 0} saved`}</Text></View>
             <Text style={styles.workersSubtitle} numberOfLines={1}>Quick access to trusted farmhands and crews</Text>
           </View>
+          <View style={styles.rowChevron}><Icon name="chevron-forward" size={17} color={colors.muted} /></View>
+        </Pressable>
+
+        <Pressable style={styles.workersCard} onPress={onOpenReviews} accessibilityRole="button" accessibilityLabel="Open my reviews">
+          <View style={styles.workersIcon}><Icon name="star" size={20} color="#FFFFFF" /></View>
+          <View style={styles.workersCopy}><Text style={styles.workersTitle}>My reviews</Text><Text style={styles.workersSubtitle}>See what workers say about you</Text></View>
           <View style={styles.rowChevron}><Icon name="chevron-forward" size={17} color={colors.muted} /></View>
         </Pressable>
 

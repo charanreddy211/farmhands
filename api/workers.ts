@@ -131,6 +131,27 @@ export type FarmerAlert = {
   to?: string;
 };
 
+export type ReceivedReview = {
+  id: string;
+  rating: number;
+  comment: string;
+  tags: string[];
+  paymentStatus?: 'paid' | 'not_paid' | null;
+  createdAt: string;
+  reviewerName: string;
+};
+
+export type ReceivedReviews = {
+  averageRating: number | null;
+  reviewCount: number;
+  reviews: ReceivedReview[];
+};
+
+export async function fetchReceivedReviews(userId: string, role: 'farmer' | 'labour'): Promise<ReceivedReviews> {
+  const response = await fetch(`${API_URL}/workers/reviews-received/${encodeURIComponent(userId)}?role=${role}`);
+  return readApiResponse<ReceivedReviews>(response, 'Could not load your reviews. Please try again.');
+}
+
 export async function fetchWorkers(params: WorkerSearchParams, signal?: AbortSignal): Promise<WorkerSearchResponse> {
   const query = new URLSearchParams({
     from: params.from,

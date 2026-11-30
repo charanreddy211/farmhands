@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { User } from '../users/user.entity';
@@ -7,14 +7,27 @@ import { User } from '../users/user.entity';
 export class AuthService {
   constructor(@InjectRepository(User) private readonly users: Repository<User>) {}
 
+  private normalizeIndianPhone(value: string): string {
+    const compact = value.trim().replace(/[\s()-]/g, '');
+    const digits = compact.startsWith('+') ? compact.slice(1) : compact;
+    const phone = digits.startsWith('91') && digits.length === 12 ? digits.slice(2) : digits;
+    if (!/^[6-9]\d{9}$/.test(phone)) throw new BadRequestException('Enter a valid 10-digit Indian mobile number.');
+    return phone;
+  }
+
   requestOtp(phone: string) {
-    return { message: 'OTP sent', phone };
+    return { message: 'OTP sent', phone: this.normalizeIndianPhone(phone) };
   }
 
   async verifyOtp(phone: string) {
-    let user = await this.users.findOne({ where: { phone } });
+    const normalizedPhone = this.normalizeIndianPhone(phone);
+    let user = await this.users.findOne({ where: { phone: normalizedPhone } });
     if (!user) {
-      user = this.users.create({ phone, lastLoginAt: new Date() });
+      user = await this.users.findOne({ where: [{ phone: `91${normalizedPhone}` }, { phone: `+91${normalizedPhone}` }] });
+      if (user) user.phone = normalizedPhone;
+    }
+    if (!user) {
+      user = this.users.create({ phone: normalizedPhone, lastLoginAt: new Date() });
     } else {
       user.lastLoginAt = new Date();
     }

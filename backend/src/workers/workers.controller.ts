@@ -33,6 +33,15 @@ export class WorkersController {
     return this.workersService.getBookingReview(requestId, workerId, farmerId);
   }
 
+  @Get('reviews-received/:userId')
+  getReceivedReviews(
+    @Param('userId', new ParseUUIDPipe()) userId: string,
+    @Query('role') role?: 'farmer' | 'labour',
+  ) {
+    if (role !== 'farmer' && role !== 'labour') throw new BadRequestException('role must be farmer or labour.');
+    return this.workersService.getReceivedReviews(userId, role);
+  }
+
   @Post('farmer-reviews')
   submitFarmerReview(@Body() input: CreateFarmerReviewDto) {
     return this.workersService.submitFarmerReview(input);

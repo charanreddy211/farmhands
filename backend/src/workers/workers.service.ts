@@ -194,6 +194,27 @@ export class WorkersService {
     };
   }
 
+  async getReceivedReviews(userId: string, role: 'farmer' | 'labour') {
+    if (role === 'farmer') {
+      const rows = await this.reviews.createQueryBuilder('review')
+        .innerJoin(User, 'reviewer', 'reviewer.id = review.workerId')
+        .select(['review.id AS "id"', 'review.rating AS "rating"', 'review.comment AS "comment"', 'review.tags AS "tags"', 'review.createdAt AS "createdAt"', 'reviewer.firstName AS "reviewerName"'])
+        .where('review.farmerId = :userId', { userId })
+        .orderBy('review.createdAt', 'DESC')
+        .getRawMany();
+      const averageRating = rows.length ? Math.round(rows.reduce((sum, row) => sum + Number(row.rating), 0) / rows.length * 10) / 10 : null;
+      return { averageRating, reviewCount: rows.length, reviews: rows };
+    }
+    const rows = await this.farmerReviews.createQueryBuilder('review')
+      .innerJoin(User, 'reviewer', 'reviewer.id = review.workerId')
+      .select(['review.id AS "id"', 'review.rating AS "rating"', 'review.comment AS "comment"', 'review.tags AS "tags"', 'review.paymentStatus AS "paymentStatus"', 'review.createdAt AS "createdAt"', 'reviewer.firstName AS "reviewerName"'])
+      .where('review.farmerId = :userId', { userId })
+      .orderBy('review.createdAt', 'DESC')
+      .getRawMany();
+    const averageRating = rows.length ? Math.round(rows.reduce((sum, row) => sum + Number(row.rating), 0) / rows.length * 10) / 10 : null;
+    return { averageRating, reviewCount: rows.length, reviews: rows };
+  }
+
   async submitFarmerReview(input: CreateFarmerReviewDto) {
     await this.completePastBookings();
     const [worker, farmer, booking] = await Promise.all([

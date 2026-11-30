@@ -1088,7 +1088,7 @@ export default function FindWorkersScreen({
     <View style={styles.bottomTabs} accessibilityRole="tablist">
       <BottomTab label="Find" icon="search-outline" selected onPress={() => undefined} />
       <BottomTab label="Bookings" icon="reader-outline" onPress={onOpenBookings} />
-      <BottomTab label="Alerts" icon="notifications-outline" badgeCount={alertCount} onPress={onOpenAlerts} />
+      <BottomTab label="Updates" icon="notifications-outline" badgeCount={alertCount} onPress={onOpenAlerts} />
       <BottomTab label="Profile" icon="person-outline" onPress={onOpenProfile} />
     </View>
 
@@ -1309,6 +1309,12 @@ const styles = StyleSheet.create({
   heading: { color: colors.text, fontSize: 32, lineHeight: 39, fontWeight: '800', letterSpacing: -0.8 },
   headingAccent: { color: colors.primary },
   subtitle: { color: colors.muted, fontSize: 15, marginTop: 3 },
+  acceptedBanner: { minHeight: 68, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, marginBottom: 14, borderWidth: 1, borderColor: '#A7F3D0', borderRadius: 18, backgroundColor: colors.successSoft },
+  acceptedIcon: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 19, backgroundColor: '#FFFFFF' },
+  acceptedCopy: { flex: 1, gap: 2 },
+  acceptedTitle: { color: colors.text, fontSize: 14, fontWeight: '800' },
+  acceptedMessage: { color: colors.muted, fontSize: 12 },
+  acceptedAction: { color: colors.primary, fontSize: 12, fontWeight: '800' },
   avatarButton: { width: 52, height: 52, alignItems: 'center', justifyContent: 'center', borderRadius: 26, backgroundColor: colors.surfaceMuted },
   topFilters: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 15 },
   datePillsScroll: { flex: 1, minWidth: 0 },

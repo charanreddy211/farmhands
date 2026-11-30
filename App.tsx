@@ -23,6 +23,7 @@ import AlertsScreen from './components/AlertsScreen';
 import MyWorkersScreen from './components/MyWorkersScreen';
 import ProfileScreen from './components/ProfileScreen';
 import RateWorkerFlowScreen from './components/RateWorkerFlowScreen';
+import ReviewsScreen from './components/ReviewsScreen';
 import OnboardingScreen from './components/OnboardingScreen';
 import MakeGroupScreen from './components/MakeGroupScreen';
 import FullScreenLoader from './components/FullScreenLoader';
@@ -35,8 +36,13 @@ import { fetchFarmerAlerts, type FarmerAlert } from './api/workers';
 import { registerExpoPushToken, unregisterExpoPushToken } from './api/push-notifications';
 import { colors, screenBackgroundGradient } from './theme';
 
-type NetworkTab = 'find' | 'bookings' | 'alerts' | 'workers';
+type NetworkTab = 'find' | 'bookings' | 'alerts' | 'workers' | 'reviews';
 type StoredSession = { userId: string; phone: string; expiresAt: number };
+
+function normalizePhoneInput(value: string): string {
+  const digits = value.replace(/\D/g, '');
+  return (digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits).slice(0, 10);
+}
 
 const SESSION_STORAGE_KEY = 'farmhands.session';
 const FARMER_ALERTS_SEEN_KEY = 'farmhands.alerts.seenAt';
@@ -87,6 +93,8 @@ export default function App() {
   const [labourRequestsOpen, setLabourRequestsOpen] = useState(false);
   const [labourGroupOpen, setLabourGroupOpen] = useState(false);
   const [labourHomeScreen, setLabourHomeScreen] = useState<'home' | 'profile'>('home');
+  const [labourReviewsOpen, setLabourReviewsOpen] = useState(false);
+  const [pendingPushData, setPendingPushData] = useState<Record<string, unknown> | null>(null);
   const [authError, setAuthError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
   const { width } = useWindowDimensions();
@@ -95,7 +103,7 @@ export default function App() {
   const isBookingsScreen = networkTab === 'bookings' && !profileOpen;
   const isFarmer = Boolean(profile?.roles.includes('farmer'));
   const isFullScreenFlow = Boolean(ratingTarget) || isNewWorkerSearch || isBookingsScreen
-    || ((networkTab === 'alerts' || networkTab === 'workers') && !profileOpen);
+    || ((networkTab === 'alerts' || networkTab === 'workers' || networkTab === 'reviews') && !profileOpen);
 
   function navigateNetworkTab(nextTab: NetworkTab, rememberCurrent = true) {
     if (nextTab === networkTab) return;
@@ -111,6 +119,63 @@ export default function App() {
     networkHistory.current = [];
     setNetworkTab(nextTab);
   }
+
+  const routePushNotification = useCallback((rawData: Record<string, unknown>) => {
+    const type = typeof rawData.type === 'string' ? rawData.type : '';
+    const requestId = typeof rawData.requestId === 'string' ? rawData.requestId : '';
+    const workerId = typeof rawData.workerId === 'string' ? rawData.workerId : '';
+    if (!userId || !profile) {
+      setPendingPushData(rawData);
+      return;
+    }
+    setPendingPushData(null);
+    if (profile.roles.includes('labour')) {
+      if (type === 'request_created' || type === 'booking_cancelled') {
+        setLabourReviewsOpen(false);
+        setLabourGroupOpen(false);
+        setLabourHomeScreen('home');
+        setLabourRequestsOpen(true);
+      }
+      return;
+    }
+    if (type === 'request_accepted') {
+      setInitialBookingBucket('upcoming');
+      setProfileOpen(false);
+      resetNetworkTab('bookings');
+    } else if (type === 'request_declined' || type === 'booking_cancelled') {
+      setInitialBookingBucket('past');
+      setProfileOpen(false);
+      resetNetworkTab('bookings');
+    } else if (type === 'review' && requestId && workerId) {
+      setProfileOpen(false);
+      setRatingTarget({ requestId, workerId });
+    } else if (type === 'availability') {
+      const from = typeof rawData.from === 'string' ? rawData.from : '';
+      const to = typeof rawData.to === 'string' ? rawData.to : '';
+      if (from && to) setInitialWorkerDates({ from, to });
+      setProfileOpen(false);
+      resetNetworkTab('find');
+    } else {
+      setProfileOpen(false);
+      resetNetworkTab('alerts');
+    }
+  }, [profile, userId]);
+
+  useEffect(() => {
+    const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
+      const data = response.notification.request.content.data;
+      routePushNotification(data && typeof data === 'object' ? data as Record<string, unknown> : {});
+    });
+    void Notifications.getLastNotificationResponseAsync().then((response) => {
+      const data = response?.notification.request.content.data;
+      if (data && typeof data === 'object') routePushNotification(data as Record<string, unknown>);
+    });
+    return () => subscription.remove();
+  }, [routePushNotification]);
+
+  useEffect(() => {
+    if (pendingPushData && userId && profile) routePushNotification(pendingPushData);
+  }, [pendingPushData, profile, routePushNotification, userId]);
 
   useEffect(() => {
     let active = true;
@@ -312,11 +377,15 @@ export default function App() {
   }, [userId, profileLoadAttempt]);
 
   async function requestOtp() {
-    if (!phone.trim()) return;
+    const normalizedPhone = normalizePhoneInput(phone);
+    if (!/^[6-9]\d{9}$/.test(normalizedPhone)) {
+      setAuthError('Enter a valid 10-digit mobile number.');
+      return;
+    }
     setAuthError('');
     setAuthLoading(true);
     try {
-      const response = await fetch(`${API_URL}/auth/request-otp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: phone.trim() }) });
+      const response = await fetch(`${API_URL}/auth/request-otp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: normalizedPhone }) });
       if (!response.ok) throw new Error('Unable to send OTP');
       setOtpRequested(true);
     } catch {
@@ -334,7 +403,8 @@ export default function App() {
     setAuthError('');
     setAuthLoading(true);
     try {
-      const response = await fetch(`${API_URL}/auth/verify-otp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: phone.trim(), otp: otp.trim() }) });
+      const normalizedPhone = normalizePhoneInput(phone);
+      const response = await fetch(`${API_URL}/auth/verify-otp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: normalizedPhone, otp: otp.trim() }) });
       if (!response.ok) throw new Error('Unable to verify OTP');
       const result = await response.json() as { user?: { id?: string; phone?: string } };
       if (!result.user?.id) throw new Error('The server did not return a user profile.');
@@ -369,6 +439,7 @@ export default function App() {
     setLabourRequestsOpen(false);
     setLabourGroupOpen(false);
     setLabourHomeScreen('home');
+    setLabourReviewsOpen(false);
   }
 
   if (fontError) throw fontError;
@@ -401,7 +472,7 @@ export default function App() {
         <View style={authStyles.authForm}>
           {!otpRequested ? <View style={authStyles.phoneInputRow}>
             <Text style={authStyles.countryCode}>+91</Text>
-            <AppTextInput style={authStyles.phoneInput} value={phone} onChangeText={setPhone} keyboardType="phone-pad" placeholder="Enter your number" placeholderTextColor="#64748B" accessibilityLabel="Mobile number" />
+            <AppTextInput style={authStyles.phoneInput} value={phone} onChangeText={(value) => setPhone(normalizePhoneInput(value))} keyboardType="number-pad" maxLength={10} placeholder="10-digit mobile number" placeholderTextColor="#64748B" accessibilityLabel="10-digit mobile number" />
           </View> : <>
             <View style={authStyles.otpRow}>{Array.from({ length: 6 }, (_, index) => <AppTextInput key={index} ref={(ref) => { otpRefs.current[index] = ref; }} style={[authStyles.otpCell, !!otp[index] && authStyles.otpCellFilled, !!authError && authStyles.otpCellError]} value={otp[index] ?? ''} onChangeText={(value) => { const digit = value.replace(/\D/g, '').slice(-1); const nextOtp = otp.split(''); nextOtp[index] = digit; setOtp(nextOtp.join('').slice(0, 6)); if (digit && index < 5) otpRefs.current[index + 1]?.focus(); }} onKeyPress={({ nativeEvent }) => { if (nativeEvent.key === 'Backspace' && !otp[index] && index > 0) otpRefs.current[index - 1]?.focus(); }} keyboardType="number-pad" maxLength={1} autoFocus={index === 0} accessibilityLabel={`Code digit ${index + 1}`} />)}</View>
             {!!authError && <Text style={authStyles.authError} accessibilityRole="alert">{authError}</Text>}
@@ -426,11 +497,16 @@ export default function App() {
         userId={userId}
         profile={profile}
         onProfileChange={setProfile}
+        onBack={() => { void signOut(); }}
       /> : profile?.roles.includes('labour') && userId ? labourGroupOpen ? <MakeGroupScreen
         key={`group-${userId}`}
         leaderId={userId}
         leaderName={`${profile.firstName} ${profile.lastName}`.trim()}
         onBack={() => setLabourGroupOpen(false)}
+      /> : labourReviewsOpen ? <ReviewsScreen
+        userId={userId}
+        role="labour"
+        onBack={() => setLabourReviewsOpen(false)}
       /> : labourRequestsOpen ? <LabourRequestsScreen
         key={`requests-${userId}`}
         workerId={userId}
@@ -444,6 +520,7 @@ export default function App() {
         onProfileChange={setProfile}
         onOpenRequests={() => { setLabourHomeScreen('home'); setLabourRequestsOpen(true); }}
         onOpenGroup={() => setLabourGroupOpen(true)}
+        onOpenReviews={() => { setLabourHomeScreen('profile'); setLabourReviewsOpen(true); }}
         onSignOut={signOut}
       /> : <View style={[styles.shell, isWide && styles.shellWide]}>
         {!isFullScreenFlow && !profileOpen && <View style={styles.header}>
@@ -485,6 +562,10 @@ export default function App() {
           onOpenSavedWorkers={() => {
             setProfileOpen(false);
             navigateNetworkTab('workers');
+          }}
+          onOpenReviews={() => {
+            setProfileOpen(false);
+            navigateNetworkTab('reviews');
           }}
         /> : <>
           {networkTab === 'find' && <FindWorkersScreen
@@ -541,6 +622,11 @@ export default function App() {
           />}
           {networkTab === 'workers' && userId && <MyWorkersScreen
             farmerId={userId}
+            onBack={() => goBackNetworkTab()}
+          />}
+          {networkTab === 'reviews' && userId && <ReviewsScreen
+            userId={userId}
+            role="farmer"
             onBack={() => goBackNetworkTab()}
           />}
         </>}

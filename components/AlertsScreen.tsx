@@ -92,7 +92,7 @@ export default function AlertsScreen({ farmerId, onAlertsViewed, onBack, onFindW
       <Pressable style={styles.backButton} onPress={onBack} accessibilityRole="button" accessibilityLabel="Back to previous screen">
         <Ionicons name="chevron-back" size={22} color={colors.primary} />
       </Pressable>
-      <View style={styles.headerCopy}><Text style={styles.heading}>Alerts</Text><Text style={styles.subtitle}>ముఖ్యమైన సమాచారం</Text></View>
+      <View style={styles.headerCopy}><Text style={styles.heading}>Updates</Text><Text style={styles.subtitle}>ముఖ్యమైన సమాచారం</Text></View>
       <Pressable style={styles.refreshButton} onPress={() => { void loadAlerts(); }} disabled={loading} accessibilityRole="button" accessibilityLabel="Refresh alerts">
         <Ionicons name="refresh-outline" size={21} color={colors.primary} />
       </Pressable>
@@ -134,7 +134,7 @@ export default function AlertsScreen({ farmerId, onAlertsViewed, onBack, onFindW
         <Ionicons name="reader-outline" size={22} color={colors.muted} /><Text style={styles.tabText}>Bookings</Text>
       </Pressable>
       <View style={styles.bottomTab} accessibilityRole="tab" accessibilityState={{ selected: true }}>
-        <Ionicons name="notifications-outline" size={22} color={colors.primary} /><Text style={[styles.tabText, styles.tabSelected]}>Alerts</Text>
+        <Ionicons name="notifications-outline" size={22} color={colors.primary} /><Text style={[styles.tabText, styles.tabSelected]}>Updates</Text>
       </View>
       <Pressable style={styles.bottomTab} onPress={onOpenProfile} accessibilityRole="tab">
         <Ionicons name="person-outline" size={22} color={colors.muted} /><Text style={styles.tabText}>Profile</Text>

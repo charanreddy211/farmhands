@@ -314,7 +314,7 @@ export default function BookingsScreen({
             <Icon name="notifications-outline" color={colors.muted} />
             {alertCount > 0 && <View style={styles.alertBadge}><Text style={styles.alertBadgeText}>{alertCount > 99 ? '99+' : alertCount}</Text></View>}
           </View>
-          <Text style={styles.bottomTabText}>Alerts</Text>
+          <Text style={styles.bottomTabText}>Updates</Text>
         </Pressable>
         <Pressable style={styles.bottomTab} onPress={onOpenProfile} accessibilityRole="button">
           <Icon name="person-outline" color={colors.muted} /><Text style={styles.bottomTabText}>Profile</Text>
