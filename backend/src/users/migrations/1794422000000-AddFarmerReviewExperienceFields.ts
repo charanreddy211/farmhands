@@ -6,18 +6,23 @@ export class AddFarmerReviewExperienceFields1794422000000 implements MigrationIn
   async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`
       ALTER TABLE "farmer_reviews"
-      ADD COLUMN "paymentStatus" character varying(20),
-      ADD COLUMN "tags" text[] NOT NULL DEFAULT '{}'
+      ADD COLUMN IF NOT EXISTS "paymentStatus" character varying(20),
+      ADD COLUMN IF NOT EXISTS "tags" text[] NOT NULL DEFAULT '{}'
     `);
     await queryRunner.query(`
-      ALTER TABLE "farmer_reviews"
-      ADD CONSTRAINT "CHK_farmer_reviews_payment_status"
-      CHECK ("paymentStatus" IS NULL OR "paymentStatus" IN ('paid', 'not_paid'))
+      DO $$
+      BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'CHK_farmer_reviews_payment_status') THEN
+          ALTER TABLE "farmer_reviews"
+          ADD CONSTRAINT "CHK_farmer_reviews_payment_status"
+          CHECK ("paymentStatus" IS NULL OR "paymentStatus" IN ('paid', 'not_paid'));
+        END IF;
+      END $$
     `);
   }
 
   async down(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(`ALTER TABLE "farmer_reviews" DROP CONSTRAINT "CHK_farmer_reviews_payment_status"`);
-    await queryRunner.query(`ALTER TABLE "farmer_reviews" DROP COLUMN "tags", DROP COLUMN "paymentStatus"`);
+    await queryRunner.query(`ALTER TABLE "farmer_reviews" DROP CONSTRAINT IF EXISTS "CHK_farmer_reviews_payment_status"`);
+    await queryRunner.query(`ALTER TABLE "farmer_reviews" DROP COLUMN IF EXISTS "tags", DROP COLUMN IF EXISTS "paymentStatus"`);
   }
 }

@@ -4,7 +4,7 @@ export class AddLabourAvailabilityPeopleByDate1794420000000 implements Migration
   name = 'AddLabourAvailabilityPeopleByDate1794420000000';
 
   async up(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(`ALTER TABLE "users" ADD "labourAvailablePeopleByDate" jsonb NOT NULL DEFAULT '{}'::jsonb`);
+    await queryRunner.query(`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "labourAvailablePeopleByDate" jsonb NOT NULL DEFAULT '{}'::jsonb`);
     await queryRunner.query(`
       UPDATE "users"
       SET "labourAvailablePeopleByDate" = (
@@ -15,6 +15,6 @@ export class AddLabourAvailabilityPeopleByDate1794420000000 implements Migration
   }
 
   async down(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(`ALTER TABLE "users" DROP COLUMN "labourAvailablePeopleByDate"`);
+    await queryRunner.query(`ALTER TABLE "users" DROP COLUMN IF EXISTS "labourAvailablePeopleByDate"`);
   }
 }

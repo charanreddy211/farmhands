@@ -5,7 +5,7 @@ export class CreateFarmerReviews1794421000000 implements MigrationInterface {
 
   async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`
-      CREATE TABLE "farmer_reviews" (
+      CREATE TABLE IF NOT EXISTS "farmer_reviews" (
         "id" uuid NOT NULL DEFAULT uuid_generate_v4(),
         "requestId" uuid NOT NULL,
         "workerId" uuid NOT NULL,
@@ -22,16 +22,16 @@ export class CreateFarmerReviews1794421000000 implements MigrationInterface {
       )
     `);
     await queryRunner.query(`
-      CREATE UNIQUE INDEX "IDX_farmer_reviews_booking" ON "farmer_reviews" ("requestId", "workerId")
+      CREATE UNIQUE INDEX IF NOT EXISTS "IDX_farmer_reviews_booking" ON "farmer_reviews" ("requestId", "workerId")
     `);
     await queryRunner.query(`
-      CREATE INDEX "IDX_farmer_reviews_farmer_created" ON "farmer_reviews" ("farmerId", "createdAt")
+      CREATE INDEX IF NOT EXISTS "IDX_farmer_reviews_farmer_created" ON "farmer_reviews" ("farmerId", "createdAt")
     `);
   }
 
   async down(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(`DROP INDEX "IDX_farmer_reviews_farmer_created"`);
-    await queryRunner.query(`DROP INDEX "IDX_farmer_reviews_booking"`);
-    await queryRunner.query(`DROP TABLE "farmer_reviews"`);
+    await queryRunner.query(`DROP INDEX IF EXISTS "IDX_farmer_reviews_farmer_created"`);
+    await queryRunner.query(`DROP INDEX IF EXISTS "IDX_farmer_reviews_booking"`);
+    await queryRunner.query(`DROP TABLE IF EXISTS "farmer_reviews"`);
   }
 }

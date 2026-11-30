@@ -6,12 +6,12 @@ export class AddHomeAddressCoordinates1794423000000 implements MigrationInterfac
   async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`
       ALTER TABLE "users"
-      ADD COLUMN "homeLatitude" double precision,
-      ADD COLUMN "homeLongitude" double precision
+      ADD COLUMN IF NOT EXISTS "homeLatitude" double precision,
+      ADD COLUMN IF NOT EXISTS "homeLongitude" double precision
     `);
   }
 
   async down(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(`ALTER TABLE "users" DROP COLUMN "homeLongitude", DROP COLUMN "homeLatitude"`);
+    await queryRunner.query(`ALTER TABLE "users" DROP COLUMN IF EXISTS "homeLongitude", DROP COLUMN IF EXISTS "homeLatitude"`);
   }
 }

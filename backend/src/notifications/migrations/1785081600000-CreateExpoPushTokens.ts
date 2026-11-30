@@ -5,7 +5,7 @@ export class CreateExpoPushTokens1785081600000 implements MigrationInterface {
 
   async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`
-      CREATE TABLE "expo_push_tokens" (
+      CREATE TABLE IF NOT EXISTS "expo_push_tokens" (
         "token" character varying(255) NOT NULL,
         "userId" uuid NOT NULL,
         "createdAt" TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -16,12 +16,12 @@ export class CreateExpoPushTokens1785081600000 implements MigrationInterface {
       )
     `);
     await queryRunner.query(
-      'CREATE INDEX "IDX_expo_push_tokens_userId" ON "expo_push_tokens" ("userId")',
+      'CREATE INDEX IF NOT EXISTS "IDX_expo_push_tokens_userId" ON "expo_push_tokens" ("userId")',
     );
   }
 
   async down(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query('DROP INDEX "IDX_expo_push_tokens_userId"');
-    await queryRunner.query('DROP TABLE "expo_push_tokens"');
+    await queryRunner.query('DROP INDEX IF EXISTS "IDX_expo_push_tokens_userId"');
+    await queryRunner.query('DROP TABLE IF EXISTS "expo_push_tokens"');
   }
 }

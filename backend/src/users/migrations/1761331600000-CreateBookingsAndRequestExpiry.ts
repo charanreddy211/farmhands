@@ -4,12 +4,12 @@ export class CreateBookingsAndRequestExpiry1761331600000 implements MigrationInt
   name = 'CreateBookingsAndRequestExpiry1761331600000';
 
   async up(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(`ALTER TABLE "labour_requests" ADD "expiresAt" TIMESTAMP WITH TIME ZONE`);
+    await queryRunner.query(`ALTER TABLE "labour_requests" ADD COLUMN IF NOT EXISTS "expiresAt" TIMESTAMP WITH TIME ZONE`);
     await queryRunner.query(`UPDATE "labour_requests" SET "expiresAt" = "createdAt" + interval '6 hours'`);
     await queryRunner.query(`ALTER TABLE "labour_requests" ALTER COLUMN "expiresAt" SET NOT NULL`);
     await queryRunner.query(`ALTER TABLE "labour_requests" ALTER COLUMN "expiresAt" SET DEFAULT (now() + interval '6 hours')`);
-    await queryRunner.query(`ALTER TABLE "labour_requests" ADD "closeReason" character varying(40)`);
-    await queryRunner.query(`ALTER TABLE "labour_requests" ADD "closedAt" TIMESTAMP WITH TIME ZONE`);
+    await queryRunner.query(`ALTER TABLE "labour_requests" ADD COLUMN IF NOT EXISTS "closeReason" character varying(40)`);
+    await queryRunner.query(`ALTER TABLE "labour_requests" ADD COLUMN IF NOT EXISTS "closedAt" TIMESTAMP WITH TIME ZONE`);
     await queryRunner.query(`
       ALTER TABLE "labour_requests"
       ADD CONSTRAINT "CHK_labour_requests_status" CHECK ("status" IN ('open', 'filled', 'closed', 'expired'))
@@ -20,7 +20,7 @@ export class CreateBookingsAndRequestExpiry1761331600000 implements MigrationInt
       ADD CONSTRAINT "CHK_request_recipients_status" CHECK ("status" IN ('pending', 'accepted', 'declined', 'expired', 'cancelled'))
     `);
     await queryRunner.query(`
-      CREATE TABLE "bookings" (
+      CREATE TABLE IF NOT EXISTS "bookings" (
         "requestId" uuid NOT NULL,
         "workerId" uuid NOT NULL,
         "farmerId" uuid NOT NULL,
@@ -37,8 +37,8 @@ export class CreateBookingsAndRequestExpiry1761331600000 implements MigrationInt
         CONSTRAINT "FK_bookings_farmer" FOREIGN KEY ("farmerId") REFERENCES "users"("id") ON DELETE CASCADE
       )
     `);
-    await queryRunner.query(`CREATE INDEX "IDX_bookings_farmer_status" ON "bookings" ("farmerId", "status")`);
-    await queryRunner.query(`CREATE INDEX "IDX_bookings_worker_status" ON "bookings" ("workerId", "status")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "IDX_bookings_farmer_status" ON "bookings" ("farmerId", "status")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "IDX_bookings_worker_status" ON "bookings" ("workerId", "status")`);
     await queryRunner.query(`
       INSERT INTO "bookings" ("requestId", "workerId", "farmerId")
       SELECT recipient."requestId", recipient."workerId", request."farmerId"
@@ -50,17 +50,17 @@ export class CreateBookingsAndRequestExpiry1761331600000 implements MigrationInt
   }
 
   async down(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(`DROP INDEX "IDX_bookings_worker_status"`);
-    await queryRunner.query(`DROP INDEX "IDX_bookings_farmer_status"`);
-    await queryRunner.query(`DROP TABLE "bookings"`);
+    await queryRunner.query(`DROP INDEX IF EXISTS "IDX_bookings_worker_status"`);
+    await queryRunner.query(`DROP INDEX IF EXISTS "IDX_bookings_farmer_status"`);
+    await queryRunner.query(`DROP TABLE IF EXISTS "bookings"`);
     await queryRunner.query(`ALTER TABLE "request_recipients" DROP CONSTRAINT "CHK_request_recipients_status"`);
     await queryRunner.query(`
       ALTER TABLE "request_recipients"
       ADD CONSTRAINT "CHK_request_recipients_status" CHECK ("status" IN ('pending', 'accepted', 'declined'))
     `);
     await queryRunner.query(`ALTER TABLE "labour_requests" DROP CONSTRAINT "CHK_labour_requests_status"`);
-    await queryRunner.query(`ALTER TABLE "labour_requests" DROP COLUMN "closedAt"`);
-    await queryRunner.query(`ALTER TABLE "labour_requests" DROP COLUMN "closeReason"`);
-    await queryRunner.query(`ALTER TABLE "labour_requests" DROP COLUMN "expiresAt"`);
+    await queryRunner.query(`ALTER TABLE "labour_requests" DROP COLUMN IF EXISTS "closedAt"`);
+    await queryRunner.query(`ALTER TABLE "labour_requests" DROP COLUMN IF EXISTS "closeReason"`);
+    await queryRunner.query(`ALTER TABLE "labour_requests" DROP COLUMN IF EXISTS "expiresAt"`);
   }
 }
