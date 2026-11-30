@@ -5,7 +5,7 @@ export class AddLabourGroups1761331900000 implements MigrationInterface {
 
   async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`
-      CREATE TABLE "labour_groups" (
+      CREATE TABLE IF NOT EXISTS "labour_groups" (
         "leaderId" uuid NOT NULL,
         "name" character varying(100) NOT NULL,
         "memberNames" text array NOT NULL DEFAULT '{}',
@@ -15,16 +15,20 @@ export class AddLabourGroups1761331900000 implements MigrationInterface {
           REFERENCES "users"("id") ON DELETE CASCADE
       )
     `);
-    await queryRunner.query(`ALTER TABLE "bookings" ADD "peopleCount" integer NOT NULL DEFAULT 1`);
+    await queryRunner.query(`ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "peopleCount" integer NOT NULL DEFAULT 1`);
     await queryRunner.query(`
-      ALTER TABLE "bookings"
-      ADD CONSTRAINT "CHK_bookings_people_count" CHECK ("peopleCount" > 0)
+      DO $$
+      BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'CHK_bookings_people_count') THEN
+          ALTER TABLE "bookings" ADD CONSTRAINT "CHK_bookings_people_count" CHECK ("peopleCount" > 0);
+        END IF;
+      END $$
     `);
   }
 
   async down(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(`ALTER TABLE "bookings" DROP CONSTRAINT "CHK_bookings_people_count"`);
-    await queryRunner.query(`ALTER TABLE "bookings" DROP COLUMN "peopleCount"`);
-    await queryRunner.query(`DROP TABLE "labour_groups"`);
+    await queryRunner.query(`ALTER TABLE "bookings" DROP CONSTRAINT IF EXISTS "CHK_bookings_people_count"`);
+    await queryRunner.query(`ALTER TABLE "bookings" DROP COLUMN IF EXISTS "peopleCount"`);
+    await queryRunner.query(`DROP TABLE IF EXISTS "labour_groups"`);
   }
 }

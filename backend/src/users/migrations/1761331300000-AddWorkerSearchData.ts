@@ -19,16 +19,23 @@ export class AddWorkerSearchData1761331300000 implements MigrationInterface {
         CONSTRAINT "PK_labour_requests_id" PRIMARY KEY ("id")
       )
     `);
-    await queryRunner.query(`ALTER TABLE "users" ADD "labourLatitude" double precision`);
-    await queryRunner.query(`ALTER TABLE "users" ADD "labourLongitude" double precision`);
-    await queryRunner.query(`ALTER TABLE "labour_requests" ADD "farmerId" uuid`);
-    await queryRunner.query(`ALTER TABLE "labour_requests" ADD "workerIds" uuid array NOT NULL DEFAULT '{}'`);
+    await queryRunner.query(`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "labourLatitude" double precision`);
+    await queryRunner.query(`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "labourLongitude" double precision`);
+    await queryRunner.query(`ALTER TABLE "labour_requests" ADD COLUMN IF NOT EXISTS "farmerId" uuid`);
+    await queryRunner.query(`ALTER TABLE "labour_requests" ADD COLUMN IF NOT EXISTS "workerIds" uuid array NOT NULL DEFAULT '{}'`);
     await queryRunner.query(`
-      ALTER TABLE "labour_requests"
-      ADD CONSTRAINT "FK_labour_requests_farmer" FOREIGN KEY ("farmerId") REFERENCES "users"("id") ON DELETE SET NULL
+      DO $$
+      BEGIN
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_constraint WHERE conname = 'FK_labour_requests_farmer'
+        ) THEN
+          ALTER TABLE "labour_requests"
+          ADD CONSTRAINT "FK_labour_requests_farmer" FOREIGN KEY ("farmerId") REFERENCES "users"("id") ON DELETE SET NULL;
+        END IF;
+      END $$
     `);
     await queryRunner.query(`
-      CREATE TABLE "worker_reviews" (
+      CREATE TABLE IF NOT EXISTS "worker_reviews" (
         "id" uuid NOT NULL DEFAULT uuid_generate_v4(),
         "workerId" uuid NOT NULL,
         "farmerId" uuid NOT NULL,
@@ -41,10 +48,10 @@ export class AddWorkerSearchData1761331300000 implements MigrationInterface {
         CONSTRAINT "CHK_worker_reviews_rating" CHECK ("rating" >= 1 AND "rating" <= 5)
       )
     `);
-    await queryRunner.query(`CREATE INDEX "IDX_worker_reviews_worker_created" ON "worker_reviews" ("workerId", "createdAt")`);
-    await queryRunner.query(`CREATE INDEX "IDX_worker_reviews_farmer_worker" ON "worker_reviews" ("farmerId", "workerId")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "IDX_worker_reviews_worker_created" ON "worker_reviews" ("workerId", "createdAt")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "IDX_worker_reviews_farmer_worker" ON "worker_reviews" ("farmerId", "workerId")`);
     await queryRunner.query(`
-      CREATE TABLE "worker_search_alerts" (
+      CREATE TABLE IF NOT EXISTS "worker_search_alerts" (
         "id" uuid NOT NULL DEFAULT uuid_generate_v4(),
         "farmerId" uuid NOT NULL,
         "from" date NOT NULL,
@@ -61,19 +68,19 @@ export class AddWorkerSearchData1761331300000 implements MigrationInterface {
         CONSTRAINT "FK_worker_search_alerts_farmer" FOREIGN KEY ("farmerId") REFERENCES "users"("id") ON DELETE CASCADE
       )
     `);
-    await queryRunner.query(`CREATE INDEX "IDX_worker_search_alerts_farmer" ON "worker_search_alerts" ("farmerId")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "IDX_worker_search_alerts_farmer" ON "worker_search_alerts" ("farmerId")`);
   }
 
   async down(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(`DROP INDEX "IDX_worker_search_alerts_farmer"`);
-    await queryRunner.query(`DROP TABLE "worker_search_alerts"`);
-    await queryRunner.query(`DROP INDEX "IDX_worker_reviews_farmer_worker"`);
-    await queryRunner.query(`DROP INDEX "IDX_worker_reviews_worker_created"`);
-    await queryRunner.query(`DROP TABLE "worker_reviews"`);
-    await queryRunner.query(`ALTER TABLE "labour_requests" DROP CONSTRAINT "FK_labour_requests_farmer"`);
-    await queryRunner.query(`ALTER TABLE "labour_requests" DROP COLUMN "workerIds"`);
-    await queryRunner.query(`ALTER TABLE "labour_requests" DROP COLUMN "farmerId"`);
-    await queryRunner.query(`ALTER TABLE "users" DROP COLUMN "labourLongitude"`);
-    await queryRunner.query(`ALTER TABLE "users" DROP COLUMN "labourLatitude"`);
+    await queryRunner.query(`DROP INDEX IF EXISTS "IDX_worker_search_alerts_farmer"`);
+    await queryRunner.query(`DROP TABLE IF EXISTS "worker_search_alerts"`);
+    await queryRunner.query(`DROP INDEX IF EXISTS "IDX_worker_reviews_farmer_worker"`);
+    await queryRunner.query(`DROP INDEX IF EXISTS "IDX_worker_reviews_worker_created"`);
+    await queryRunner.query(`DROP TABLE IF EXISTS "worker_reviews"`);
+    await queryRunner.query(`ALTER TABLE "labour_requests" DROP CONSTRAINT IF EXISTS "FK_labour_requests_farmer"`);
+    await queryRunner.query(`ALTER TABLE "labour_requests" DROP COLUMN IF EXISTS "workerIds"`);
+    await queryRunner.query(`ALTER TABLE "labour_requests" DROP COLUMN IF EXISTS "farmerId"`);
+    await queryRunner.query(`ALTER TABLE "users" DROP COLUMN IF EXISTS "labourLongitude"`);
+    await queryRunner.query(`ALTER TABLE "users" DROP COLUMN IF EXISTS "labourLatitude"`);
   }
 }

@@ -5,7 +5,7 @@ export class CreateRequestRecipients1761331500000 implements MigrationInterface 
 
   async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`
-      CREATE TABLE "request_recipients" (
+      CREATE TABLE IF NOT EXISTS "request_recipients" (
         "requestId" uuid NOT NULL,
         "workerId" uuid NOT NULL,
         "status" character varying(20) NOT NULL DEFAULT 'pending',
@@ -19,7 +19,7 @@ export class CreateRequestRecipients1761331500000 implements MigrationInterface 
         CONSTRAINT "FK_request_recipients_worker" FOREIGN KEY ("workerId") REFERENCES "users"("id") ON DELETE CASCADE
       )
     `);
-    await queryRunner.query(`CREATE INDEX "IDX_request_recipients_worker_status" ON "request_recipients" ("workerId", "status")`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "IDX_request_recipients_worker_status" ON "request_recipients" ("workerId", "status")`);
     await queryRunner.query(`
       INSERT INTO "request_recipients" ("requestId", "workerId")
       SELECT request."id", workers."workerId"
@@ -31,7 +31,7 @@ export class CreateRequestRecipients1761331500000 implements MigrationInterface 
   }
 
   async down(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(`DROP INDEX "IDX_request_recipients_worker_status"`);
-    await queryRunner.query(`DROP TABLE "request_recipients"`);
+    await queryRunner.query(`DROP INDEX IF EXISTS "IDX_request_recipients_worker_status"`);
+    await queryRunner.query(`DROP TABLE IF EXISTS "request_recipients"`);
   }
 }
