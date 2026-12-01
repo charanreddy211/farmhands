@@ -21,6 +21,8 @@ type Props = {
   onOpenBookings: () => void;
   onOpenSavedWorkers: () => void;
   onOpenReviews: () => void;
+  onOpenHelpSupport: () => void;
+  onOpenReportSupport: () => void;
 };
 
 type FarmerActivity = {
@@ -34,7 +36,7 @@ function Icon({ name, size = 18, color = colors.primary }: { name: keyof typeof 
   return <Ionicons name={name} size={size} color={color} />;
 }
 
-export default function ProfileScreen({ userId, phone, onBack, onProfileChange, onSignOut, onOpenBookings, onOpenSavedWorkers, onOpenReviews }: Props) {
+export default function ProfileScreen({ userId, phone, onBack, onProfileChange, onSignOut, onOpenBookings, onOpenSavedWorkers, onOpenReviews, onOpenHelpSupport, onOpenReportSupport }: Props) {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [draft, setDraft] = useState<ProfileDetails | null>(null);
   const [loading, setLoading] = useState(true);
@@ -425,6 +427,18 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
           <View style={styles.rowChevron}><Icon name="chevron-forward" size={17} color={colors.muted} /></View>
         </Pressable>
 
+        <Pressable style={styles.workersCard} onPress={onOpenHelpSupport} accessibilityRole="button" accessibilityLabel="Open help and support">
+          <View style={styles.workersIcon}><Icon name="help-circle" size={20} color="#FFFFFF" /></View>
+          <View style={styles.workersCopy}><Text style={styles.workersTitle}>Help & support</Text><Text style={styles.workersSubtitle}>Get answers or contact Farmhands</Text></View>
+          <View style={styles.rowChevron}><Icon name="chevron-forward" size={17} color={colors.muted} /></View>
+        </Pressable>
+
+        <Pressable style={styles.workersCard} onPress={onOpenReportSupport} accessibilityRole="button" accessibilityLabel="Report a problem">
+          <View style={[styles.workersIcon, styles.reportIcon]}><Icon name="flag-outline" size={20} color={colors.danger} /></View>
+          <View style={styles.workersCopy}><Text style={styles.workersTitle}>Report a problem</Text><Text style={styles.workersSubtitle}>Tell us about an issue or unsafe experience</Text></View>
+          <View style={styles.rowChevron}><Icon name="chevron-forward" size={17} color={colors.muted} /></View>
+        </Pressable>
+
         <View style={styles.card}>
           <View style={styles.cardHeader}>
             <View style={styles.trendHeading}><View style={styles.trendIcon}><Icon name="trending-up" size={16} /></View><Text style={styles.trendTitle}>Harvest Season Trend</Text></View>
@@ -638,6 +652,7 @@ const styles = StyleSheet.create({
   roleChoiceText: { color: colors.text, fontSize: 12, fontWeight: '600' },
   workersCard: { minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: 11, padding: 12, marginBottom: 14, borderRadius: 24, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, shadowColor: colors.text, shadowOpacity: 0.03, shadowRadius: 9, shadowOffset: { width: 0, height: 2 }, elevation: 1 },
   workersIcon: { width: 41, height: 41, alignItems: 'center', justifyContent: 'center', borderRadius: 16, backgroundColor: colors.primary },
+  reportIcon: { backgroundColor: '#FEF2F2' },
   workersCopy: { flex: 1, minWidth: 0 },
   workersTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   workersTitle: { color: colors.text, fontSize: 14, fontWeight: '700' },

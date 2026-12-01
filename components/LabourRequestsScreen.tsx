@@ -22,11 +22,13 @@ import {
 import RateFarmerScreen from './RateFarmerScreen';
 import { colors } from '../theme';
 import BookingChat from './BookingChat';
+import type { ReportTarget } from './supportTypes';
 
 type Props = {
   workerId: string;
   onBackToHome: () => void;
   onOpenProfile: () => void;
+  onReportUser: (target: ReportTarget) => void;
 };
 
 const buckets: WorkerRequestBucket[] = ['new', 'accepted', 'past'];
@@ -83,7 +85,7 @@ function distanceLabel(distanceKm: number | null | undefined, isApproximate = fa
     : 'Driving distance unavailable';
 }
 
-export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenProfile }: Props) {
+export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenProfile, onReportUser }: Props) {
   const [bucket, setBucket] = useState<WorkerRequestBucket>('new');
   const [requests, setRequests] = useState<Record<WorkerRequestBucket, WorkerRequest[]>>({
     new: [],
@@ -354,6 +356,7 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
         </View>}
       {detail.responseStatus === 'accepted' && detail.bookingStatus === 'completed' && bookingFarmerReview?.review
         && <Text style={styles.helperText}>Your feedback is submitted. Thank you.</Text>}
+      {!!detail.farmer && <View style={styles.detailActions}><SecondaryButton label="Report or block farmer" onPress={() => onReportUser({ userId: detail.farmer?.id ?? null, name: detail.farmer?.name ?? 'Farmer', role: 'farmer' })} disabled={responding} /></View>}
       {detail.responseStatus === 'declined' && detail.declineReason && <Text style={styles.helperText}>
         Reason: {declineReasonLabel(detail.declineReason)}
       </Text>}

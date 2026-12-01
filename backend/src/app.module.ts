@@ -18,6 +18,8 @@ import { GroupsModule } from './groups/groups.module';
 import { ExpoPushToken } from './notifications/expo-push-token.entity';
 import { NotificationsModule } from './notifications/notifications.module';
 import { BookingMessage } from './requests/booking-message.entity';
+import { SupportModule } from './support/support.module';
+import { SupportReport } from './support/support-report.entity';
 
 const isProduction = process.env.NODE_ENV === 'production';
 const databaseUrl = process.env.DATABASE_URL;
@@ -39,7 +41,7 @@ if (isProduction && !databaseUrl) {
             password: process.env.DB_PASSWORD ?? 'farmhands',
             database: process.env.DB_DATABASE ?? 'farmhands',
           }),
-      entities: [User, RequestEntity, RequestRecipient, Booking, BookingMessage, WorkerReview, FarmerReview, WorkerSearchAlert, SavedWorker, LabourGroup, ExpoPushToken],
+      entities: [User, RequestEntity, RequestRecipient, Booking, BookingMessage, WorkerReview, FarmerReview, WorkerSearchAlert, SavedWorker, LabourGroup, ExpoPushToken, SupportReport],
       migrations: [__dirname + '/**/migrations/*{.js,.ts}'],
       migrationsRun: isProduction,
       synchronize: !isProduction,
@@ -51,6 +53,7 @@ if (isProduction && !databaseUrl) {
     WorkersModule,
     GroupsModule,
     NotificationsModule,
+    SupportModule,
   ],
 })
 export class AppModule {}

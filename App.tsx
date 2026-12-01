@@ -27,6 +27,9 @@ import ReviewsScreen from './components/ReviewsScreen';
 import OnboardingScreen from './components/OnboardingScreen';
 import MakeGroupScreen from './components/MakeGroupScreen';
 import FullScreenLoader from './components/FullScreenLoader';
+import HelpSupportScreen from './components/HelpSupportScreen';
+import ReportBlockScreen from './components/ReportBlockScreen';
+import type { ReportTarget } from './components/supportTypes';
 import BrandLogo from './components/BrandLogo';
 import Text from './components/AppText';
 import AppTextInput from './components/AppTextInput';
@@ -94,6 +97,8 @@ export default function App() {
   const [labourGroupOpen, setLabourGroupOpen] = useState(false);
   const [labourHomeScreen, setLabourHomeScreen] = useState<'home' | 'profile'>('home');
   const [labourReviewsOpen, setLabourReviewsOpen] = useState(false);
+  const [supportScreen, setSupportScreen] = useState<'help' | 'report' | null>(null);
+  const [reportTarget, setReportTarget] = useState<ReportTarget>({ userId: null, name: 'Farmhands support', role: 'farmer' });
   const [pendingPushData, setPendingPushData] = useState<Record<string, unknown> | null>(null);
   const [authError, setAuthError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
@@ -103,6 +108,7 @@ export default function App() {
   const isBookingsScreen = networkTab === 'bookings' && !profileOpen;
   const isFarmer = Boolean(profile?.roles.includes('farmer'));
   const isFullScreenFlow = Boolean(ratingTarget) || isNewWorkerSearch || isBookingsScreen
+    || supportScreen !== null
     || ((networkTab === 'alerts' || networkTab === 'workers' || networkTab === 'reviews') && !profileOpen);
 
   function navigateNetworkTab(nextTab: NetworkTab, rememberCurrent = true) {
@@ -118,6 +124,17 @@ export default function App() {
   function resetNetworkTab(nextTab: NetworkTab) {
     networkHistory.current = [];
     setNetworkTab(nextTab);
+  }
+
+  function openReport(target: ReportTarget) {
+    setReportTarget(target);
+    setProfileOpen(false);
+    setSupportScreen('report');
+  }
+
+  function closeSupport() {
+    setSupportScreen(null);
+    setProfileOpen(false);
   }
 
   const routePushNotification = useCallback((rawData: Record<string, unknown>) => {
@@ -500,7 +517,7 @@ export default function App() {
         profile={profile}
         onProfileChange={setProfile}
         onBack={() => { void signOut(); }}
-      /> : profile?.roles.includes('labour') && userId ? labourGroupOpen ? <MakeGroupScreen
+      /> : profile?.roles.includes('labour') && userId ? supportScreen === 'help' ? <HelpSupportScreen onBack={closeSupport} /> : supportScreen === 'report' ? <ReportBlockScreen reporterId={userId} target={reportTarget} onBack={closeSupport} /> : labourGroupOpen ? <MakeGroupScreen
         key={`group-${userId}`}
         leaderId={userId}
         leaderName={`${profile.firstName} ${profile.lastName}`.trim()}
@@ -514,6 +531,7 @@ export default function App() {
         workerId={userId}
         onBackToHome={() => { setLabourRequestsOpen(false); setLabourHomeScreen('home'); }}
         onOpenProfile={() => { setLabourRequestsOpen(false); setLabourHomeScreen('profile'); }}
+        onReportUser={(target) => openReport(target)}
       /> : <LabourExperienceScreen
         key={`${userId}-${labourHomeScreen}`}
         userId={userId}
@@ -523,6 +541,8 @@ export default function App() {
         onOpenRequests={() => { setLabourHomeScreen('home'); setLabourRequestsOpen(true); }}
         onOpenGroup={() => setLabourGroupOpen(true)}
         onOpenReviews={() => { setLabourHomeScreen('profile'); setLabourReviewsOpen(true); }}
+        onOpenHelpSupport={() => setSupportScreen('help')}
+        onOpenReportSupport={() => openReport({ userId: null, name: 'Farmhands support', role: 'labour' })}
         onSignOut={signOut}
       /> : <View style={[styles.shell, isWide && styles.shellWide]}>
         {!isFullScreenFlow && !profileOpen && <View style={styles.header}>
@@ -544,13 +564,15 @@ export default function App() {
           </Pressable>
         </View>}
 
-        {ratingTarget && userId ? <RateWorkerFlowScreen
+        {supportScreen === 'help' && <HelpSupportScreen onBack={closeSupport} />}
+        {supportScreen === 'report' && userId && <ReportBlockScreen reporterId={userId} target={reportTarget} onBack={closeSupport} />}
+        {supportScreen === null && ratingTarget && userId ? <RateWorkerFlowScreen
           requestId={ratingTarget.requestId}
           workerId={ratingTarget.workerId}
           farmerId={userId}
           onBack={() => setRatingTarget(null)}
           onSubmitted={() => setRatingTarget(null)}
-        /> : profileOpen && userId ? <ProfileScreen
+        /> : supportScreen === null && profileOpen && userId ? <ProfileScreen
           userId={userId}
           phone={userPhone ?? ''}
           onBack={() => setProfileOpen(false)}
@@ -569,6 +591,8 @@ export default function App() {
             setProfileOpen(false);
             navigateNetworkTab('reviews');
           }}
+          onOpenHelpSupport={() => setSupportScreen('help')}
+          onOpenReportSupport={() => openReport({ userId: null, name: 'Farmhands support', role: 'farmer' })}
         /> : <>
           {networkTab === 'find' && <FindWorkersScreen
             farmerId={userId ?? ''}
@@ -599,6 +623,7 @@ export default function App() {
             onBack={() => goBackNetworkTab()}
             onOpenAlerts={() => navigateNetworkTab('alerts')}
             onOpenProfile={() => setProfileOpen(true)}
+            onReportUser={(target) => openReport(target)}
           />}
           {networkTab === 'alerts' && userId && farmerAlertSeenAt?.userId === userId && <AlertsScreen
             farmerId={userId}

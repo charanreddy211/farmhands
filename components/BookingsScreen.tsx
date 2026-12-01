@@ -16,6 +16,7 @@ import { BookingWorkerReview, fetchBookingWorkerReview } from '../api/workers';
 import RateWorkerScreen from './RateWorkerScreen';
 import { colors } from '../theme';
 import BookingChat from './BookingChat';
+import type { ReportTarget } from './supportTypes';
 
 type Props = {
   farmerId: string;
@@ -26,6 +27,7 @@ type Props = {
   onBack: () => void;
   onOpenAlerts: () => void;
   onOpenProfile: () => void;
+  onReportUser: (target: ReportTarget) => void;
 };
 
 const buckets: BookingBucket[] = ['upcoming', 'pending', 'past'];
@@ -79,6 +81,7 @@ export default function BookingsScreen({
   onBack,
   onOpenAlerts,
   onOpenProfile,
+  onReportUser,
 }: Props) {
   const [bucket, setBucket] = useState<BookingBucket>(initialBucket);
   const [items, setItems] = useState<Record<BookingBucket, BookingListItem[]>>({
@@ -389,6 +392,7 @@ export default function BookingsScreen({
           label="Cancel request"
           onPress={() => { setCancelReason(null); setCancelOpen(true); }}
         />}
+        {selectedType === 'booking' && detail && <SecondaryButton label="Report or block worker" icon="flag-outline" onPress={() => onReportUser({ userId: detail.worker.id, name: detail.worker.name, role: 'labour' })} />}
         {selectedType === 'expired' && <PrimaryButton label="Find another worker" onPress={onFindWorkers} disabled={false} />}
       </View>
       {selectedType === 'booking' && detail && detail.booking.status !== 'cancelled' && <BookingChat
