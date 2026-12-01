@@ -65,4 +65,9 @@ export class UsersService {
       && user.labourAvailable;
     return this.users.save(user);
   }
+
+  async deleteAccount(id: string): Promise<void> {
+    const user = await this.findProfile(id);
+    await this.users.remove(user);
+  }
 }

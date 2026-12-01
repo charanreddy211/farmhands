@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Keyboard, Pressable, StyleSheet, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Keyboard, Linking, Platform, Pressable, StyleSheet, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import * as Location from 'expo-location';
 import Text from './AppText';
 import AppTextInput from './AppTextInput';
 import { autocompletePlaces, fetchPlaceDetails, PlaceDetails, PlacePrediction } from '../api/places';
@@ -42,6 +43,8 @@ export default function PlaceAutocompleteField({
   const [selecting, setSelecting] = useState(false);
   const [searchError, setSearchError] = useState('');
   const [searchedQuery, setSearchedQuery] = useState('');
+  const [locating, setLocating] = useState(false);
+  const [permissionDenied, setPermissionDenied] = useState(false);
   const selectedValue = useRef<string | null>(null);
 
   useEffect(() => {
@@ -98,6 +101,46 @@ export default function PlaceAutocompleteField({
     }
   }
 
+  async function useCurrentLocation() {
+    if (locating) return;
+    setLocating(true);
+    setSearchError('');
+    setPermissionDenied(false);
+    try {
+      const permission = await Location.requestForegroundPermissionsAsync();
+      if (permission.status !== Location.PermissionStatus.GRANTED) {
+        setPermissionDenied(true);
+        throw new Error('Allow location access to use your current location.');
+      }
+      const position = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      // Expo's reverse geocoder is native-only in this project. On web, keep
+      // the GPS coordinates and let the user replace them with a village name.
+      const [place] = Platform.OS === 'web'
+        ? []
+        : await Location.reverseGeocodeAsync({ latitude: position.coords.latitude, longitude: position.coords.longitude });
+      const addressParts = place
+        ? [place.name, place.street, place.district, place.subregion, place.city, place.region, place.country, place.postalCode].filter(Boolean)
+        : [];
+      const address = [...new Set(addressParts)].join(', ').trim()
+        || (value.trim() && value.trim() !== 'Current location' ? value.trim() : `GPS location (${position.coords.latitude.toFixed(5)}, ${position.coords.longitude.toFixed(5)})`);
+      await onSelect({
+        address,
+        area: place?.district ?? place?.city ?? place?.region ?? undefined,
+        mapLink: `https://www.google.com/maps/search/?api=1&query=${position.coords.latitude},${position.coords.longitude}`,
+        latitude: position.coords.latitude,
+        longitude: position.coords.longitude,
+      });
+      selectedValue.current = address;
+      setPredictions([]);
+      setFocused(false);
+      Keyboard.dismiss();
+    } catch (error) {
+      setSearchError(error instanceof Error ? error.message : 'Could not get your location. Search for your village instead.');
+    } finally {
+      setLocating(false);
+    }
+  }
+
   return <View style={[styles.field, containerStyle]}>
     <Text style={styles.label}>{label}</Text>
     <AppTextInput
@@ -115,6 +158,10 @@ export default function PlaceAutocompleteField({
       placeholderTextColor={colors.muted}
       accessibilityLabel={label}
     />
+    <Pressable style={styles.currentLocation} onPress={() => { void useCurrentLocation(); }} disabled={locating} accessibilityRole="button" accessibilityLabel="Use my current location">
+      {locating ? <ActivityIndicator size="small" color={colors.primary} /> : <Icon name="navigate-outline" size={17} />}
+      <Text style={styles.currentLocationText}>{locating ? 'Finding your location…' : 'Use my current location'}</Text>
+    </Pressable>
     {searching && <View style={styles.status}>
       <ActivityIndicator size="small" color={colors.primary} />
       <Text style={styles.hint}>Searching places…</Text>
@@ -134,6 +181,7 @@ export default function PlaceAutocompleteField({
     {focused && !searching && value.trim().length >= 3 && searchedQuery === value.trim()
       && predictions.length === 0 && !searchError && <Text style={styles.hint}>No matching places.</Text>}
     {!!searchError && <Text style={styles.error} accessibilityRole="alert">{searchError}</Text>}
+    {permissionDenied && <Pressable style={styles.settingsLink} onPress={() => { void Linking.openSettings(); }} accessibilityRole="button"><Icon name="settings-outline" size={15} /><Text style={styles.settingsLinkText}>Open phone location settings</Text></Pressable>}
     {!searchError && predictions.length === 0 && <Text style={styles.hint}>{hint}</Text>}
     {!searchError && predictions.length > 0 && <Text style={styles.hint}>Select a result to set the location.</Text>}
   </View>;
@@ -148,5 +196,9 @@ const styles = StyleSheet.create({
   suggestionText: { flex: 1, color: colors.text, fontSize: 13, lineHeight: 18 },
   status: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 5, paddingTop: 8 },
   hint: { color: colors.muted, fontSize: 12, marginTop: 7 },
+  currentLocation: { minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, marginTop: 8, borderWidth: 1, borderColor: '#BFDBFE', borderRadius: 14, backgroundColor: colors.primarySoft },
+  currentLocationText: { color: colors.primary, fontSize: 12, fontWeight: '800' },
+  settingsLink: { flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 8, paddingHorizontal: 5 },
+  settingsLinkText: { color: colors.primary, fontSize: 12, fontWeight: '800' },
   error: { color: colors.danger, fontSize: 12, lineHeight: 18, marginTop: 7 },
 });

@@ -82,3 +82,8 @@ export async function uploadProfileImage(userId: string, asset: ImagePickerAsset
   const result = await readApiResponse<{ url: string }>(response, 'Could not save your profile photo. Please try again.');
   return new URL(result.url, API_URL).toString();
 }
+
+export async function deleteAccount(userId: string): Promise<void> {
+  const response = await fetch(`${API_URL}/users/${encodeURIComponent(userId)}`, { method: 'DELETE' });
+  await readApiResponse<{ deleted: true }>(response, 'Could not delete your account. Please try again.');
+}

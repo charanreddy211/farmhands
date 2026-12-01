@@ -28,6 +28,19 @@ const FALLBACK_CROPS = [
 ];
 const PAY_OPTIONS = ['300', '400', '500', '600', '800', '1000'];
 
+function friendlyWorkLabel(value: string): string {
+  return ({
+    'Weeding (removing weeds)': 'Remove weeds',
+    'Applying fertilizer': 'Give fertilizer',
+    'Harvesting crops': 'Harvest crops',
+    'Other farm work': 'Other work',
+  } as Record<string, string>)[value] ?? value;
+}
+
+function friendlyCropLabel(value: string): string {
+  return value === 'Other crop' ? 'Other crop' : value;
+}
+
 function isValidDateKey(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const [year, month, day] = value.split('-').map(Number);
@@ -300,17 +313,19 @@ export default function WorkRequestForm({
 
       <View style={styles.sectionCard}>
         <Text style={styles.sectionTitle}>What work is needed?</Text>
-        <Text style={styles.fieldLabel}>Choose the work</Text>
+        <View style={styles.selectionHeader}><View style={styles.selectionIcon}><Icon name="hand-left-outline" size={17} color={colors.primary} /></View><View style={styles.selectionHeaderCopy}><Text style={styles.selectionTitle}>Work needed</Text><Text style={styles.selectionHint}>Tap one option</Text></View>{workType && <Text style={styles.selectedValue}>{friendlyWorkLabel(workType)}</Text>}</View>
         <View style={styles.choiceRow}>
           {workOptions.map((option) => <Pressable key={option} style={[styles.choice, workType === option && styles.choiceSelected]} onPress={() => setWorkType(option)} accessibilityRole="radio" accessibilityState={{ selected: workType === option }}>
-            <Text style={[styles.choiceText, workType === option && styles.choiceTextSelected]}>{option}</Text>
+            {workType === option && <Icon name="checkmark" size={14} color="#FFFFFF" />}
+            <Text style={[styles.choiceText, workType === option && styles.choiceTextSelected]}>{friendlyWorkLabel(option)}</Text>
           </Pressable>)}
         </View>
         {workType === 'Other farm work' && <Field label="Tell us the work" value={customWorkType} onChangeText={setCustomWorkType} placeholder="For example: bund repair" />}
-        <Text style={styles.fieldLabel}>Choose the crop</Text>
+        <View style={styles.selectionHeader}><View style={styles.selectionIcon}><Icon name="leaf-outline" size={17} color={colors.primary} /></View><View style={styles.selectionHeaderCopy}><Text style={styles.selectionTitle}>Crop</Text><Text style={styles.selectionHint}>Tap the crop in your field</Text></View>{crop && <Text style={styles.selectedValue}>{friendlyCropLabel(crop)}</Text>}</View>
         <View style={styles.choiceRow}>
           {cropOptions.map((option) => <Pressable key={option} style={[styles.choice, crop === option && styles.choiceSelected]} onPress={() => setCrop(option)} accessibilityRole="radio" accessibilityState={{ selected: crop === option }}>
-            <Text style={[styles.choiceText, crop === option && styles.choiceTextSelected]}>{option}</Text>
+            {crop === option && <Icon name="checkmark" size={14} color="#FFFFFF" />}
+            <Text style={[styles.choiceText, crop === option && styles.choiceTextSelected]}>{friendlyCropLabel(option)}</Text>
           </Pressable>)}
         </View>
         {crop === 'Other crop' && <Field label="Tell us the crop" value={customCrop} onChangeText={setCustomCrop} placeholder="For example: tomato" />}
@@ -435,10 +450,16 @@ const styles = StyleSheet.create({
   workerName: { color: colors.text, fontSize: 14, fontWeight: '700' },
   workerMeta: { color: colors.muted, fontSize: 12, marginTop: 2 },
   choiceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginBottom: 12 },
-  choice: { paddingHorizontal: 11, paddingVertical: 7, borderRadius: 16, backgroundColor: colors.surfaceMuted },
-  choiceSelected: { backgroundColor: colors.primarySoft },
+  choice: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 18, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceMuted },
+  choiceSelected: { borderColor: colors.primary, backgroundColor: colors.primary },
   choiceText: { color: colors.text, fontSize: 12, fontWeight: '600' },
-  choiceTextSelected: { color: colors.primary },
+  choiceTextSelected: { color: '#FFFFFF', fontWeight: '800' },
+  selectionHeader: { minHeight: 46, flexDirection: 'row', alignItems: 'center', gap: 9, padding: 8, marginBottom: 9, borderRadius: 14, backgroundColor: colors.primarySoft },
+  selectionIcon: { width: 30, height: 30, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: colors.surface },
+  selectionHeaderCopy: { flex: 1 },
+  selectionTitle: { color: colors.text, fontSize: 14, fontWeight: '800' },
+  selectionHint: { color: colors.muted, fontSize: 10, marginTop: 1 },
+  selectedValue: { maxWidth: '42%', color: colors.primary, fontSize: 11, fontWeight: '800', textAlign: 'right' },
   field: { marginBottom: 12 },
   fieldLabel: { color: colors.muted, fontSize: 12, fontWeight: '700', marginBottom: 6 },
   optionsHint: { color: colors.muted, fontSize: 12, lineHeight: 18, marginTop: 2 },

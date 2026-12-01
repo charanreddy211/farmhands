@@ -23,6 +23,7 @@ type Props = {
   onOpenReviews: () => void;
   onOpenHelpSupport: () => void;
   onOpenReportSupport: () => void;
+  onOpenAccountSettings: () => void;
   onSignOut: () => Promise<void>;
 };
 
@@ -88,7 +89,7 @@ function isProfileComplete(profile: UserProfile): boolean {
   );
 }
 
-export default function LabourExperienceScreen({ userId, profile, initialScreen, onProfileChange, onOpenRequests, onOpenGroup, onOpenReviews, onOpenHelpSupport, onOpenReportSupport, onSignOut }: Props) {
+export default function LabourExperienceScreen({ userId, profile, initialScreen, onProfileChange, onOpenRequests, onOpenGroup, onOpenReviews, onOpenHelpSupport, onOpenReportSupport, onOpenAccountSettings, onSignOut }: Props) {
   const firstScreen = profile.onboardingComplete && isProfileComplete(profile) ? initialScreen ?? 'home' : 'setup';
   const [screen, setScreen] = useState<Screen | 'setup'>(firstScreen);
   const screenHistory = useRef<Array<Screen | 'setup'>>([]);
@@ -951,6 +952,12 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
         <Pressable style={styles.languageRow} onPress={onOpenReportSupport} accessibilityRole="button" accessibilityLabel="Report a problem">
           <View style={styles.languageIcon}><Icon name="flag-outline" size={20} color={colors.danger} /></View>
           <View style={styles.languageCopy}><Text style={styles.languageLabel}>Report a problem</Text><Text style={styles.languageValue}>Tell us about an issue or unsafe experience</Text></View>
+          <Icon name="chevron-forward" size={19} color={colors.muted} />
+        </Pressable>
+
+        <Pressable style={styles.languageRow} onPress={onOpenAccountSettings} accessibilityRole="button" accessibilityLabel="Open privacy and settings">
+          <View style={styles.languageIcon}><Icon name="settings-outline" size={20} color={colors.primary} /></View>
+          <View style={styles.languageCopy}><Text style={styles.languageLabel}>Privacy & settings</Text><Text style={styles.languageValue}>Notifications, policies, and account deletion</Text></View>
           <Icon name="chevron-forward" size={19} color={colors.muted} />
         </Pressable>
 

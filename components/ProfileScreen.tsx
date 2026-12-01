@@ -23,6 +23,7 @@ type Props = {
   onOpenReviews: () => void;
   onOpenHelpSupport: () => void;
   onOpenReportSupport: () => void;
+  onOpenAccountSettings: () => void;
 };
 
 type FarmerActivity = {
@@ -36,7 +37,7 @@ function Icon({ name, size = 18, color = colors.primary }: { name: keyof typeof 
   return <Ionicons name={name} size={size} color={color} />;
 }
 
-export default function ProfileScreen({ userId, phone, onBack, onProfileChange, onSignOut, onOpenBookings, onOpenSavedWorkers, onOpenReviews, onOpenHelpSupport, onOpenReportSupport }: Props) {
+export default function ProfileScreen({ userId, phone, onBack, onProfileChange, onSignOut, onOpenBookings, onOpenSavedWorkers, onOpenReviews, onOpenHelpSupport, onOpenReportSupport, onOpenAccountSettings }: Props) {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [draft, setDraft] = useState<ProfileDetails | null>(null);
   const [loading, setLoading] = useState(true);
@@ -436,6 +437,12 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
         <Pressable style={styles.workersCard} onPress={onOpenReportSupport} accessibilityRole="button" accessibilityLabel="Report a problem">
           <View style={[styles.workersIcon, styles.reportIcon]}><Icon name="flag-outline" size={20} color={colors.danger} /></View>
           <View style={styles.workersCopy}><Text style={styles.workersTitle}>Report a problem</Text><Text style={styles.workersSubtitle}>Tell us about an issue or unsafe experience</Text></View>
+          <View style={styles.rowChevron}><Icon name="chevron-forward" size={17} color={colors.muted} /></View>
+        </Pressable>
+
+        <Pressable style={styles.workersCard} onPress={onOpenAccountSettings} accessibilityRole="button" accessibilityLabel="Open privacy and settings">
+          <View style={styles.workersIcon}><Icon name="settings-outline" size={20} color="#FFFFFF" /></View>
+          <View style={styles.workersCopy}><Text style={styles.workersTitle}>Privacy & settings</Text><Text style={styles.workersSubtitle}>Notifications, policies, and account deletion</Text></View>
           <View style={styles.rowChevron}><Icon name="chevron-forward" size={17} color={colors.muted} /></View>
         </Pressable>
 

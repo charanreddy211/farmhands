@@ -29,6 +29,7 @@ import MakeGroupScreen from './components/MakeGroupScreen';
 import FullScreenLoader from './components/FullScreenLoader';
 import HelpSupportScreen from './components/HelpSupportScreen';
 import ReportBlockScreen from './components/ReportBlockScreen';
+import AccountSettingsScreen from './components/AccountSettingsScreen';
 import type { ReportTarget } from './components/supportTypes';
 import BrandLogo from './components/BrandLogo';
 import Text from './components/AppText';
@@ -98,6 +99,7 @@ export default function App() {
   const [labourHomeScreen, setLabourHomeScreen] = useState<'home' | 'profile'>('home');
   const [labourReviewsOpen, setLabourReviewsOpen] = useState(false);
   const [supportScreen, setSupportScreen] = useState<'help' | 'report' | null>(null);
+  const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
   const [reportTarget, setReportTarget] = useState<ReportTarget>({ userId: null, name: 'Farmhands support', role: 'farmer' });
   const [pendingPushData, setPendingPushData] = useState<Record<string, unknown> | null>(null);
   const [authError, setAuthError] = useState('');
@@ -107,7 +109,7 @@ export default function App() {
   const isNewWorkerSearch = networkTab === 'find' && !profileOpen;
   const isBookingsScreen = networkTab === 'bookings' && !profileOpen;
   const isFarmer = Boolean(profile?.roles.includes('farmer'));
-  const isFullScreenFlow = Boolean(ratingTarget) || isNewWorkerSearch || isBookingsScreen
+  const isFullScreenFlow = Boolean(ratingTarget) || accountSettingsOpen || isNewWorkerSearch || isBookingsScreen
     || supportScreen !== null
     || ((networkTab === 'alerts' || networkTab === 'workers' || networkTab === 'reviews') && !profileOpen);
 
@@ -179,6 +181,8 @@ export default function App() {
   }, [profile, userId]);
 
   useEffect(() => {
+    if (Platform.OS === 'web') return;
+
     const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
       const data = response.notification.request.content.data;
       routePushNotification(data && typeof data === 'object' ? data as Record<string, unknown> : {});
@@ -186,6 +190,8 @@ export default function App() {
     void Notifications.getLastNotificationResponseAsync().then((response) => {
       const data = response?.notification.request.content.data;
       if (data && typeof data === 'object') routePushNotification(data as Record<string, unknown>);
+    }).catch((error: unknown) => {
+      if (__DEV__) console.warn('[Farmhands] Push response is unavailable.', error);
     });
     return () => subscription.remove();
   }, [routePushNotification]);
@@ -517,7 +523,7 @@ export default function App() {
         profile={profile}
         onProfileChange={setProfile}
         onBack={() => { void signOut(); }}
-      /> : profile?.roles.includes('labour') && userId ? supportScreen === 'help' ? <HelpSupportScreen onBack={closeSupport} /> : supportScreen === 'report' ? <ReportBlockScreen reporterId={userId} target={reportTarget} onBack={closeSupport} /> : labourGroupOpen ? <MakeGroupScreen
+      /> : accountSettingsOpen && userId ? <AccountSettingsScreen userId={userId} onBack={() => setAccountSettingsOpen(false)} onDeleted={signOut} /> : profile?.roles.includes('labour') && userId ? supportScreen === 'help' ? <HelpSupportScreen onBack={closeSupport} /> : supportScreen === 'report' ? <ReportBlockScreen reporterId={userId} target={reportTarget} onBack={closeSupport} /> : labourGroupOpen ? <MakeGroupScreen
         key={`group-${userId}`}
         leaderId={userId}
         leaderName={`${profile.firstName} ${profile.lastName}`.trim()}
@@ -543,6 +549,7 @@ export default function App() {
         onOpenReviews={() => { setLabourHomeScreen('profile'); setLabourReviewsOpen(true); }}
         onOpenHelpSupport={() => setSupportScreen('help')}
         onOpenReportSupport={() => openReport({ userId: null, name: 'Farmhands support', role: 'labour' })}
+        onOpenAccountSettings={() => setAccountSettingsOpen(true)}
         onSignOut={signOut}
       /> : <View style={[styles.shell, isWide && styles.shellWide]}>
         {!isFullScreenFlow && !profileOpen && <View style={styles.header}>
@@ -566,6 +573,7 @@ export default function App() {
 
         {supportScreen === 'help' && <HelpSupportScreen onBack={closeSupport} />}
         {supportScreen === 'report' && userId && <ReportBlockScreen reporterId={userId} target={reportTarget} onBack={closeSupport} />}
+        {supportScreen === null && accountSettingsOpen && userId && <AccountSettingsScreen userId={userId} onBack={() => setAccountSettingsOpen(false)} onDeleted={signOut} />}
         {supportScreen === null && ratingTarget && userId ? <RateWorkerFlowScreen
           requestId={ratingTarget.requestId}
           workerId={ratingTarget.workerId}
@@ -593,6 +601,7 @@ export default function App() {
           }}
           onOpenHelpSupport={() => setSupportScreen('help')}
           onOpenReportSupport={() => openReport({ userId: null, name: 'Farmhands support', role: 'farmer' })}
+          onOpenAccountSettings={() => setAccountSettingsOpen(true)}
         /> : <>
           {networkTab === 'find' && <FindWorkersScreen
             farmerId={userId ?? ''}

@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Param, Patch, Post, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { randomUUID } from 'node:crypto';
 import { rename } from 'node:fs/promises';
@@ -20,6 +20,12 @@ export class UsersController {
   @Patch(':id')
   async updateProfile(@Param('id') id: string, @Body() input: UpdateProfileDto) {
     return this.toProfileResponse(await this.usersService.updateProfile(id, input));
+  }
+
+  @Delete(':id')
+  async deleteAccount(@Param('id') id: string) {
+    await this.usersService.deleteAccount(id);
+    return { deleted: true };
   }
 
   private toProfileResponse(user: Awaited<ReturnType<UsersService['findProfile']>>) {
