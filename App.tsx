@@ -128,6 +128,11 @@ export default function App() {
     setNetworkTab(nextTab);
   }
 
+  function openFarmerProfile() {
+    resetNetworkTab('find');
+    setProfileOpen(true);
+  }
+
   function openReport(target: ReportTarget) {
     setReportTarget(target);
     setProfileOpen(false);
@@ -564,7 +569,7 @@ export default function App() {
           >
             <BrandLogo />
           </Pressable>
-          <Pressable style={styles.profileButton} accessibilityLabel="Open profile" onPress={() => setProfileOpen(true)}>
+          <Pressable style={styles.profileButton} accessibilityLabel="Open profile" onPress={openFarmerProfile}>
             {profile?.profileImageUrl
               ? <Image source={{ uri: profile.profileImageUrl }} style={styles.profileImage} />
               : <Text style={styles.profileInitial}>{profile?.firstName?.charAt(0).toUpperCase() || 'R'}</Text>}
@@ -614,7 +619,7 @@ export default function App() {
             onFarmsChange={(farms: FarmLocation[]) => setProfile((current) => current ? { ...current, farms } : current)}
             alertCount={farmerAlertCount}
             alertCountError={farmerAlertError || farmerAlertReadError}
-            onOpenProfile={() => setProfileOpen(true)}
+            onOpenProfile={openFarmerProfile}
             onOpenBookings={(bucket = 'upcoming') => {
               setInitialBookingBucket(bucket);
               navigateNetworkTab('bookings');
@@ -631,7 +636,7 @@ export default function App() {
             onFindWorkers={() => resetNetworkTab('find')}
             onBack={() => goBackNetworkTab()}
             onOpenAlerts={() => navigateNetworkTab('alerts')}
-            onOpenProfile={() => setProfileOpen(true)}
+            onOpenProfile={openFarmerProfile}
             onReportUser={(target) => openReport(target)}
           />}
           {networkTab === 'alerts' && userId && farmerAlertSeenAt?.userId === userId && <AlertsScreen
@@ -654,7 +659,7 @@ export default function App() {
               }
               setRatingTarget({ requestId: alert.requestId, workerId: alert.workerId });
             }}
-            onOpenProfile={() => setProfileOpen(true)}
+            onOpenProfile={openFarmerProfile}
           />}
           {networkTab === 'workers' && userId && <MyWorkersScreen
             farmerId={userId}
