@@ -24,6 +24,15 @@ export type WorkerProfile = {
     farmerName: string;
     createdAt: string;
   } | null;
+  tractorServiceMode?: 'tractor_driver' | 'driver_only' | null;
+  tractorBrand?: string;
+  tractorModel?: string;
+  tractorHorsepower?: string;
+  tractorAttachments?: string[];
+  tractorRateType?: 'hour' | 'acre' | 'day' | null;
+  tractorRate?: number | null;
+  tractorLicenceStatus?: 'not_added' | 'pending' | 'approved';
+  mapPosition?: { x: number; y: number } | null;
 };
 
 export type WorkerSearchParams = {
@@ -37,6 +46,9 @@ export type WorkerSearchParams = {
   query?: string;
   farmerId?: string;
   workedWithMe?: boolean;
+  serviceType?: 'labour' | 'tractor';
+  tractorMode?: 'with_tractor' | 'driver_only' | 'all';
+  durationHours?: number;
 };
 
 export type WorkerSearchResponse = {
@@ -164,6 +176,9 @@ export async function fetchWorkers(params: WorkerSearchParams, signal?: AbortSig
     ...(params.query?.trim() ? { query: params.query.trim() } : {}),
     ...(params.farmerId ? { farmerId: params.farmerId } : {}),
     ...(params.workedWithMe ? { workedWithMe: 'true' } : {}),
+    ...(params.serviceType ? { serviceType: params.serviceType } : {}),
+    ...(params.tractorMode && params.tractorMode !== 'all' ? { tractorMode: params.tractorMode } : {}),
+    ...(params.durationHours !== undefined ? { durationHours: String(params.durationHours) } : {}),
   });
   if (process.env.NODE_ENV !== 'production') {
     console.info('[Farmhands] worker search started', {

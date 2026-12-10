@@ -17,6 +17,7 @@ type Props = {
   userId: string;
   profile: UserProfile;
   initialScreen?: Screen;
+  onBack?: () => void;
   onProfileChange: (profile: UserProfile) => void;
   onOpenRequests: () => void;
   onOpenGroup: () => void;
@@ -89,7 +90,7 @@ function isProfileComplete(profile: UserProfile): boolean {
   );
 }
 
-export default function LabourExperienceScreen({ userId, profile, initialScreen, onProfileChange, onOpenRequests, onOpenGroup, onOpenReviews, onOpenHelpSupport, onOpenReportSupport, onOpenAccountSettings, onSignOut }: Props) {
+export default function LabourExperienceScreen({ userId, profile, initialScreen, onBack, onProfileChange, onOpenRequests, onOpenGroup, onOpenReviews, onOpenHelpSupport, onOpenReportSupport, onOpenAccountSettings, onSignOut }: Props) {
   const firstScreen = profile.onboardingComplete && isProfileComplete(profile) ? initialScreen ?? 'home' : 'setup';
   const [screen, setScreen] = useState<Screen | 'setup'>(firstScreen);
   const screenHistory = useRef<Array<Screen | 'setup'>>([]);
@@ -566,9 +567,9 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
           <Icon name="options-outline" size={20} color={colors.primary} />
         </Pressable>
       </View> : <View style={styles.headingRow}>
-        {screen !== 'home' && (screen !== 'setup' || screenHistory.current.length > 0) && <Pressable
+        {screen !== 'home' && (screen !== 'setup' || screenHistory.current.length > 0 || onBack) && <Pressable
           style={styles.profileBackButton}
-          onPress={goBack}
+          onPress={screen === 'setup' && screenHistory.current.length === 0 ? onBack : goBack}
           accessibilityRole="button"
           accessibilityLabel={`Back to ${screenHistory.current[screenHistory.current.length - 1] ?? 'worker home'}`}
         >

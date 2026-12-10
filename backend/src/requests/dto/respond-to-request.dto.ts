@@ -10,6 +10,8 @@ export enum RequestDeclineReason {
   TOO_FAR = 'too_far',
   PAY_TOO_LOW = 'pay_too_low',
   NOT_AVAILABLE = 'not_available',
+  TRACTOR_NEEDS_REPAIR = 'tractor_needs_repair',
+  FIELD_NOT_SUITABLE = 'field_not_suitable',
 }
 
 export class RespondToRequestDto {

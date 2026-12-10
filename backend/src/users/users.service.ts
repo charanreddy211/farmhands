@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { UpdateProfileDto } from './dto/update-profile.dto';
+import { UpdateTractorLocationDto } from './dto/update-tractor-location.dto';
 import { User } from './user.entity';
 import { currentFarmDate, filterCurrentAvailabilityDates, isSameDayAvailabilityOpen } from '../common/farm-time';
 import { LabourGroup } from '../groups/labour-group.entity';
@@ -33,6 +34,14 @@ export class UsersService {
 
   async updateProfile(id: string, input: UpdateProfileDto): Promise<User> {
     const user = await this.findProfile(id);
+    const tractorStartTime = input.tractorOnlineStartTime ?? user.tractorOnlineStartTime;
+    const tractorEndTime = input.tractorOnlineEndTime ?? user.tractorOnlineEndTime;
+    if (tractorStartTime >= tractorEndTime) {
+      throw new BadRequestException('Tractor online hours must end after they start on the same day.');
+    }
+    if (input.tractorOnline === true && (input.tractorInRepair ?? user.tractorInRepair)) {
+      throw new BadRequestException('A tractor marked for repair cannot go online.');
+    }
     const now = new Date();
     const today = currentFarmDate(now);
     const sameDayOpen = isSameDayAvailabilityOpen(now);
@@ -46,6 +55,7 @@ export class UsersService {
       }
     }
     Object.assign(user, input);
+    if (input.tractorInRepair === true) user.tractorOnline = false;
     user.labourAvailableDates = filterCurrentAvailabilityDates(user.labourAvailableDates, now);
     if (input.labourAvailableDates || input.labourAvailablePeopleByDate) {
       const submittedCapacities = input.labourAvailablePeopleByDate;
@@ -64,6 +74,18 @@ export class UsersService {
       && user.labourAvailableDates.includes(today)
       && user.labourAvailable;
     return this.users.save(user);
+  }
+
+  async updateTractorLocation(id: string, input: UpdateTractorLocationDto): Promise<void> {
+    const user = await this.users.findOne({ where: { id } });
+    if (!user) throw new NotFoundException('User profile not found.');
+    if (!user.tractorServiceMode || !user.tractorOnline || user.tractorInRepair) {
+      throw new BadRequestException('Go online as a tractor driver before sharing your location.');
+    }
+    user.tractorCurrentLatitude = input.latitude;
+    user.tractorCurrentLongitude = input.longitude;
+    user.tractorLocationUpdatedAt = new Date();
+    await this.users.save(user);
   }
 
   async deleteAccount(id: string): Promise<void> {

@@ -1,16 +1,35 @@
-import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { randomUUID } from 'node:crypto';
 import { rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { getImageExtension } from '../image-upload';
 import { UpdateProfileDto } from './dto/update-profile.dto';
+import { UpdateTractorLocationDto } from './dto/update-tractor-location.dto';
 import { UsersService } from './users.service';
 import { allowedFarmWorkSkills } from '../workers/farm-work-skills';
+import { TRACTOR_BRANDS, TRACTOR_MODELS_BY_BRAND } from './tractor-models';
 
 @Controller('users')
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
+
+  @Get('tractor-models')
+  getTractorModels(@Query('brand') brand?: string) {
+    const selectedBrand = this.findBrand(brand);
+    const models = selectedBrand ? TRACTOR_MODELS_BY_BRAND[selectedBrand] : [];
+    return [...models, { name: 'Other model', horsepower: '' }];
+  }
+
+  @Get('tractor-brands')
+  getTractorBrands() {
+    return TRACTOR_BRANDS.map((name) => ({ name }));
+  }
+
+  private findBrand(value?: string): string | undefined {
+    const normalizedBrand = value?.trim().toLowerCase();
+    return Object.keys(TRACTOR_MODELS_BY_BRAND).find((name) => name.toLowerCase() === normalizedBrand);
+  }
 
   @Get(':id')
   async findProfile(@Param('id') id: string) {
@@ -22,6 +41,12 @@ export class UsersController {
     return this.toProfileResponse(await this.usersService.updateProfile(id, input));
   }
 
+  @Post(':id/tractor-location')
+  async updateTractorLocation(@Param('id') id: string, @Body() input: UpdateTractorLocationDto) {
+    await this.usersService.updateTractorLocation(id, input);
+    return { updated: true };
+  }
+
   @Delete(':id')
   async deleteAccount(@Param('id') id: string) {
     await this.usersService.deleteAccount(id);
@@ -29,7 +54,17 @@ export class UsersController {
   }
 
   private toProfileResponse(user: Awaited<ReturnType<UsersService['findProfile']>>) {
-    const { labourLatitude, labourLongitude, ...profile } = user;
+    const {
+      labourLatitude,
+      labourLongitude,
+      tractorCurrentLatitude,
+      tractorCurrentLongitude,
+      tractorLocationUpdatedAt,
+      ...profile
+    } = user;
+    void tractorCurrentLatitude;
+    void tractorCurrentLongitude;
+    void tractorLocationUpdatedAt;
     return {
       ...profile,
       labourSkills: allowedFarmWorkSkills(profile.labourSkills),

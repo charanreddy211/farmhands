@@ -1,6 +1,10 @@
 import { readResponse as readApiResponse } from './http';
+import { API_URL } from '../backend/src/environment';
+
+export { API_URL };
 
 export type CreateRequestInput = {
+  serviceType?: 'labour' | 'tractor';
   title: string;
   workType: string;
   crop: string;
@@ -10,6 +14,8 @@ export type CreateRequestInput = {
   endDate: string;
   peopleNeeded: number;
   payPerDay: number;
+  startAt?: string;
+  durationHours?: number;
   farmerId: string;
   workerIds: string[];
   imageUrl?: string | null;
@@ -39,8 +45,11 @@ export async function createRequest(input: CreateRequestInput): Promise<LabourRe
   return readApiResponse<LabourRequest>(response, 'Could not send the work request. Please try again.');
 }
 
-export type LabourRequest = CreateRequestInput & {
+export type LabourRequest = Omit<CreateRequestInput, 'serviceType' | 'startAt' | 'durationHours'> & {
   id: string;
+  serviceType: 'labour' | 'tractor';
+  startAt: string | null;
+  durationHours: number | null;
   status: 'open' | 'filled' | 'closed' | 'expired';
   createdAt: string;
   expiresAt: string;
@@ -50,9 +59,15 @@ export type LabourRequest = CreateRequestInput & {
 };
 
 export type WorkerRequestBucket = 'new' | 'accepted' | 'past';
-export type RequestDeclineReason = 'already_booked' | 'too_far' | 'pay_too_low' | 'not_available';
+export type RequestDeclineReason =
+  | 'already_booked'
+  | 'too_far'
+  | 'pay_too_low'
+  | 'not_available'
+  | 'tractor_needs_repair'
+  | 'field_not_suitable';
 export type WorkerRequest = {
-  request: Pick<LabourRequest, 'id' | 'title' | 'workType' | 'crop' | 'area' | 'startDate' | 'endDate' | 'peopleNeeded' | 'payPerDay' | 'status'>;
+  request: Pick<LabourRequest, 'id' | 'title' | 'workType' | 'crop' | 'area' | 'startDate' | 'endDate' | 'peopleNeeded' | 'payPerDay' | 'status' | 'serviceType' | 'startAt' | 'durationHours'>;
   responseStatus: 'pending' | 'accepted' | 'declined' | 'expired' | 'cancelled';
   distanceKm: number | null;
   distanceIsApproximate?: boolean;
@@ -60,21 +75,32 @@ export type WorkerRequest = {
   maxAcceptingPeople: number;
   respondedAt: string | null;
   bookingStatus: 'confirmed' | 'cancelled' | 'completed' | null;
+  tractorProgress: TractorBookingProgress | null;
   reviewReminderDue: boolean;
   expiresAt: string;
   farmer: { id: string; name: string; profileImageUrl: string | null } | null;
 };
 
 export type BookingBucket = 'upcoming' | 'pending' | 'past';
-export type BookingCancellationReason = 'plans_changed' | 'found_another_worker' | 'dates_changed' | 'other';
+export type BookingCancellationReason =
+  | 'plans_changed'
+  | 'found_another_worker'
+  | 'dates_changed'
+  | 'field_not_ready'
+  | 'tractor_broke_down'
+  | 'emergency'
+  | 'booked_by_mistake'
+  | 'other';
+export type TractorBookingProgress = 'accepted' | 'on_the_way' | 'arrived' | 'working' | 'done';
 export type BookingListItem = {
   type: 'booking' | 'request' | 'expired';
-  request: Pick<LabourRequest, 'id' | 'title' | 'workType' | 'crop' | 'area' | 'farmLocationId' | 'startDate' | 'endDate' | 'peopleNeeded' | 'payPerDay' | 'status' | 'expiresAt'>;
+  request: Pick<LabourRequest, 'id' | 'title' | 'workType' | 'crop' | 'area' | 'farmLocationId' | 'startDate' | 'endDate' | 'peopleNeeded' | 'payPerDay' | 'status' | 'expiresAt' | 'serviceType' | 'startAt' | 'durationHours'>;
   booking?: {
     requestId: string;
     workerId: string;
     status: 'confirmed' | 'cancelled' | 'completed';
     peopleCount?: number;
+    tractorProgress: TractorBookingProgress | null;
     confirmedAt: string;
     cancellationReason: BookingCancellationReason | null;
     cancelledAt: string | null;
@@ -91,6 +117,11 @@ export type BookingDetails = {
   booking: NonNullable<BookingListItem['booking']>;
   worker: NonNullable<BookingListItem['worker']> & { phone: string | null };
   farmer: NonNullable<BookingListItem['farmer']> & { phone: string | null; farmMapLink: string | null };
+  tractorLiveLocation: {
+    trackingActive: boolean;
+    driverLocation: { latitude: number; longitude: number; updatedAt: string } | null;
+    farmLocation: { latitude: number; longitude: number } | null;
+  } | null;
 };
 
 export type BookingMessage = {
@@ -100,8 +131,6 @@ export type BookingMessage = {
   message: string;
   createdAt: string;
 };
-
-export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? 'https://farmhands-73ad.onrender.com/api'; //'http://localhost:3000/api';
 
 if (process.env.NODE_ENV !== 'production') {
   console.info('[Farmhands] API base URL:', API_URL);
@@ -119,13 +148,13 @@ export async function respondToRequest(
   workerId: string,
   status: 'accepted' | 'declined',
   declineReason?: RequestDeclineReason,
-): Promise<void> {
+): Promise<{ requestId: string; workerId: string; status: string }> {
   const response = await fetch(`${API_URL}/requests/${encodeURIComponent(requestId)}/respond`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ workerId, status, declineReason }),
   });
-  await readApiResponse<{ requestId: string; workerId: string; status: string }>(response, 'Could not save your response. Please try again.');
+  return readApiResponse<{ requestId: string; workerId: string; status: string }>(response, 'Could not save your response. Please try again.');
 }
 
 export async function fetchBookings(userId: string, role: 'farmer' | 'labour', bucket: BookingBucket): Promise<BookingListItem[]> {
@@ -182,6 +211,26 @@ export async function cancelBooking(
     },
   );
   await readApiResponse<{ requestId: string; workerId: string; status: string }>(response, 'Could not cancel this booking. Please try again.');
+}
+
+export async function updateTractorBookingProgress(
+  requestId: string,
+  workerId: string,
+  userId: string,
+  progress: TractorBookingProgress,
+): Promise<{ requestId: string; workerId: string; status: 'confirmed' | 'completed'; tractorProgress: TractorBookingProgress }> {
+  const response = await fetch(
+    `${API_URL}/requests/bookings/${encodeURIComponent(requestId)}/${encodeURIComponent(workerId)}/progress`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId, progress }),
+    },
+  );
+  return readApiResponse(
+    response,
+    'Could not update the tractor booking. Please try again.',
+  );
 }
 
 export async function cancelRequest(

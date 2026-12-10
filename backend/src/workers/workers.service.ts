@@ -18,6 +18,7 @@ import { labourAvailabilityCapacity, labourAvailabilityRangeCapacity, labourGrou
 import { distanceInKm } from '../common/distance';
 import { PlacesService } from '../places/places.service';
 import { currentFarmDate, filterCurrentAvailabilityDates, isReviewReminderDue, isSameDayAvailabilityOpen } from '../common/farm-time';
+import { isWithinTractorOnlineHours, tractorIntervalsConflict } from '../common/tractor-availability';
 import { allowedFarmWorkSkills } from './farm-work-skills';
 
 type WorkerSearchInput = {
@@ -31,6 +32,9 @@ type WorkerSearchInput = {
   query?: string;
   farmerId?: string;
   workedWithMe: boolean;
+  serviceType?: 'labour' | 'tractor';
+  tractorMode?: 'with_tractor' | 'driver_only' | 'all';
+  durationHours?: string;
 };
 
 const DISTANCE_RANGES_KM = [3, 5, 7, 10, 15, 20] as const;
@@ -43,6 +47,16 @@ function isWithinDistance(distanceKm: number, radiusKm: number): boolean {
 function isValidCoordinates(latitude: number | null, longitude: number | null): boolean {
   return typeof latitude === 'number' && Number.isFinite(latitude) && latitude >= -90 && latitude <= 90
     && typeof longitude === 'number' && Number.isFinite(longitude) && longitude >= -180 && longitude <= 180;
+}
+
+function approximateMapPosition(center: { latitude: number; longitude: number }, point: { latitude: number; longitude: number }, radiusKm: number) {
+  const eastKm = (point.longitude - center.longitude) * 111.32 * Math.cos(center.latitude * Math.PI / 180);
+  const northKm = (point.latitude - center.latitude) * 111.32;
+  const gridPercent = (offsetKm: number) => {
+    const percent = Math.max(8, Math.min(92, 50 + (offsetKm / radiusKm) * 50));
+    return Math.round(percent / 5) * 5;
+  };
+  return { x: gridPercent(eastKm), y: gridPercent(-northKm) };
 }
 
 function parseDate(value: string | undefined, field: string): Date | null {
@@ -673,7 +687,20 @@ export class WorkersService {
     if (input.query && input.query.trim().length > 120) throw new BadRequestException('Search text must be 120 characters or fewer.');
     if (input.skill && input.skill.trim().length > 40) throw new BadRequestException('Skill must be 40 characters or fewer.');
 
-    const requestedWorkerIds = farmerId && from && to
+    const serviceType = input.serviceType === 'tractor' ? 'tractor' : 'labour';
+    const tractorDurationHours = serviceType === 'tractor'
+      ? parseNumber(input.durationHours, 'durationHours', 1, 12)
+      : undefined;
+    if (serviceType === 'tractor' && (!tractorDurationHours || !Number.isInteger(tractorDurationHours))) {
+      throw new BadRequestException('Choose a whole number of tractor booking hours.');
+    }
+    const searchStartAt = new Date();
+    const searchEndAt = new Date(searchStartAt.getTime() + (tractorDurationHours ?? 0) * 60 * 60 * 1000);
+    // Online status is the driver's explicit availability signal. Allow a
+    // short reconnect/background gap for the last GPS fix; the app refreshes
+    // this value every 30 seconds while online.
+    const tractorLocationFreshness = new Date(searchStartAt.getTime() - 10 * 60 * 1000);
+    const requestedWorkerIds = serviceType === 'labour' && farmerId && from && to
       ? new Set((await this.recipients.createQueryBuilder('recipient')
         .innerJoin('recipient.request', 'request')
         .select('recipient.workerId', 'workerId')
@@ -685,6 +712,13 @@ export class WorkersService {
     const workers = await this.users.createQueryBuilder('user')
       .where(':role = ANY(user.roles)', { role: 'labour' })
       .andWhere("user.firstName <> ''")
+      .andWhere(serviceType === 'tractor' ? 'user.tractorServiceMode IS NOT NULL' : 'user.tractorServiceMode IS NULL')
+      .andWhere(serviceType === 'tractor' ? 'user.tractorOnline = :tractorOnline' : '1=1', { tractorOnline: true })
+      .andWhere(serviceType === 'tractor' ? 'user.tractorInRepair = :tractorInRepair' : '1=1', { tractorInRepair: false })
+      .andWhere(serviceType === 'tractor' ? 'user.tractorLocationUpdatedAt >= :locationFreshness' : '1=1', { locationFreshness: tractorLocationFreshness })
+      .andWhere(serviceType === 'tractor' ? 'user.tractorCurrentLatitude IS NOT NULL AND user.tractorCurrentLongitude IS NOT NULL' : '1=1')
+      .andWhere(serviceType === 'tractor' && input.tractorMode === 'with_tractor' ? 'user.tractorServiceMode = :tractorDriver' : '1=1', { tractorDriver: 'tractor_driver' })
+      .andWhere(serviceType === 'tractor' && input.tractorMode === 'driver_only' ? 'user.tractorServiceMode = :driverOnlyMode' : '1=1', { driverOnlyMode: 'driver_only' })
       .orderBy('user.firstName', 'ASC')
       .addOrderBy('user.lastName', 'ASC')
       .getMany();
@@ -692,14 +726,43 @@ export class WorkersService {
     const activeBookings = workerIds.length
       ? await this.bookings.createQueryBuilder('booking')
         .innerJoin('booking.request', 'request')
-        .select(['booking.workerId AS "workerId"', 'request.startDate AS "startDate"', 'request.endDate AS "endDate"'])
+        .select([
+          'booking.workerId AS "workerId"',
+          'request.startDate AS "startDate"',
+          'request.endDate AS "endDate"',
+          'request.serviceType AS "serviceType"',
+          'request.startAt AS "startAt"',
+          'request.durationHours AS "durationHours"',
+        ])
         .where('booking.workerId IN (:...workerIds)', { workerIds })
         .andWhere('booking.status = :status', { status: 'confirmed' })
         .andWhere('request.endDate >= :today', { today: currentFarmDate() })
-        .getRawMany<{ workerId: string; startDate: string | Date; endDate: string | Date }>()
+        .getRawMany<{
+          workerId: string;
+          startDate: string | Date;
+          endDate: string | Date;
+          serviceType: 'labour' | 'tractor';
+          startAt: Date | null;
+          durationHours: number | null;
+        }>()
       : [];
     const bookedDatesByWorker = new Map<string, Set<string>>();
+    const tractorBusyWorkerIds = new Set<string>();
+    const tractorTravelBuffers = new Map(workers.map((worker) => [worker.id, worker.tractorTravelBufferMinutes]));
     for (const booking of activeBookings) {
+      if (serviceType === 'tractor') {
+        const overlaps = booking.serviceType === 'tractor' && booking.startAt && booking.durationHours
+          ? tractorIntervalsConflict(
+            booking.startAt,
+            booking.durationHours,
+            searchStartAt,
+            tractorDurationHours ?? 0,
+            tractorTravelBuffers.get(booking.workerId) ?? 30,
+          )
+          : dateKey(booking.startDate) <= currentFarmDate(searchStartAt)
+            && dateKey(booking.endDate) >= currentFarmDate(searchStartAt);
+        if (overlaps) tractorBusyWorkerIds.add(booking.workerId);
+      }
       const dates = bookedDatesByWorker.get(booking.workerId) ?? new Set<string>();
       const startKey = dateKey(booking.startDate);
       const endKey = dateKey(booking.endDate);
@@ -760,20 +823,30 @@ export class WorkersService {
       if (requestedWorkerIds.has(worker.id)) return [];
       const stats = reviewStats.get(worker.id) ?? { averageRating: null, reviewCount: 0 };
       if (minRating !== undefined && (stats.averageRating === null || stats.averageRating < minRating)) return [];
-      const workerSkills = allowedFarmWorkSkills(worker.labourSkills);
+      const workerSkills = serviceType === 'tractor' ? [] : allowedFarmWorkSkills(worker.labourSkills);
       if (input.skill && !workerSkills.some((value) => value.toLocaleLowerCase() === input.skill?.trim().toLocaleLowerCase())) return [];
       if (input.query) {
         const search = input.query.trim().toLocaleLowerCase();
-        if (search && !`${worker.firstName} ${worker.lastName} ${worker.labourArea} ${workerSkills.join(' ')}`.toLocaleLowerCase().includes(search)) return [];
+        if (search && !`${worker.firstName} ${worker.lastName} ${worker.labourArea} ${worker.tractorBrand} ${worker.tractorModel} ${workerSkills.join(' ')}`.toLocaleLowerCase().includes(search)) return [];
       }
       if (workedWithIds && !workedWithIds.has(worker.id)) return [];
 
-      const coordinates = isValidCoordinates(worker.labourLatitude, worker.labourLongitude)
-        ? { latitude: worker.labourLatitude as number, longitude: worker.labourLongitude as number }
+      const workerLatitude = serviceType === 'tractor' ? worker.tractorCurrentLatitude : worker.labourLatitude;
+      const workerLongitude = serviceType === 'tractor' ? worker.tractorCurrentLongitude : worker.labourLongitude;
+      const coordinates = isValidCoordinates(workerLatitude, workerLongitude)
+        ? { latitude: workerLatitude as number, longitude: workerLongitude as number }
         : null;
+      if (serviceType === 'tractor' && (!center || !coordinates)) return [];
+      if (serviceType === 'tractor' && !isWithinTractorOnlineHours(
+        worker.tractorOnlineStartTime,
+        worker.tractorOnlineEndTime,
+        searchStartAt,
+        tractorDurationHours ?? 0,
+      )) return [];
       const directDistanceKm = center && coordinates ? distanceInKm(center, coordinates) : null;
-      if (directDistanceKm !== null && worker.labourTravelRadius !== null
-        && !isWithinDistance(directDistanceKm, worker.labourTravelRadius)) return [];
+      const travelRadiusKm = serviceType === 'tractor' ? worker.tractorTravelRadius : worker.labourTravelRadius;
+      if (directDistanceKm !== null && travelRadiusKm !== null
+        && !isWithinDistance(directDistanceKm, travelRadiusKm)) return [];
 
       const bookedDates = bookedDatesByWorker.get(worker.id) ?? new Set<string>();
       const availableDates = new Set(filterCurrentAvailabilityDates(worker.labourAvailableDates)
@@ -785,17 +858,29 @@ export class WorkersService {
       return [{
         id: worker.id,
         name: `${worker.firstName} ${worker.lastName}`.trim(),
-        area: worker.labourArea,
+        area: serviceType === 'tractor' ? worker.homeAddress : worker.labourArea,
         skills: workerSkills,
-        dailyRate: worker.labourDailyRate,
-        travelRadius: worker.labourTravelRadius,
-        available: requestedDates.length
-          ? availableForRange
-          : isSameDayAvailabilityOpen() && worker.labourAvailable && !bookedDates.has(currentFarmDate()),
+        dailyRate: serviceType === 'tractor' ? worker.tractorRate : worker.labourDailyRate,
+        travelRadius: serviceType === 'tractor' ? worker.tractorTravelRadius : worker.labourTravelRadius,
+        tractorServiceMode: worker.tractorServiceMode,
+        tractorBrand: worker.tractorBrand,
+        tractorModel: worker.tractorModel,
+        tractorHorsepower: worker.tractorHorsepower,
+        tractorAttachments: worker.tractorAttachments,
+        tractorRateType: worker.tractorRateType,
+        tractorRate: worker.tractorRate,
+        tractorLicenceStatus: worker.tractorLicenceStatus,
+        available: serviceType === 'tractor'
+          ? worker.tractorOnline && !tractorBusyWorkerIds.has(worker.id)
+          : requestedDates.length
+            ? availableForRange
+            : isSameDayAvailabilityOpen() && worker.labourAvailable && !bookedDates.has(currentFarmDate()),
         availableDates: [...availableDates],
         labourShift: worker.labourShift,
         groupName: groupsByLeader.get(worker.id)?.name ?? null,
-        groupSize: requestedDates.length
+        groupSize: serviceType === 'tractor'
+          ? 1
+          : requestedDates.length
           ? (groupsByLeader.get(worker.id)?.workAsGroup === false
             ? 1
             : labourAvailabilityRangeCapacity(worker.labourAvailablePeopleByDate, requestedDates))
@@ -804,6 +889,9 @@ export class WorkersService {
         rating: stats.averageRating === null ? null : Math.round(stats.averageRating * 10) / 10,
         reviewCount: stats.reviewCount,
         myReviewCount: workedWithCountMap.get(worker.id) ?? 0,
+        mapPosition: serviceType === 'tractor' && center && coordinates
+          ? approximateMapPosition(center, coordinates, maxDistanceKm ?? 20)
+          : null,
         latestReview: reviewByWorker.get(worker.id) ? {
           rating: Number(reviewByWorker.get(worker.id)?.rating),
           comment: reviewByWorker.get(worker.id)?.comment ?? '',
@@ -812,7 +900,7 @@ export class WorkersService {
         } : null,
         _coordinates: coordinates,
         _needsRoute: directDistanceKm !== null && directDistanceKm <= routeDistanceLimitKm,
-        _travelRadiusKm: worker.labourTravelRadius,
+        _travelRadiusKm: travelRadiusKm,
       }];
     });
     const routeCandidates = candidates.filter((worker) => worker._coordinates && worker._needsRoute);

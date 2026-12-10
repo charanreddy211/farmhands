@@ -79,6 +79,40 @@ export class PlacesService {
     };
   }
 
+  async reverseGeocode(latitude: number, longitude: number): Promise<PlaceDetails> {
+    if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90
+      || !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+      throw new BadRequestException('Valid coordinates are required.');
+    }
+    const query = new URLSearchParams({ latlng: `${latitude},${longitude}`, language: 'en', region: 'in' });
+    const response = await this.googleRequest(`https://maps.googleapis.com/maps/api/geocode/json?${query.toString()}`, { method: 'GET' });
+    const result = await response.json() as {
+      status?: string;
+      error_message?: string;
+      results?: Array<{
+        formatted_address?: string;
+        address_components?: Array<{ long_name?: string; types?: string[] }>;
+      }>;
+    };
+    const firstResult = result.results?.[0];
+    const formattedAddress = firstResult?.formatted_address;
+    if (result.status !== 'OK' || !firstResult || !formattedAddress) {
+      this.logger.warn(`Google reverse geocoding returned ${result.status ?? 'unknown'}: ${result.error_message ?? 'no address'}`);
+      throw new BadGatewayException('Google could not find a readable place name.');
+    }
+    const areaTypes = ['locality', 'sublocality', 'administrative_area_level_3', 'administrative_area_level_2'];
+    const area = areaTypes
+      .map((type) => firstResult.address_components?.find((component) => component.types?.includes(type))?.long_name)
+      .find((value): value is string => Boolean(value?.trim()));
+    return {
+      address: formattedAddress,
+      area,
+      mapLink: `https://www.google.com/maps/search/?api=1&query=${latitude},${longitude}`,
+      latitude,
+      longitude,
+    };
+  }
+
   async drivingDistances(origin: Coordinates, destinations: Coordinates[]): Promise<DistanceResult[]> {
     if (!destinations.length) return [];
     for (const point of [origin, ...destinations]) {
@@ -176,7 +210,10 @@ export class PlacesService {
           }
           if (seenIndexes.has(index)) throw new Error('Google Routes returned a duplicate distance result.');
           seenIndexes.add(index);
-          if (element.condition === 'ROUTE_NOT_FOUND') continue;
+          if (element.condition === 'ROUTE_NOT_FOUND') {
+            batchDistances[index] = fallbackDistance(batch[index].destination);
+            continue;
+          }
           if (element.status?.code && element.status.code !== 0) {
             throw new Error(`Google Routes could not calculate a distance: ${element.status.message ?? 'unknown route error'}`);
           }
@@ -219,7 +256,8 @@ export class PlacesService {
     });
     if (!response.ok) {
       const body = await response.text();
-      throw new BadGatewayException(`Google Places request failed (${response.status}): ${body}`);
+      this.logger.warn(`Google Places request failed (${response.status}): ${body}`);
+      throw new BadGatewayException('Google location service is temporarily unavailable. Please try again.');
     }
     return response;
   }

@@ -14,7 +14,7 @@ function extractServerMessage(body: string): string | null {
 }
 
 function isTechnicalMessage(message: string): boolean {
-  return /bad gateway|gateway timeout|invalid route|routes returned|invalid json|unexpected end|syntaxerror|failed to execute|internal server error|stack trace|exception|fetch failed|network request failed/i.test(message);
+  return /bad gateway|gateway timeout|invalid route|routes returned|google places request failed|google places is not configured|api[_ ]key|invalid json|unexpected end|syntaxerror|failed to execute|internal server error|stack trace|exception|fetch failed|network request failed/i.test(message);
 }
 
 export function userFacingError(error: unknown, fallback: string): string {

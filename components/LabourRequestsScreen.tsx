@@ -9,7 +9,9 @@ import {
   BookingDetails,
   cancelBooking,
   RequestDeclineReason,
+  updateTractorBookingProgress,
   respondToRequest,
+  TractorBookingProgress,
   WorkerRequest,
   WorkerRequestBucket,
 } from '../api/requests';
@@ -22,26 +24,44 @@ import {
 import RateFarmerScreen from './RateFarmerScreen';
 import { colors } from '../theme';
 import BookingChat from './BookingChat';
+import TractorLiveLocationCard from './TractorLiveLocationCard';
 import type { ReportTarget } from './supportTypes';
 
 type Props = {
   workerId: string;
+  initialRequestId?: string;
+  bookingsMode?: boolean;
+  showTractorTabs?: boolean;
   onBackToHome: () => void;
+  onOpenBookings?: () => void;
   onOpenProfile: () => void;
+  onOpenRequests?: () => void;
   onReportUser: (target: ReportTarget) => void;
 };
 
 const buckets: WorkerRequestBucket[] = ['new', 'accepted', 'past'];
-const declineReasons: Array<{ value: RequestDeclineReason; label: string }> = [
+const bookingBuckets: WorkerRequestBucket[] = ['accepted', 'past'];
+const labourDeclineReasons: Array<{ value: RequestDeclineReason; label: string }> = [
   { value: 'already_booked', label: 'Already booked' },
   { value: 'too_far', label: 'Too far' },
   { value: 'pay_too_low', label: 'Pay is too low' },
   { value: 'not_available', label: 'Not available' },
 ];
-const cancellationReasons: Array<{ value: BookingCancellationReason; label: string }> = [
+const tractorDeclineReasons: Array<{ value: RequestDeclineReason; label: string }> = [
+  { value: 'already_booked', label: 'Tractor is booked' },
+  { value: 'too_far', label: 'Too far' },
+  { value: 'tractor_needs_repair', label: 'Tractor needs repair' },
+  { value: 'field_not_suitable', label: 'Field not suitable' },
+];
+const labourCancellationReasons: Array<{ value: BookingCancellationReason; label: string }> = [
   { value: 'plans_changed', label: 'Plans changed' },
   { value: 'dates_changed', label: 'Dates changed' },
   { value: 'other', label: 'Other' },
+];
+const tractorCancellationReasons: Array<{ value: BookingCancellationReason; label: string }> = [
+  { value: 'tractor_broke_down', label: 'Tractor broke down' },
+  { value: 'emergency', label: 'Emergency' },
+  { value: 'booked_by_mistake', label: 'Booked by mistake' },
 ];
 
 function Icon({ name, size = 20, color = colors.text }: {
@@ -66,9 +86,19 @@ function formatDateRange(start: string, end: string): string {
     : `${formatDate(start)} – ${formatDate(end, true)}`;
 }
 
-function countdown(expiresAt: string): string {
-  const remaining = new Date(expiresAt).getTime() - Date.now();
+function formatTractorStart(value: string | null | undefined): string {
+  return value
+    ? new Date(value).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })
+    : 'Start time unavailable';
+}
+
+function countdown(expiresAt: string, now: number): string {
+  const remaining = new Date(expiresAt).getTime() - now;
   if (remaining <= 0) return 'This request expired';
+  if (remaining < 60_000) {
+    const seconds = Math.ceil(remaining / 1000);
+    return `Expires in 0:${String(seconds).padStart(2, '0')}`;
+  }
   const hours = Math.floor(remaining / 3600000);
   const minutes = Math.floor((remaining % 3600000) / 60000);
   return hours ? `Expires in ${hours} hours` : `Expires in ${minutes} minutes`;
@@ -76,7 +106,7 @@ function countdown(expiresAt: string): string {
 
 function declineReasonLabel(reason: RequestDeclineReason | null): string | null {
   if (!reason) return null;
-  return declineReasons.find((item) => item.value === reason)?.label ?? reason;
+  return [...labourDeclineReasons, ...tractorDeclineReasons].find((item) => item.value === reason)?.label ?? reason;
 }
 
 function distanceLabel(distanceKm: number | null | undefined, isApproximate = false): string {
@@ -85,8 +115,8 @@ function distanceLabel(distanceKm: number | null | undefined, isApproximate = fa
     : 'Driving distance unavailable';
 }
 
-export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenProfile, onReportUser }: Props) {
-  const [bucket, setBucket] = useState<WorkerRequestBucket>('new');
+export default function LabourRequestsScreen({ workerId, initialRequestId, bookingsMode = false, showTractorTabs = false, onBackToHome, onOpenBookings, onOpenProfile, onOpenRequests, onReportUser }: Props) {
+  const [bucket, setBucket] = useState<WorkerRequestBucket>(() => bookingsMode ? 'accepted' : 'new');
   const [requests, setRequests] = useState<Record<WorkerRequestBucket, WorkerRequest[]>>({
     new: [],
     accepted: [],
@@ -106,7 +136,9 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
   const [loading, setLoading] = useState(true);
   const [responding, setResponding] = useState(false);
   const [error, setError] = useState('');
+  const [clock, setClock] = useState(Date.now());
   const refreshingRequests = useRef(false);
+  const focusedRequestHandled = useRef<string | null>(null);
 
   async function loadRequests(showSpinner = true) {
     if (refreshingRequests.current) return;
@@ -139,6 +171,20 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
       subscription.remove();
     };
   }, [workerId]);
+
+  useEffect(() => {
+    const interval = setInterval(() => setClock(Date.now()), 1000);
+    return () => clearInterval(interval);
+  }, []);
+
+  useEffect(() => {
+    if (!initialRequestId || focusedRequestHandled.current === initialRequestId) return;
+    const request = requests.accepted.find((item) => item.request.id === initialRequestId);
+    if (request) {
+      focusedRequestHandled.current = initialRequestId;
+      void openRequestDetails(request);
+    }
+  }, [initialRequestId, requests.accepted]);
 
   async function openRequestDetails(request: WorkerRequest) {
     setSelectedRequest(request);
@@ -218,14 +264,49 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
   }
 
   async function openFarmMap() {
-    if (!bookingDetails?.farmer.farmMapLink) {
+    const farmPin = bookingDetails?.tractorLiveLocation?.farmLocation;
+    const driverPin = bookingDetails?.tractorLiveLocation?.driverLocation;
+    const mapUrl = farmPin
+      ? `https://www.google.com/maps/dir/?api=1${driverPin ? `&origin=${driverPin.latitude},${driverPin.longitude}` : ''}&destination=${farmPin.latitude},${farmPin.longitude}`
+      : bookingDetails?.farmer.farmMapLink ?? null;
+    if (!mapUrl) {
       setError('This farm does not have a saved map pin.');
-      return;
+      return false;
     }
     try {
-      await Linking.openURL(bookingDetails.farmer.farmMapLink);
+      await Linking.openURL(mapUrl);
+      return true;
     } catch (mapError) {
       setError(mapError instanceof Error ? mapError.message : 'Could not open the farm map.');
+      return false;
+    }
+  }
+
+  async function advanceTractorProgress() {
+    if (!selectedRequest || !bookingDetails) return;
+    const currentProgress = bookingDetails.booking.tractorProgress ?? 'accepted';
+    const nextProgress: Record<Exclude<TractorBookingProgress, 'done'> | 'done', TractorBookingProgress | null> = {
+      accepted: 'on_the_way',
+      on_the_way: 'arrived',
+      arrived: 'working',
+      working: 'done',
+      done: null,
+    };
+    const progress = nextProgress[currentProgress];
+    if (!progress) return;
+    setResponding(true);
+    setError('');
+    try {
+      if (progress === 'on_the_way' && !(await openFarmMap())) return;
+      await updateTractorBookingProgress(selectedRequest.request.id, workerId, workerId, progress);
+      const details = await fetchBookingDetails(selectedRequest.request.id, workerId, workerId);
+      setBookingDetails(details);
+      setSelectedRequest((current) => current ? { ...current, bookingStatus: details.booking.status, tractorProgress: details.booking.tractorProgress } : current);
+      await loadRequests(false);
+    } catch (progressError) {
+      setError(progressError instanceof Error ? progressError.message : 'Could not update tractor job progress.');
+    } finally {
+      setResponding(false);
     }
   }
 
@@ -237,6 +318,9 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
 
   async function submitResponse(status: 'accepted' | 'declined') {
     if (!selectedRequest || (status === 'declined' && !declineReason)) return;
+    const acceptedTractorRequest = status === 'accepted' && selectedRequest.request.serviceType === 'tractor'
+      ? selectedRequest.request.id
+      : null;
     setResponding(true);
     setError('');
     try {
@@ -252,6 +336,12 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
       setDeclineReason(null);
       setBucket(status === 'accepted' ? 'accepted' : 'past');
       await loadRequests();
+      if (acceptedTractorRequest) {
+        const acceptedRequests = await fetchWorkerRequests(workerId, 'accepted');
+        setRequests((current) => ({ ...current, accepted: acceptedRequests }));
+        const acceptedBooking = acceptedRequests.find((item) => item.request.id === acceptedTractorRequest);
+        if (acceptedBooking) await openRequestDetails(acceptedBooking);
+      }
     } catch (responseError) {
       setError(responseError instanceof Error ? responseError.message : 'Could not save your response. Please try again.');
     } finally {
@@ -259,7 +349,14 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
     }
   }
 
-  const activeRequests = requests[bucket];
+  const bookingRequests: Record<WorkerRequestBucket, WorkerRequest[]> = {
+    new: [],
+    accepted: requests.accepted.filter((request) => request.bookingStatus !== null),
+    past: requests.past.filter((request) => request.bookingStatus !== null),
+  };
+  const visibleRequests = bookingsMode ? bookingRequests : requests;
+  const visibleBuckets = bookingsMode ? bookingBuckets : buckets;
+  const activeRequests = visibleRequests[bucket];
   const detail = selectedRequest;
   const acceptingPeopleCount = selectedRequest?.maxAcceptingPeople ?? 0;
 
@@ -287,8 +384,8 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
         <Icon name="chevron-back" size={22} />
       </Pressable>
       <View style={styles.headerCopy}>
-        <Text style={styles.heading}>{detail ? 'Request details' : 'Requests'}</Text>
-        <Text style={styles.subtitle}>{detail ? 'పని వివరాలు, మీ సమాధానం.' : 'రైతుల నుండి వచ్చిన పనులు'}</Text>
+        <Text style={styles.heading}>{detail ? bookingsMode ? 'Booking details' : 'Request details' : bookingsMode ? 'Bookings' : 'Requests'}</Text>
+        <Text style={styles.subtitle}>{detail ? 'పని వివరాలు, మీ సమాధానం.' : bookingsMode ? 'మీ ట్రాక్టర్ బుకింగ్‌లు' : 'రైతుల నుండి వచ్చిన పనులు'}</Text>
       </View>
       <Pressable
         style={styles.refreshButton}
@@ -308,7 +405,8 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
           : <View style={styles.avatar}><Text style={styles.avatarText}>{detail.farmer?.name.charAt(0).toUpperCase() || '?'}</Text></View>}
         <View style={styles.farmerCopy}>
           <Text style={styles.farmerName}>{detail.farmer?.name || 'Farmer profile unavailable'}</Text>
-          <Text style={styles.statusText}>{detail.responseStatus === 'pending' ? 'Awaiting your response'
+          <Text style={styles.statusText}>{detail.responseStatus === 'pending' && detail.request.serviceType === 'tractor' && detail.request.status === 'filled' ? 'Another driver accepted this offer'
+            : detail.responseStatus === 'pending' ? 'Awaiting your response'
             : detail.responseStatus === 'accepted' ? 'You accepted this request'
               : detail.responseStatus === 'expired' ? 'This request expired'
                 : detail.responseStatus === 'cancelled' ? 'This request was cancelled' : 'You declined this request'}</Text>
@@ -319,15 +417,33 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
       </View>
       {detailsLoading && <View style={styles.loadingRow}><ActivityIndicator color={colors.primary} /><Text style={styles.helperText}>Loading booking contact…</Text></View>}
       <View style={styles.detailsCard}>
-        <DetailRow icon="calendar-outline" label="Dates" value={formatDateRange(detail.request.startDate, detail.request.endDate)} />
+        <DetailRow icon="calendar-outline" label={detail.request.serviceType === 'tractor' ? 'Start time' : 'Dates'} value={detail.request.serviceType === 'tractor' ? formatTractorStart(detail.request.startAt) : formatDateRange(detail.request.startDate, detail.request.endDate)} />
         <DetailRow icon="reader-outline" label="Work" value={detail.request.workType} />
+        {detail.request.serviceType === 'tractor' && detail.request.durationHours && <DetailRow icon="time-outline" label="Duration" value={`${detail.request.durationHours} hours`} />}
         <DetailRow icon="leaf-outline" label="Crop" value={detail.request.crop} />
-        <DetailRow icon="people-outline" label="People needed" value={String(detail.request.peopleNeeded)} />
-        <DetailRow icon="cash-outline" label="Pay per day" value={`₹${detail.request.payPerDay.toLocaleString('en-IN')}`} />
-        <DetailRow icon="location-outline" label="Farm location" value={detail.request.area} />
+        {detail.request.serviceType !== 'tractor' && <DetailRow icon="people-outline" label="People needed" value={String(detail.request.peopleNeeded)} />}
+        <DetailRow icon="cash-outline" label={detail.request.serviceType === 'tractor' ? 'Total farmer offer' : 'Pay per day'} value={`₹${detail.request.payPerDay.toLocaleString('en-IN')}`} />
+        <DetailRow
+          icon="location-outline"
+          label="Farm location"
+          value={detail.request.serviceType === 'tractor' && detail.responseStatus !== 'accepted'
+            ? 'Area only'
+            : detail.request.area}
+        />
         <DetailRow icon="navigate-outline" label="Distance to farm" value={distanceLabel(detail.distanceKm, detail.distanceIsApproximate)} last={!bookingDetails?.farmer.phone} />
         {bookingDetails?.farmer.phone && <DetailRow icon="call-outline" label="Farmer phone" value={bookingDetails.farmer.phone} />}
       </View>
+      {detail.request.serviceType === 'tractor' && detail.responseStatus !== 'accepted'
+        && <Text style={styles.helperText}>The exact farm location is shared only after you accept.</Text>}
+      {detail.responseStatus === 'pending' && detail.request.serviceType === 'tractor'
+        && <Text style={styles.deadlineText}>{countdown(detail.expiresAt, clock)} · This offer is sent to one driver at a time.</Text>}
+      {detail.request.serviceType === 'tractor' && detail.responseStatus === 'accepted'
+        && bookingDetails?.booking.status === 'confirmed' && <View style={styles.bookedConfirmation}>
+          <View style={styles.confirmedIcon}><Icon name="checkmark" size={22} color={colors.success} /></View>
+          <Text style={styles.bookedTitle}>You are booked</Text>
+          <Text style={styles.helperText}>{formatTractorStart(detail.request.startAt)} · {detail.request.durationHours ?? 0} hours</Text>
+          <Text style={styles.helperText}>{bookingDetails.farmer.name} · {bookingDetails.request.area}</Text>
+        </View>}
       {!!farmerRatingSummary?.reviews.length && <View style={styles.farmerReviewsCard}>
         <Text style={styles.farmerReviewsTitle}>Worker feedback</Text>
         {farmerRatingSummary.reviews.map((review) => <View key={review.id} style={styles.farmerReviewRow}>
@@ -335,15 +451,34 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
           {!!review.comment && <Text style={styles.farmerReviewComment}>{review.comment}</Text>}
         </View>)}
       </View>}
-      {detail.responseStatus === 'pending' && <View style={styles.detailActions}>
+      {detail.request.serviceType === 'tractor' && detail.responseStatus === 'accepted'
+        && bookingDetails?.booking.status === 'confirmed'
+        && <TractorLiveLocationCard requestId={detail.request.id} workerId={workerId} userId={workerId} />}
+      {detail.responseStatus === 'pending' && detail.request.status === 'open' && <View style={styles.detailActions}>
         <PrimaryButton label="Accept" onPress={() => beginAccept(detail)} disabled={responding} />
         <SecondaryButton label="Decline" onPress={() => { setDeclineReason(null); setDeclineOpen(true); }} disabled={responding} />
       </View>}
-      {detail.responseStatus === 'accepted' && detail.bookingStatus === 'confirmed' && <View style={styles.detailActions}>
-        <PrimaryButton label={`Call ${detail.farmer?.name ?? 'farmer'}`} onPress={() => { void callFarmer(detail); }} disabled={responding || !bookingDetails?.farmer.phone} />
-        {!!bookingDetails?.farmer.farmMapLink && <SecondaryButton label="Open in Maps" onPress={() => { void openFarmMap(); }} disabled={false} />}
-        <SecondaryButton label="Cancel job" onPress={() => { setCancelReason(null); setCancelOpen(true); }} disabled={responding} />
-      </View>}
+      {detail.responseStatus === 'pending' && detail.request.serviceType === 'tractor' && detail.request.status === 'filled'
+        && <Text style={styles.helperText}>This offer is no longer available because another driver accepted it.</Text>}
+      {detail.responseStatus === 'accepted' && detail.bookingStatus === 'confirmed'
+        && detail.request.serviceType === 'tractor' && bookingDetails && <View style={styles.detailActions}>
+          <PrimaryButton
+            label={bookingDetails.booking.tractorProgress === 'on_the_way' ? 'I have arrived'
+              : bookingDetails.booking.tractorProgress === 'arrived' ? 'Start work'
+                : bookingDetails.booking.tractorProgress === 'working' ? 'Mark work done'
+                  : 'Start navigation'}
+            onPress={() => { void advanceTractorProgress(); }}
+            disabled={responding}
+          />
+          <SecondaryButton label={`Call ${detail.farmer?.name ?? 'farmer'}`} onPress={() => { void callFarmer(detail); }} disabled={responding || !bookingDetails.farmer.phone} />
+          <SecondaryButton label="Cancel job" onPress={() => { setCancelReason(null); setCancelOpen(true); }} disabled={responding} />
+        </View>}
+      {detail.responseStatus === 'accepted' && detail.bookingStatus === 'confirmed'
+        && detail.request.serviceType !== 'tractor' && <View style={styles.detailActions}>
+          <PrimaryButton label={`Call ${detail.farmer?.name ?? 'farmer'}`} onPress={() => { void callFarmer(detail); }} disabled={responding || !bookingDetails?.farmer.phone} />
+          {!!bookingDetails?.farmer.farmMapLink && <SecondaryButton label="Open in Maps" onPress={() => { void openFarmMap(); }} disabled={false} />}
+          <SecondaryButton label="Cancel job" onPress={() => { setCancelReason(null); setCancelOpen(true); }} disabled={responding} />
+        </View>}
       {detail.responseStatus === 'accepted' && bookingDetails && bookingDetails.booking.status !== 'cancelled' && <BookingChat
         requestId={bookingDetails.booking.requestId}
         workerId={bookingDetails.booking.workerId}
@@ -363,7 +498,7 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
       {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
     </ScrollView> : <>
       <View style={styles.tabs} accessibilityRole="tablist">
-        {buckets.map((value) => <Pressable
+        {visibleBuckets.map((value) => <Pressable
           key={value}
           style={[styles.tab, bucket === value && styles.tabSelected]}
           onPress={() => { setBucket(value); setError(''); }}
@@ -371,10 +506,10 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
           accessibilityState={{ selected: bucket === value }}
         >
           <Text style={[styles.tabText, bucket === value && styles.tabTextSelected]}>
-            {value === 'new' ? 'New' : value === 'accepted' ? 'Accepted' : 'Past'}
+            {bookingsMode ? value === 'accepted' ? 'Upcoming' : 'Past' : value === 'new' ? 'New' : value === 'accepted' ? 'Accepted' : 'Past'}
           </Text>
           <View style={[styles.countBadge, bucket === value && styles.countBadgeSelected]}>
-            <Text style={[styles.countText, bucket === value && styles.countTextSelected]}>{requests[value].length}</Text>
+            <Text style={[styles.countText, bucket === value && styles.countTextSelected]}>{visibleRequests[value].length}</Text>
           </View>
         </Pressable>)}
       </View>
@@ -383,12 +518,13 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
         {loading ? <View style={styles.loadingState}><ActivityIndicator color={colors.primary} /><Text style={styles.emptyText}>Loading requests…</Text></View>
           : activeRequests.length === 0 ? <View style={styles.emptyCard}>
             <Icon name={bucket === 'new' ? 'mail-open-outline' : bucket === 'accepted' ? 'checkmark-circle-outline' : 'time-outline'} size={34} color={colors.primary} />
-            <Text style={styles.emptyTitle}>{bucket === 'new' ? 'No new requests' : bucket === 'accepted' ? 'No accepted requests' : 'No past requests'}</Text>
-            <Text style={styles.emptyText}>{bucket === 'new' ? 'Farmer requests appear here.' : 'Past requests appear here.'}</Text>
+            <Text style={styles.emptyTitle}>{bookingsMode ? bucket === 'accepted' ? 'No upcoming bookings' : 'No past bookings' : bucket === 'new' ? 'No new requests' : bucket === 'accepted' ? 'No accepted requests' : 'No past requests'}</Text>
+            <Text style={styles.emptyText}>{bookingsMode ? 'Accepted tractor jobs will appear here.' : bucket === 'new' ? 'Farmer requests appear here.' : 'Past requests appear here.'}</Text>
           </View> : activeRequests.map((item) => <RequestCard
             key={`${item.request.id}-${item.responseStatus}`}
             item={item}
             bucket={bucket}
+            now={clock}
             onOpen={() => { void openRequestDetails(item); }}
             onAccept={() => beginAccept(item)}
             onCall={() => { void callFarmer(item); }}
@@ -401,6 +537,24 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
     {!!error && detail && <Text style={[styles.errorText, styles.detailError]} accessibilityRole="alert">{error}</Text>}
 
     {!detail && <View style={styles.bottomBar}>
+      {showTractorTabs ? <>
+        <Pressable style={styles.bottomTab} onPress={onBackToHome} accessibilityRole="button">
+          <Icon name="home-outline" color={colors.muted} />
+          <Text style={styles.bottomTabText}>Home</Text>
+        </Pressable>
+        <Pressable style={styles.bottomTab} onPress={onOpenBookings} accessibilityRole="tab" accessibilityState={{ selected: bookingsMode }}>
+          <Icon name="reader-outline" color={bookingsMode ? colors.primary : colors.muted} />
+          <Text style={[styles.bottomTabText, bookingsMode && styles.bottomTabSelected]}>Bookings</Text>
+        </Pressable>
+        <Pressable style={styles.bottomTab} onPress={onOpenRequests} accessibilityRole="tab" accessibilityState={{ selected: !bookingsMode }}>
+          <Icon name="notifications-outline" color={!bookingsMode ? colors.primary : colors.muted} />
+          <Text style={[styles.bottomTabText, !bookingsMode && styles.bottomTabSelected]}>Requests</Text>
+        </Pressable>
+        <Pressable style={styles.bottomTab} onPress={onOpenProfile} accessibilityRole="button">
+          <Icon name="person-outline" color={colors.muted} />
+          <Text style={styles.bottomTabText}>Profile</Text>
+        </Pressable>
+      </> : <>
       <Pressable style={styles.bottomTab} onPress={onBackToHome} accessibilityRole="button">
         <Icon name="home-outline" color={colors.muted} />
         <Text style={styles.bottomTabText}>Home</Text>
@@ -413,6 +567,7 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
         <Icon name="person-outline" color={colors.muted} />
         <Text style={styles.bottomTabText}>Profile</Text>
       </Pressable>
+      </>}
     </View>}
 
     <Modal transparent animationType="slide" visible={acceptOpen} onRequestClose={() => setAcceptOpen(false)}>
@@ -420,11 +575,16 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
         <View style={styles.modalSheet}>
           <Text style={styles.modalTitle}>Accept this work?</Text>
           {selectedRequest && <View style={styles.acceptSummary}>
-            <SummaryValue label="People" value={`${acceptingPeopleCount}`} />
-            <SummaryValue label="Pay" value={`₹${selectedRequest.request.payPerDay.toLocaleString('en-IN')} / day`} />
+            {selectedRequest.request.serviceType !== 'tractor' && <SummaryValue label="People" value={`${acceptingPeopleCount}`} />}
+            <SummaryValue
+              label={selectedRequest.request.serviceType === 'tractor' ? 'Total offer' : 'Pay'}
+              value={`₹${selectedRequest.request.payPerDay.toLocaleString('en-IN')}${selectedRequest.request.serviceType === 'tractor' ? ' total' : ' / day'}`}
+            />
             <SummaryValue label="Work" value={selectedRequest.request.workType} />
             <SummaryValue label="Crop" value={selectedRequest.request.crop} />
-            <SummaryValue label="Date" value={formatDateRange(selectedRequest.request.startDate, selectedRequest.request.endDate)} />
+            {selectedRequest.request.serviceType === 'tractor'
+              ? <SummaryValue label="Duration" value={`${selectedRequest.request.durationHours ?? 0} hours`} />
+              : <SummaryValue label="Date" value={formatDateRange(selectedRequest.request.startDate, selectedRequest.request.endDate)} />}
             <SummaryValue label="Distance" value={distanceLabel(selectedRequest.distanceKm, selectedRequest.distanceIsApproximate)} last />
           </View>}
           {!selectedRequest?.maxAcceptingPeople && <Text style={styles.errorText}>No places remain. Refresh and try again.</Text>}
@@ -436,7 +596,7 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
             accessibilityRole="button"
           >
             {responding && <ActivityIndicator color="#FFFFFF" />}
-            <Text style={styles.primaryButtonText}>{responding ? 'Saving…' : `Accept · ${acceptingPeopleCount} ${acceptingPeopleCount === 1 ? 'person' : 'people'}`}</Text>
+            <Text style={styles.primaryButtonText}>{responding ? 'Saving…' : selectedRequest?.request.serviceType === 'tractor' ? 'Accept offer' : `Accept · ${acceptingPeopleCount} ${acceptingPeopleCount === 1 ? 'person' : 'people'}`}</Text>
           </Pressable>
           <Pressable style={styles.secondaryButton} onPress={() => setAcceptOpen(false)} accessibilityRole="button">
             <Text style={styles.secondaryButtonText}>Go back</Text>
@@ -448,7 +608,7 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
       <View style={styles.modalBackdrop}>
         <View style={styles.modalSheet}>
           <Text style={styles.modalTitle}>Why are you declining?</Text>
-          {declineReasons.map((reason) => <Pressable
+          {(selectedRequest?.request.serviceType === 'tractor' ? tractorDeclineReasons : labourDeclineReasons).map((reason) => <Pressable
             key={reason.value}
             style={[styles.reasonOption, declineReason === reason.value && styles.reasonOptionSelected]}
             onPress={() => setDeclineReason(reason.value)}
@@ -479,9 +639,9 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
     <Modal transparent animationType="slide" visible={cancelOpen} onRequestClose={() => setCancelOpen(false)}>
       <View style={styles.modalBackdrop}>
         <View style={styles.modalSheet}>
-          <Text style={styles.modalTitle}>Cancel this booking?</Text>
-          <Text style={styles.helperText}>This booking will be removed from your upcoming work.</Text>
-          {cancellationReasons.map((reason) => <Pressable
+          <Text style={styles.modalTitle}>{selectedRequest?.request.serviceType === 'tractor' ? 'Cancel this job?' : 'Cancel this booking?'}</Text>
+          <Text style={styles.helperText}>{bookingDetails?.farmer.name ?? 'The farmer'} will be told right away. Please choose a reason.</Text>
+          {(selectedRequest?.request.serviceType === 'tractor' ? tractorCancellationReasons : labourCancellationReasons).map((reason) => <Pressable
             key={reason.value}
             style={[styles.reasonOption, cancelReason === reason.value && styles.reasonOptionSelected]}
             onPress={() => setCancelReason(reason.value)}
@@ -495,7 +655,7 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
             {responding && <ActivityIndicator color="#FFFFFF" />}
             <Text style={styles.primaryButtonText}>{responding ? 'Saving…' : 'Yes, cancel'}</Text>
           </Pressable>
-          <Pressable style={styles.secondaryButton} onPress={() => setCancelOpen(false)} accessibilityRole="button"><Text style={styles.secondaryButtonText}>Keep booking</Text></Pressable>
+          <Pressable style={styles.secondaryButton} onPress={() => setCancelOpen(false)} accessibilityRole="button"><Text style={styles.secondaryButtonText}>{selectedRequest?.request.serviceType === 'tractor' ? 'Keep job' : 'Keep booking'}</Text></Pressable>
         </View>
       </View>
     </Modal>
@@ -503,9 +663,10 @@ export default function LabourRequestsScreen({ workerId, onBackToHome, onOpenPro
 
 }
 
-function RequestCard({ item, bucket, onOpen, onAccept, onCall, onDecline, responding }: {
+function RequestCard({ item, bucket, now, onOpen, onAccept, onCall, onDecline, responding }: {
   item: WorkerRequest;
   bucket: WorkerRequestBucket;
+  now: number;
   onOpen: () => void;
   onAccept: () => void;
   onCall: () => void;
@@ -529,7 +690,10 @@ function RequestCard({ item, bucket, onOpen, onAccept, onCall, onDecline, respon
       <Icon name="chevron-forward" color={colors.muted} />
     </Pressable>
     <Text style={styles.requestSummary}>
-      {formatDateRange(item.request.startDate, item.request.endDate)} · <Text style={styles.payText}>₹{item.request.payPerDay.toLocaleString('en-IN')}/day</Text>
+      {item.request.serviceType === 'tractor'
+        ? `${formatTractorStart(item.request.startAt)} · ${item.request.durationHours ?? 0} hours · `
+        : `${formatDateRange(item.request.startDate, item.request.endDate)} · `}
+      <Text style={styles.payText}>₹{item.request.payPerDay.toLocaleString('en-IN')}{item.request.serviceType === 'tractor' ? ' total' : '/day'}</Text>
     </Text>
     <View style={styles.distanceRow}>
       <Icon name="navigate-outline" size={16} color={item.distanceKm == null ? colors.warning : colors.primary} />
@@ -544,7 +708,7 @@ function RequestCard({ item, bucket, onOpen, onAccept, onCall, onDecline, respon
       <Text style={styles.reviewReminderText}>Feedback due · Rate farmer</Text>
       <Icon name="chevron-forward" color={colors.primary} size={16} />
     </Pressable>}
-    {bucket === 'new' && <Text style={styles.deadlineText}>{countdown(item.expiresAt)}</Text>}
+    {bucket === 'new' && <Text style={styles.deadlineText}>{countdown(item.expiresAt, now)}</Text>}
     {bucket === 'new' ? <View style={styles.actionRow}>
       <Pressable style={[styles.acceptButton, responding && styles.buttonDisabled]} onPress={onAccept} disabled={responding} accessibilityRole="button">
         {responding && <ActivityIndicator color="#FFFFFF" />}
@@ -562,7 +726,9 @@ function RequestCard({ item, bucket, onOpen, onAccept, onCall, onDecline, respon
         <Pressable style={styles.declineButton} onPress={onOpen} accessibilityRole="button"><Text style={styles.declineButtonText}>Details</Text></Pressable>
       </View>
       : <Text style={styles.responseLabel}>
-        {item.responseStatus === 'accepted' ? 'Accepted' : item.responseStatus === 'declined' ? 'Declined'
+        {item.request.serviceType === 'tractor' && item.request.status === 'filled' && item.responseStatus === 'pending'
+          ? 'Another driver accepted this offer'
+          : item.responseStatus === 'accepted' ? 'Accepted' : item.responseStatus === 'declined' ? 'Declined'
           : item.responseStatus === 'expired' ? 'Expired' : item.responseStatus === 'cancelled' ? 'Cancelled' : 'Request unavailable'}
       </Text>}
     {item.responseStatus === 'declined' && declineReasonLabel(item.declineReason) && <Text style={styles.declineReasonText}>
@@ -653,6 +819,9 @@ const styles = StyleSheet.create({
   declineReasonText: { color: colors.muted, fontSize: 14, lineHeight: 20, marginTop: 5 },
   helperText: { color: colors.muted, fontSize: 14, lineHeight: 20 },
   deadlineText: { color: colors.warning, fontSize: 14, lineHeight: 20, fontWeight: '700', marginBottom: 10 },
+  bookedConfirmation: { alignItems: 'center', gap: 5, padding: 18, borderRadius: 22, backgroundColor: colors.primarySoft },
+  confirmedIcon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22, backgroundColor: colors.successSoft },
+  bookedTitle: { color: colors.text, fontSize: 22, fontWeight: '800' },
   detailContent: { width: '100%', maxWidth: 760, alignSelf: 'center', gap: 18, padding: 20, paddingBottom: 32 },
   loadingRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   detailActions: { gap: 10, marginTop: 4 },

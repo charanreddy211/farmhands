@@ -3,6 +3,9 @@ import type { BookingCancellationReason } from './booking.entity';
 
 @Entity('labour_requests')
 export class RequestEntity {
+  @Column({ type: 'varchar', length: 20, default: 'labour' })
+  serviceType!: 'labour' | 'tractor';
+
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 
@@ -26,6 +29,12 @@ export class RequestEntity {
 
   @Column({ type: 'date' })
   endDate!: string;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  startAt!: Date | null;
+
+  @Column({ type: 'integer', nullable: true })
+  durationHours!: number | null;
 
   @Column({ type: 'integer' })
   peopleNeeded!: number;

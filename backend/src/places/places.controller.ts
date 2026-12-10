@@ -10,6 +10,11 @@ export class PlacesController {
     return this.placesService.autocomplete(input);
   }
 
+  @Get('reverse-geocode')
+  reverseGeocode(@Query('latitude') latitude: string, @Query('longitude') longitude: string) {
+    return this.placesService.reverseGeocode(Number(latitude), Number(longitude));
+  }
+
   @Get(':placeId')
   getPlace(@Param('placeId') placeId: string) {
     return this.placesService.getPlace(placeId);

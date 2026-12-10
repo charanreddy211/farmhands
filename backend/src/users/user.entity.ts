@@ -96,6 +96,60 @@ export class User {
   @Column({ type: 'jsonb', default: () => "'[]'::jsonb" })
   farms!: FarmLocation[];
 
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  tractorServiceMode!: 'tractor_driver' | 'driver_only' | null;
+
+  @Column({ type: 'boolean', default: false })
+  tractorOnline!: boolean;
+
+  @Column({ type: 'varchar', length: 5, default: '06:00' })
+  tractorOnlineStartTime!: string;
+
+  @Column({ type: 'varchar', length: 5, default: '18:00' })
+  tractorOnlineEndTime!: string;
+
+  @Column({ type: 'integer', default: 30 })
+  tractorTravelBufferMinutes!: number;
+
+  @Column({ type: 'boolean', default: false })
+  tractorInRepair!: boolean;
+
+  @Column({ type: 'double precision', nullable: true })
+  tractorCurrentLatitude!: number | null;
+
+  @Column({ type: 'double precision', nullable: true })
+  tractorCurrentLongitude!: number | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  tractorLocationUpdatedAt!: Date | null;
+
+  @Column({ type: 'varchar', length: 80, default: '' })
+  tractorBrand!: string;
+
+  @Column({ type: 'varchar', length: 120, default: '' })
+  tractorModel!: string;
+
+  @Column({ type: 'varchar', length: 20, default: '' })
+  tractorHorsepower!: string;
+
+  @Column({ type: 'text', array: true, default: () => "'{}'" })
+  tractorAttachments!: string[];
+
+  @Column({ type: 'varchar', length: 10, nullable: true })
+  tractorRateType!: 'hour' | 'acre' | 'day' | null;
+
+  @Column({ type: 'integer', nullable: true })
+  tractorRate!: number | null;
+
+  @Column({ type: 'integer', nullable: true })
+  tractorTravelRadius!: number | null;
+
+  @Column({ type: 'varchar', length: 20, default: 'not_added' })
+  tractorLicenceStatus!: 'not_added' | 'pending' | 'approved';
+
+  @Column({ type: 'varchar', length: 20, default: 'not_added' })
+  tractorIdStatus!: 'not_added' | 'pending' | 'approved';
+
   @CreateDateColumn()
   createdAt!: Date;
 

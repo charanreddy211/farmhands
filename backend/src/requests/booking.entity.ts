@@ -3,7 +3,16 @@ import { RequestEntity } from './request.entity';
 import { User } from '../users/user.entity';
 
 export type BookingStatus = 'confirmed' | 'cancelled' | 'completed';
-export type BookingCancellationReason = 'plans_changed' | 'found_another_worker' | 'dates_changed' | 'other';
+export type TractorBookingProgress = 'accepted' | 'on_the_way' | 'arrived' | 'working' | 'done';
+export type BookingCancellationReason =
+  | 'plans_changed'
+  | 'found_another_worker'
+  | 'dates_changed'
+  | 'field_not_ready'
+  | 'tractor_broke_down'
+  | 'emergency'
+  | 'booked_by_mistake'
+  | 'other';
 
 @Entity('bookings')
 export class Booking {
@@ -18,6 +27,9 @@ export class Booking {
 
   @Column({ type: 'varchar', length: 20, default: 'confirmed' })
   status!: BookingStatus;
+
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  tractorProgress!: TractorBookingProgress | null;
 
   @Column({ type: 'integer', default: 1 })
   peopleCount!: number;

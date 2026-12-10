@@ -23,3 +23,8 @@ export async function fetchPlaceDetails(placeId: string): Promise<PlaceDetails> 
   const response = await fetch(`${API_URL}/places/${encodeURIComponent(placeId)}`);
   return readApiResponse<PlaceDetails>(response, 'Could not load this location. Try again.');
 }
+
+export async function reverseGeocode(latitude: number, longitude: number): Promise<PlaceDetails> {
+  const response = await fetch(`${API_URL}/places/reverse-geocode?latitude=${encodeURIComponent(latitude)}&longitude=${encodeURIComponent(longitude)}`);
+  return readApiResponse<PlaceDetails>(response, 'Could not find the village name. Search for your village instead.');
+}
