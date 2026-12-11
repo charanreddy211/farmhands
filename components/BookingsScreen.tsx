@@ -18,6 +18,7 @@ import { colors } from '../theme';
 import BookingChat from './BookingChat';
 import TractorLiveLocationCard from './TractorLiveLocationCard';
 import type { ReportTarget } from './supportTypes';
+import { PrimaryButton as SharedPrimaryButton, SecondaryButton as SharedSecondaryButton } from './ui';
 
 type Props = {
   farmerId: string;
@@ -523,10 +524,7 @@ function PrimaryButton({ label, icon, onPress, disabled }: {
   onPress: () => void;
   disabled: boolean;
 }) {
-  return <Pressable style={[styles.primaryButton, disabled && styles.disabled]} onPress={onPress} disabled={disabled} accessibilityRole="button">
-    {icon && <Icon name={icon} color="#FFFFFF" />}
-    <Text style={styles.primaryButtonText}>{label}</Text>
-  </Pressable>;
+  return <SharedPrimaryButton label={label} icon={icon} onPress={onPress} disabled={disabled} />;
 }
 
 function SecondaryButton({ label, icon, danger, onPress, disabled = false }: {
@@ -536,10 +534,7 @@ function SecondaryButton({ label, icon, danger, onPress, disabled = false }: {
   onPress: () => void;
   disabled?: boolean;
 }) {
-  return <Pressable style={[styles.secondaryButton, disabled && styles.disabled]} onPress={onPress} disabled={disabled} accessibilityRole="button">
-    {icon && <Icon name={icon} color={danger ? colors.danger : colors.text} />}
-    <Text style={[styles.secondaryButtonText, danger && styles.dangerText]}>{label}</Text>
-  </Pressable>;
+  return <SharedSecondaryButton label={label} icon={icon} danger={danger} onPress={onPress} disabled={disabled} />;
 }
 
 const styles = StyleSheet.create({

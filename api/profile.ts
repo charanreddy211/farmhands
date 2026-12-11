@@ -1,5 +1,5 @@
 import { API_URL } from './requests';
-import { readResponse as readApiResponse } from './http';
+import { fetchWithTimeout, readResponse as readApiResponse } from './http';
 import { Platform } from 'react-native';
 import type { ImagePickerAsset } from 'expo-image-picker';
 
@@ -67,7 +67,7 @@ export type ProfileDetails = Pick<UserProfile, 'firstName' | 'lastName' | 'email
 export type UpdateProfileInput = Partial<ProfileDetails>;
 
 export async function fetchProfile(userId: string): Promise<UserProfile> {
-  const response = await fetch(`${API_URL}/users/${encodeURIComponent(userId)}`);
+  const response = await fetchWithTimeout(`${API_URL}/users/${encodeURIComponent(userId)}`);
   return readApiResponse<UserProfile>(response, 'Could not load your profile. Please try again.');
 }
 
@@ -83,7 +83,7 @@ export async function fetchTractorBrands(): Promise<TractorBrandOption[]> {
 }
 
 export async function updateProfile(userId: string, input: UpdateProfileInput): Promise<UserProfile> {
-  const response = await fetch(`${API_URL}/users/${encodeURIComponent(userId)}`, {
+  const response = await fetchWithTimeout(`${API_URL}/users/${encodeURIComponent(userId)}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
@@ -92,7 +92,7 @@ export async function updateProfile(userId: string, input: UpdateProfileInput): 
 }
 
 export async function updateTractorLocation(userId: string, latitude: number, longitude: number): Promise<void> {
-  const response = await fetch(`${API_URL}/users/${encodeURIComponent(userId)}/tractor-location`, {
+  const response = await fetchWithTimeout(`${API_URL}/users/${encodeURIComponent(userId)}/tractor-location`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ latitude, longitude }),

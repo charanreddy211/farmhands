@@ -1,5 +1,5 @@
 import { API_URL } from './requests';
-import { readResponse as readApiResponse } from './http';
+import { fetchWithTimeout, readResponse as readApiResponse } from './http';
 
 export type WorkerProfile = {
   id: string;
@@ -190,7 +190,7 @@ export async function fetchWorkers(params: WorkerSearchParams, signal?: AbortSig
   }
 
   try {
-    const response = await fetch(`${API_URL}/workers?${query}`, { signal });
+    const response = await fetchWithTimeout(`${API_URL}/workers?${query}`, { signal }, 20000);
     const result = await readApiResponse<WorkerSearchResponse>(response, 'We could not check worker distance right now. Try again.');
     if (process.env.NODE_ENV !== 'production') {
       console.info('[Farmhands] worker search succeeded', {
