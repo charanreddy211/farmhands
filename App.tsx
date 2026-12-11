@@ -37,7 +37,7 @@ import type { ReportTarget } from './components/supportTypes';
 import BrandLogo from './components/BrandLogo';
 import Text from './components/AppText';
 import AppTextInput from './components/AppTextInput';
-import { fetchProfile, FarmLocation, updateTractorLocation, UserProfile } from './api/profile';
+import { fetchProfile, FarmLocation, updateProfile, updateTractorLocation, UserProfile } from './api/profile';
 import { API_URL } from './api/requests';
 import { fetchFarmerAlerts, type FarmerAlert } from './api/workers';
 import { registerExpoPushToken, unregisterExpoPushToken } from './api/push-notifications';
@@ -49,6 +49,10 @@ type StoredSession = { userId: string; phone: string; expiresAt: number };
 function normalizePhoneInput(value: string): string {
   const digits = value.replace(/\D/g, '');
   return (digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits).slice(0, 10);
+}
+
+function generateDevelopmentOtp(): string {
+  return String(Math.floor(100000 + Math.random() * 900000));
 }
 
 const SESSION_STORAGE_KEY = 'farmhands.session';
@@ -124,8 +128,11 @@ export default function App() {
   useEffect(() => {
     if (!profile?.tractorOnline || !profile.tractorServiceMode) return;
     let active = true;
+    let publishing = false;
     let subscription: Location.LocationSubscription | null = null;
     const publishCurrentLocation = async () => {
+      if (!active || publishing || AppState.currentState !== 'active') return;
+      publishing = true;
       try {
         const permission = await Location.getForegroundPermissionsAsync();
         if (!permission.granted || !active) return;
@@ -135,6 +142,8 @@ export default function App() {
         }
       } catch (locationError: unknown) {
         if (__DEV__) console.warn('[Farmhands] Could not publish the current tractor location.', locationError);
+      } finally {
+        publishing = false;
       }
     };
     void publishCurrentLocation();
@@ -144,7 +153,7 @@ export default function App() {
       timeInterval: 10000,
       distanceInterval: 20,
     }, (position) => {
-      if (!active) return;
+      if (!active || AppState.currentState !== 'active') return;
       void updateTractorLocation(profile.id, position.coords.latitude, position.coords.longitude)
         .catch((locationError: unknown) => {
           if (__DEV__) console.warn('[Farmhands] Could not update tractor location.', locationError);
@@ -155,9 +164,13 @@ export default function App() {
     }).catch((locationError: unknown) => {
       if (__DEV__) console.warn('[Farmhands] Tractor location tracking could not start.', locationError);
     });
+    const appStateSubscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void publishCurrentLocation();
+    });
     return () => {
       active = false;
       clearInterval(refreshInterval);
+      appStateSubscription.remove();
       subscription?.remove();
     };
   }, [profile?.id, profile?.tractorOnline, profile?.tractorServiceMode]);
@@ -512,6 +525,14 @@ export default function App() {
       const response = await fetch(`${API_URL}/auth/request-otp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: normalizedPhone }) });
       if (!response.ok) throw new Error('Unable to send OTP');
       setOtpRequested(true);
+      if (__DEV__) {
+        // Development has no SMS provider yet. Keep this branch compile-time
+        // limited to development so a generated code is never exposed in a
+        // production build.
+        setOtp(generateDevelopmentOtp());
+      } else {
+        setOtp('');
+      }
     } catch {
       setAuthError('Could not reach the server. Start the backend and try again.');
     } finally {
@@ -550,6 +571,16 @@ export default function App() {
   }
 
   async function signOut() {
+    // Do not leave a tractor advertised as online after an explicit logout.
+    // The location freshness window is only a crash/network safety net.
+    if (profile?.tractorOnline) {
+      try {
+        const savedProfile = await updateProfile(profile.id, { tractorOnline: false });
+        setProfile(savedProfile);
+      } catch (error: unknown) {
+        if (__DEV__) console.warn('[Farmhands] Could not mark tractor offline during sign out.', error);
+      }
+    }
     await AsyncStorage.removeItem(SESSION_STORAGE_KEY);
     setUserId(null);
     setUserPhone(null);

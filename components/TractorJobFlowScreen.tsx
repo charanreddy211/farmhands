@@ -61,6 +61,16 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
   const [clock, setClock] = useState(Date.now());
   const [selectedFarmId, setSelectedFarmId] = useState(farms[0]?.id ?? '');
 
+  useEffect(() => {
+    if (!farms.length) {
+      setSelectedFarmId('');
+      return;
+    }
+    if (!farms.some((location) => location.id === selectedFarmId)) {
+      setSelectedFarmId(farms[0].id);
+    }
+  }, [farms, selectedFarmId]);
+
   const farm = farms.find((location) => location.id === selectedFarmId);
   const searchCoordinates = farm
     ? typeof farm.latitude === 'number' && typeof farm.longitude === 'number'

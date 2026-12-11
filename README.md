@@ -34,7 +34,7 @@ Requests are stored in PostgreSQL and loaded from the API when the Home screen o
 
 Expo push notifications are sent for new work requests, worker acceptances and declines, and booking cancellations. Device tokens are stored in PostgreSQL and the token-table migration runs automatically on production startup. Test on a physical Android or iOS device with a native development/production build. Configure Android FCM v1 and iOS APNs credentials in EAS for the platforms you ship; the backend can use an optional `EXPO_ACCESS_TOKEN` environment variable when Expo push access is enabled for the project. Notification permission must be granted on the device.
 
-Farmer and worker locations are selected by searching Google Places suggestions; selecting a location saves its display name and coordinates. Worker search, travel-radius filtering, and worker-to-farm request distances use Google Routes driving distances when available, and clearly labelled approximate straight-line distances when Routes is unavailable. Set `GOOGLE_MAPS_API_KEY` only on the backend (locally in the backend environment, and in the backend host's environment settings). Enable Google Maps Platform's Places API and Routes API and configure billing and key restrictions. Do not put this key in the Expo app; Places and route-matrix requests can incur charges.
+Farmer and worker locations are selected by searching Google Places suggestions; selecting a location saves its display name and coordinates. The current-location button also reverse-geocodes GPS coordinates, so the backend key must have the Geocoding API enabled in addition to Places API and Routes API. Worker search, travel-radius filtering, and worker-to-farm request distances use Google Routes driving distances when available, and clearly labelled approximate straight-line distances when Routes is unavailable. Set `GOOGLE_MAPS_API_KEY` only on the backend (locally in the backend environment, and in the backend host's environment settings). Enable Google Maps Platform's Places API, Geocoding API, and Routes API, configure billing, and restrict the key to those APIs and the backend server. Do not put this key in the Expo app; Places, geocoding, and route-matrix requests can incur charges.
 
 The farmer tractor-search screen shows a privacy-preserving schematic map: driver markers are approximate, snapped to a coarse grid, and do not expose drivers' exact GPS coordinates. This view needs no additional map API. For real Google map tiles on web and native apps, separately enable the Maps JavaScript API and Maps SDK for Android/iOS, then configure a client key restricted to the app; do not reuse the backend-only key.
 
@@ -82,6 +82,7 @@ API routes:
 - Place search uses the Google Places API and requires a backend `GOOGLE_MAPS_API_KEY`:
 - `GET /api/places/autocomplete?input=...`
 - `GET /api/places/:placeId`
+- `GET /api/places/reverse-geocode?latitude=...&longitude=...` (requires the Google Geocoding API on the backend key)
 
 Worker search and worker-request distances use the Google Routes API route matrix with the same backend key. If a route-matrix request fails, the backend logs the failure and returns a cached-for-five-minutes straight-line estimate, marked as approximate in the API and UI. Distance filters use that estimate until driving distances are available again.
 

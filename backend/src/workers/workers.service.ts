@@ -2,6 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundEx
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository } from 'typeorm';
 import { User } from '../users/user.entity';
+import { TRACTOR_LOCATION_FRESHNESS_MS } from '../tractor-location.constants';
 import { Booking } from '../requests/booking.entity';
 import { RequestRecipient } from '../requests/request-recipient.entity';
 import { RequestEntity } from '../requests/request.entity';
@@ -699,7 +700,7 @@ export class WorkersService {
     // Online status is the driver's explicit availability signal. Allow a
     // short reconnect/background gap for the last GPS fix; the app refreshes
     // this value every 30 seconds while online.
-    const tractorLocationFreshness = new Date(searchStartAt.getTime() - 10 * 60 * 1000);
+    const tractorLocationFreshness = new Date(searchStartAt.getTime() - TRACTOR_LOCATION_FRESHNESS_MS);
     const requestedWorkerIds = serviceType === 'labour' && farmerId && from && to
       ? new Set((await this.recipients.createQueryBuilder('recipient')
         .innerJoin('recipient.request', 'request')

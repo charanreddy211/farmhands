@@ -85,6 +85,9 @@ export class PlacesService {
       throw new BadRequestException('Valid coordinates are required.');
     }
     const query = new URLSearchParams({ latlng: `${latitude},${longitude}`, language: 'en', region: 'in' });
+    // The legacy Geocoding endpoint does not read the Places API
+    // X-Goog-Api-Key header; it requires the key in the query string.
+    if (this.apiKey) query.set('key', this.apiKey);
     const response = await this.googleRequest(`https://maps.googleapis.com/maps/api/geocode/json?${query.toString()}`, { method: 'GET' });
     const result = await response.json() as {
       status?: string;

@@ -16,6 +16,7 @@ import { RequestDeclineReason, RequestResponseAction } from './dto/respond-to-re
 import { Booking, BookingCancellationReason, BookingStatus, TractorBookingProgress } from './booking.entity';
 import { BookingCancellationReasonDto } from './dto/cancel-booking.dto';
 import { User } from '../users/user.entity';
+import { TRACTOR_LOCATION_FRESHNESS_MS } from '../tractor-location.constants';
 import { LabourGroup } from '../groups/labour-group.entity';
 
 const DEFAULT_WORK_TYPES = [
@@ -863,7 +864,7 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
       && now >= booking.request.startAt
       && now < tractorEndAt;
     const driverLocationIsFresh = booking.worker.tractorLocationUpdatedAt !== null
-      && now.getTime() - booking.worker.tractorLocationUpdatedAt.getTime() <= 2 * 60 * 1000;
+      && now.getTime() - booking.worker.tractorLocationUpdatedAt.getTime() <= TRACTOR_LOCATION_FRESHNESS_MS;
     const farmLatitude = typeof farm?.latitude === 'number' ? farm.latitude : booking.farmer.homeLatitude;
     const farmLongitude = typeof farm?.longitude === 'number' ? farm.longitude : booking.farmer.homeLongitude;
     return {
