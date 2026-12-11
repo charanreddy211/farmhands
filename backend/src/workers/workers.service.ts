@@ -858,7 +858,7 @@ export class WorkersService {
       return [{
         id: worker.id,
         name: `${worker.firstName} ${worker.lastName}`.trim(),
-        area: serviceType === 'tractor' ? worker.homeAddress : worker.labourArea,
+        area: serviceType === 'tractor' ? worker.labourArea || 'Nearby area' : worker.labourArea,
         skills: workerSkills,
         dailyRate: serviceType === 'tractor' ? worker.tractorRate : worker.labourDailyRate,
         travelRadius: serviceType === 'tractor' ? worker.tractorTravelRadius : worker.labourTravelRadius,

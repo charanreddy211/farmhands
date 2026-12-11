@@ -1,6 +1,9 @@
-export const USE_LOCAL_SERVICES: boolean = true;
+const configuredLocalServices = process.env.USE_LOCAL_SERVICES?.toLowerCase();
 
-const LOCAL_API_URL = 'http://localhost:3000/api';
-const RENDER_API_URL = 'https://farmhands-73ad.onrender.com/api';
+if (configuredLocalServices && configuredLocalServices !== 'true' && configuredLocalServices !== 'false') {
+  throw new Error('USE_LOCAL_SERVICES must be true or false.');
+}
 
-export const API_URL = USE_LOCAL_SERVICES ? LOCAL_API_URL : RENDER_API_URL;
+export const USE_LOCAL_SERVICES = configuredLocalServices === undefined
+  ? process.env.NODE_ENV !== 'production'
+  : configuredLocalServices === 'true';

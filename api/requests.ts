@@ -1,5 +1,5 @@
 import { readResponse as readApiResponse } from './http';
-import { API_URL } from '../backend/src/environment';
+import { API_URL } from './config';
 
 export { API_URL };
 

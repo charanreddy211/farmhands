@@ -35,6 +35,8 @@ export default function OnboardingScreen({ userId, profile, onProfileChange, onB
   const [tractorBrands, setTractorBrands] = useState<string[]>([]);
   const [brandPickerOpen, setBrandPickerOpen] = useState(false);
   const [tractorModel, setTractorModel] = useState(profile.tractorModel ?? '');
+  const [customTractorBrand, setCustomTractorBrand] = useState('');
+  const [customTractorModel, setCustomTractorModel] = useState('');
   const [tractorModels, setTractorModels] = useState<TractorModelOption[]>([]);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [horsepower, setHorsepower] = useState(profile.tractorHorsepower ?? '');
@@ -104,7 +106,11 @@ export default function OnboardingScreen({ userId, profile, onProfileChange, onB
       setError('Search and select your work location to continue.');
       return;
     }
-    if (isTractorSetup && (!tractorBrand.trim() || tractorBrand === 'Other company' || (attachments.includes('Other') && !otherAttachment.trim()) || !rate.trim() || !licenceAdded || !idAdded)) {
+    if (isTractorSetup && (!tractorBrand.trim()
+      || (tractorBrand === 'Other company' && !customTractorBrand.trim())
+      || (tractorModel === 'Other model' && !customTractorModel.trim())
+      || (attachments.includes('Other') && !otherAttachment.trim())
+      || !rate.trim() || !licenceAdded || !idAdded)) {
       setError('Complete the tractor details and add both documents to continue.');
       return;
     }
@@ -130,8 +136,8 @@ export default function OnboardingScreen({ userId, profile, onProfileChange, onB
           homeLatitude: homeCoordinates?.latitude ?? null,
           homeLongitude: homeCoordinates?.longitude ?? null,
           tractorServiceMode: driverMode,
-          tractorBrand: tractorBrand.trim(),
-          tractorModel: tractorModel === 'Other model' ? '' : tractorModel.trim(),
+          tractorBrand: tractorBrand === 'Other company' ? customTractorBrand.trim() : tractorBrand.trim(),
+          tractorModel: tractorModel === 'Other model' ? customTractorModel.trim() : tractorModel.trim(),
           tractorHorsepower: horsepower,
           tractorAttachments: (() => {
             const selectedAttachments = attachments.filter((item) => item !== 'All');
@@ -328,11 +334,11 @@ export default function OnboardingScreen({ userId, profile, onProfileChange, onB
       <Text style={styles.fieldLabel}>TRACTOR COMPANY</Text>
       <Pressable style={styles.modelPicker} onPress={() => setBrandPickerOpen((open) => !open)} accessibilityRole="button" accessibilityLabel="Choose tractor company"><Text style={[styles.modelPickerText, !tractorBrand && styles.placeholderText]}>{tractorBrand || 'Choose tractor company'}</Text><Ionicons name={brandPickerOpen ? 'chevron-up' : 'chevron-down'} size={20} color="#2563EB" /></Pressable>
       {brandPickerOpen && <View style={styles.modelOptions}>{tractorBrands.map((brand) => <Pressable key={brand} style={[styles.modelOption, tractorBrand === brand && styles.modelOptionSelected]} onPress={() => { setTractorBrand(brand); setBrandPickerOpen(false); }}><Text style={[styles.modelOptionText, tractorBrand === brand && styles.modelOptionTextSelected]}>{brand}</Text>{tractorBrand === brand && <Ionicons name="checkmark-circle" size={19} color="#047857" />}</Pressable>)}</View>}
-      {tractorBrand === 'Other company' && <AppTextInput style={styles.input} value={tractorBrand === 'Other company' ? '' : tractorBrand} onChangeText={setTractorBrand} placeholder="Enter tractor company" />}
+      {tractorBrand === 'Other company' && <AppTextInput style={styles.input} value={customTractorBrand} onChangeText={setCustomTractorBrand} placeholder="Enter tractor company" />}
       <Text style={styles.fieldLabel}>TRACTOR MODEL <Text style={styles.optionalLabel}>(optional)</Text></Text>
       <Pressable style={[styles.modelPicker, !tractorBrand && styles.modelPickerDisabled]} onPress={() => { if (tractorBrand) setModelPickerOpen((open) => !open); }} accessibilityRole="button" accessibilityLabel="Choose tractor model"><Text style={[styles.modelPickerText, !tractorModel && styles.placeholderText]}>{tractorModel || (tractorBrand ? 'Choose your tractor model' : 'Choose company first')}</Text><Ionicons name={modelPickerOpen ? 'chevron-up' : 'chevron-down'} size={20} color={tractorBrand ? '#2563EB' : '#94A3B8'} /></Pressable>
       {modelPickerOpen && <View style={styles.modelOptions}>{tractorModels.map((model) => <Pressable key={model.name} style={[styles.modelOption, tractorModel === model.name && styles.modelOptionSelected]} onPress={() => { setTractorModel(model.name); setHorsepower(model.horsepower); setModelPickerOpen(false); }}><View style={styles.modelOptionCopy}><Text style={[styles.modelOptionText, tractorModel === model.name && styles.modelOptionTextSelected]}>{model.name}</Text>{model.horsepower ? <Text style={styles.modelHorsepower}>{model.horsepower}</Text> : null}</View>{tractorModel === model.name && <Ionicons name="checkmark-circle" size={19} color="#047857" />}</Pressable>)}</View>}
-      {tractorModel === 'Other model' && <AppTextInput style={styles.input} value={tractorModel === 'Other model' ? '' : tractorModel} onChangeText={setTractorModel} placeholder="Enter tractor model name" />}
+      {tractorModel === 'Other model' && <AppTextInput style={styles.input} value={customTractorModel} onChangeText={setCustomTractorModel} placeholder="Enter tractor model name" />}
       <Text style={styles.helperText}>Horsepower is shown automatically from the selected model.</Text>
       <Text style={styles.fieldLabel}>ATTACHMENTS YOU HAVE</Text>
       <View style={styles.chipRow}>

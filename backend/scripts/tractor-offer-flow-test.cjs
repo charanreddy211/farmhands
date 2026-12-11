@@ -172,16 +172,27 @@ async function run() {
       labourAvailableDates: [labourDate],
     },
   });
+  await call(`/users/${labourWorkerId}`, {
+    method: 'PATCH',
+    body: { tractorOnline: true },
+    expected: 400,
+  });
   const tractorSearch = `/workers?from=${date}&to=${date}&latitude=0&longitude=0&maxDistanceKm=20&serviceType=tractor&tractorMode=with_tractor&durationHours=2`;
   const offlineSearch = await call(tractorSearch);
   assert.ok(!offlineSearch.workers.some((worker) => worker.id === firstDriverId || worker.id === secondDriverId));
   await call(`/users/${firstDriverId}`, { method: 'PATCH', body: { tractorOnline: true } });
   await call(`/users/${secondDriverId}`, { method: 'PATCH', body: { tractorOnline: true } });
+  await call(`/users/${firstDriverId}`, {
+    method: 'PATCH',
+    body: { tractorServiceMode: null },
+    expected: 400,
+  });
   await call(`/users/${firstDriverId}/tractor-location`, { method: 'POST', body: { latitude: 0, longitude: 0.01 } });
   await call(`/users/${secondDriverId}/tractor-location`, { method: 'POST', body: { latitude: 0, longitude: 0.02 } });
   const onlineSearch = await call(tractorSearch);
   assert.ok(onlineSearch.workers.some((worker) => worker.id === firstDriverId && worker.available));
   assert.ok(onlineSearch.workers.some((worker) => worker.id === secondDriverId && worker.available));
+  assert.equal(onlineSearch.workers.find((worker) => worker.id === firstDriverId).area, 'Nearby area');
   pass('tractor search includes nearby online drivers only');
 
   const startAt = new Date().toISOString();
@@ -358,6 +369,30 @@ async function run() {
   assert.ok(!refreshedSearch.workers.some((worker) => worker.id === secondDriverId));
   pass('offline drivers cannot accept tractor offers and are removed from search');
 
+  const scheduleOffer = await createTractorOffer({
+    farmerId,
+    farmId,
+    workerIds: [firstDriverId],
+    startAt: new Date().toISOString(),
+    date,
+    title: 'API test changed schedule',
+  });
+  await call(`/users/${firstDriverId}`, {
+    method: 'PATCH',
+    body: { tractorOnlineStartTime: '00:00', tractorOnlineEndTime: '00:01' },
+  });
+  await call(`/requests/${scheduleOffer.id}/respond`, {
+    method: 'POST',
+    body: { workerId: firstDriverId, status: 'accepted' },
+    expected: 400,
+  });
+  pass('drivers cannot accept offers outside their current online hours');
+
+  await call(`/users/${firstDriverId}`, {
+    method: 'PATCH',
+    body: { tractorOnlineStartTime: '06:00', tractorOnlineEndTime: '18:00' },
+  });
+
   const labourRequest = await call('/requests', {
     method: 'POST',
     body: {
@@ -381,6 +416,68 @@ async function run() {
     body: { workerId: labourWorkerId, status: 'accepted' },
   });
   pass('labour booking acceptance keeps its date-based flow');
+
+  const autoCompleteOffer = await createTractorOffer({
+    farmerId,
+    farmId,
+    workerIds: [firstDriverId],
+    startAt: new Date().toISOString(),
+    date,
+    title: 'API test automatic completion',
+  });
+  await call(`/requests/${autoCompleteOffer.id}/respond`, {
+    method: 'POST',
+    body: { workerId: firstDriverId, status: 'accepted' },
+  });
+  const dbClient = new Client({
+    host: process.env.DB_HOST || 'localhost',
+    port: Number(process.env.DB_PORT || 5432),
+    user: process.env.DB_USERNAME || 'farmhands',
+    password: process.env.DB_PASSWORD || 'farmhands',
+    database: process.env.DB_DATABASE || 'farmhands',
+  });
+  await dbClient.connect();
+  try {
+    await dbClient.query(
+      `UPDATE "labour_requests" SET "startAt" = NOW() - INTERVAL '3 hours' WHERE "id" = $1`,
+      [autoCompleteOffer.id],
+    );
+  } finally {
+    await dbClient.end();
+  }
+  const expiredTrackingDetails = await call(
+    `/requests/bookings/${autoCompleteOffer.id}/${firstDriverId}?userId=${farmerId}`,
+  );
+  assert.equal(expiredTrackingDetails.tractorLiveLocation.trackingActive, false);
+  assert.equal(expiredTrackingDetails.tractorLiveLocation.driverLocation, null);
+  assert.equal(expiredTrackingDetails.tractorLiveLocation.farmLocation, null);
+  const automaticallyCompletedBookings = await call(`/requests/bookings/${farmerId}?role=farmer&bucket=past`);
+  const automaticallyCompleted = automaticallyCompletedBookings.find((item) => item.request.id === autoCompleteOffer.id);
+  assert.equal(automaticallyCompleted.booking.status, 'completed');
+  assert.equal(automaticallyCompleted.booking.tractorProgress, 'done');
+  pass('tractor bookings automatically complete when their booked hours end');
+
+  const repeatSource = await createTractorOffer({
+    farmerId,
+    farmId,
+    workerIds: [firstDriverId],
+    startAt: new Date().toISOString(),
+    date,
+    title: 'API test repeat tractor request',
+  });
+  await call(`/requests/${repeatSource.id}/cancel`, {
+    method: 'POST',
+    body: { userId: farmerId, reason: 'plans_changed' },
+  });
+  const repeatedTractorRequest = await call(`/requests/${repeatSource.id}/repeat`, {
+    method: 'POST',
+    body: { farmerId, workerId: firstDriverId },
+  });
+  requestIds.push(repeatedTractorRequest.id);
+  assert.equal(repeatedTractorRequest.serviceType, 'tractor');
+  assert.equal(repeatedTractorRequest.durationHours, repeatSource.durationHours);
+  assert.equal(repeatedTractorRequest.startDate, farmDate());
+  pass('repeating a tractor request preserves tractor fields and restarts it now');
 
   console.log(`\nTractor offer flow test passed: ${checks} checks.`);
 }

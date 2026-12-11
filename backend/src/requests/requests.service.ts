@@ -482,8 +482,18 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
 
       if (status === RequestResponseAction.ACCEPT) {
         const acceptingWorker = await manager.getRepository(User).findOne({ where: { id: workerId } });
-        if (request.serviceType === 'tractor' && !acceptingWorker?.tractorOnline) {
-          throw new BadRequestException('Go online before accepting a tractor offer.');
+        if (request.serviceType === 'tractor'
+          && (!acceptingWorker?.tractorServiceMode
+            || !acceptingWorker.tractorOnline
+            || acceptingWorker.tractorInRepair
+            || !request.durationHours
+            || !isWithinTractorOnlineHours(
+              acceptingWorker.tractorOnlineStartTime,
+              acceptingWorker.tractorOnlineEndTime,
+              respondedAt,
+              request.durationHours,
+            ))) {
+          throw new BadRequestException('You are no longer available for this tractor booking.');
         }
         if (request.serviceType === 'tractor' && request.durationHours) {
           request.startAt = respondedAt;
@@ -711,14 +721,25 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
     }
     const recipient = await this.recipients.findOne({ where: { requestId, workerId } });
     if (!recipient) throw new BadRequestException('This worker was not part of the original request.');
+    const repeatedStartAt = request.serviceType === 'tractor' ? new Date() : null;
+    const repeatedDurationHours = request.serviceType === 'tractor' ? request.durationHours : null;
+    if (request.serviceType === 'tractor' && !repeatedDurationHours) {
+      throw new BadRequestException('This tractor request is missing its booking duration.');
+    }
+    const repeatedEndAt = repeatedStartAt && repeatedDurationHours
+      ? new Date(repeatedStartAt.getTime() + repeatedDurationHours * 60 * 60 * 1000)
+      : null;
     const repeated = await this.create({
+      serviceType: request.serviceType,
       title: request.title,
       workType: request.workType,
       crop: request.crop,
       farmLocationId: request.farmLocationId,
       area: request.area,
-      startDate: request.startDate,
-      endDate: request.endDate,
+      startDate: repeatedStartAt ? currentFarmDate(repeatedStartAt) : request.startDate,
+      endDate: repeatedEndAt ? currentFarmDate(repeatedEndAt) : request.endDate,
+      ...(repeatedStartAt ? { startAt: repeatedStartAt.toISOString() } : {}),
+      ...(repeatedDurationHours ? { durationHours: repeatedDurationHours } : {}),
       peopleNeeded: 1,
       payPerDay: request.payPerDay,
       imageUrl: request.imageUrl,
@@ -865,7 +886,7 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
       },
       tractorLiveLocation: booking.request.serviceType === 'tractor' ? {
         trackingActive,
-        driverLocation: booking.status === 'confirmed'
+        driverLocation: trackingActive
           && driverLocationIsFresh
           && booking.worker.tractorCurrentLatitude !== null
           && booking.worker.tractorCurrentLongitude !== null
@@ -875,7 +896,7 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
             updatedAt: booking.worker.tractorLocationUpdatedAt,
           }
           : null,
-        farmLocation: booking.status === 'confirmed'
+        farmLocation: trackingActive
           && typeof farmLatitude === 'number'
           && Number.isFinite(farmLatitude)
           && typeof farmLongitude === 'number'
@@ -1119,11 +1140,19 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async completePastBookings(): Promise<void> {
+    const now = new Date();
     await this.bookings.createQueryBuilder()
       .update()
       .set({ status: 'completed' as BookingStatus })
       .where(`"status" = 'confirmed'`)
-      .andWhere(`"requestId" IN (SELECT "id" FROM "labour_requests" WHERE "endDate" < :today)`, { today: currentFarmDate() })
+      .andWhere(`"requestId" IN (
+        SELECT "id" FROM "labour_requests"
+        WHERE "endDate" < :today
+          OR ("serviceType" = 'tractor'
+            AND "startAt" IS NOT NULL
+            AND "durationHours" IS NOT NULL
+            AND "startAt" + ("durationHours" * INTERVAL '1 hour') <= :now)
+      )`, { today: currentFarmDate(now), now })
       .execute();
     await this.dataSource.query(`
       UPDATE "bookings"

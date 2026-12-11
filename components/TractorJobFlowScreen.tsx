@@ -30,7 +30,7 @@ type TractorMode = 'with_tractor' | 'driver_only' | 'all';
 type SentRequestStatus = 'waiting' | 'booked' | 'expired' | 'cancelled';
 const WORK_OPTIONS = ['Ploughing', 'Rotavator', 'Harrowing', 'Trailer', 'Sowing', 'Other'];
 
-function dateKey(date: Date): string { return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`; }
+function dateKey(date: Date): string { return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(date); }
 function initials(name: string): string { return name.trim().charAt(0).toUpperCase() || '?'; }
 function driverRateLabel(worker: WorkerProfile): string {
   return worker.tractorRate && worker.tractorRateType
@@ -59,10 +59,13 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
   const [sentStatus, setSentStatus] = useState<SentRequestStatus>('waiting');
   const [requestCancelling, setRequestCancelling] = useState(false);
   const [clock, setClock] = useState(Date.now());
+  const [selectedFarmId, setSelectedFarmId] = useState(farms[0]?.id ?? '');
 
-  const farm = farms[0];
-  const searchCoordinates = typeof farm?.latitude === 'number' && typeof farm.longitude === 'number'
-    ? { latitude: farm.latitude, longitude: farm.longitude }
+  const farm = farms.find((location) => location.id === selectedFarmId);
+  const searchCoordinates = farm
+    ? typeof farm.latitude === 'number' && typeof farm.longitude === 'number'
+      ? { latitude: farm.latitude, longitude: farm.longitude }
+      : null
     : typeof homeLocation.latitude === 'number' && typeof homeLocation.longitude === 'number'
       ? { latitude: homeLocation.latitude, longitude: homeLocation.longitude }
       : null;
@@ -75,7 +78,9 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
 
   async function findDrivers(searchMode: TractorMode = tractorMode) {
     if (!searchCoordinates) {
-      setError('Add a map location for your farm or home before searching nearby drivers.');
+      setError(farm
+        ? 'Add a map pin to the selected farm before searching nearby drivers.'
+        : 'Add a map location for your home before searching nearby drivers.');
       return;
     }
     if (!jobName || (!unknownAcres && (!Number.isInteger(acres) || acres < 1))) {
@@ -244,7 +249,17 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
     <DropdownField label="OFFER FOR THE WHOLE JOB" value={offerChoice === 'custom' ? 'Custom amount' : `₹${Number(offerChoice).toLocaleString('en-IN')}`} options={[...tractorBookingConfig.offerAmountsInr.map((value) => ({ label: `₹${value.toLocaleString('en-IN')}`, value: String(value) })), { label: 'Enter a different amount', value: 'custom' }]} onSelect={(value) => { setOfferChoice(value); setOpenDropdown(null); }} open={openDropdown === 'offer'} onToggle={() => setOpenDropdown(openDropdown === 'offer' ? null : 'offer')} />
     {offerChoice === 'custom' && <TextInput value={customOfferAmount} onChange={setCustomOfferAmount} placeholder="Enter your total offer in rupees" keyboardType="number-pad" />}
     <Text style={styles.hintText}>Only nearby drivers who are free for these hours will receive your offer. Preset amounts can be changed in the tractor booking config.</Text>
-    <Text style={styles.label}>FARM</Text><View style={styles.infoRow}><Ionicons name="location-outline" size={18} color={colors.primary} /><Text style={styles.cardText}>{farm?.name || farm?.address || homeLocation.address || 'Farm location not set'}</Text></View>
+    {farms.length > 1
+      ? <DropdownField
+        label="FARM"
+        value={farm?.name || farm?.address || 'Choose a farm'}
+        options={farms.map((location) => ({ label: location.name || location.address, value: location.id }))}
+        onSelect={(value) => { setSelectedFarmId(value); setOpenDropdown(null); }}
+        open={openDropdown === 'farm'}
+        onToggle={() => setOpenDropdown(openDropdown === 'farm' ? null : 'farm')}
+      />
+      : <><Text style={styles.label}>FARM</Text><View style={styles.infoRow}><Ionicons name="location-outline" size={18} color={colors.primary} /><Text style={styles.cardText}>{farm?.name || farm?.address || homeLocation.address || 'Farm location not set'}</Text></View></>}
+    {farm && !searchCoordinates && <Text style={styles.hintText}>This farm needs a saved map pin before nearby drivers can be searched.</Text>}
     {!!error && <Text style={styles.errorText}>{error}</Text>}
     <PrimaryButton label="Find tractor drivers" onPress={() => { void findDrivers(); }} loading={loading} />
   </Screen>;

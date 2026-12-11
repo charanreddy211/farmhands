@@ -39,7 +39,18 @@ export class UsersService {
     if (tractorStartTime >= tractorEndTime) {
       throw new BadRequestException('Tractor online hours must end after they start on the same day.');
     }
-    if (input.tractorOnline === true && (input.tractorInRepair ?? user.tractorInRepair)) {
+    const tractorServiceMode = input.tractorServiceMode === undefined
+      ? user.tractorServiceMode
+      : input.tractorServiceMode;
+    const tractorInRepair = input.tractorInRepair ?? user.tractorInRepair;
+    const tractorOnline = input.tractorOnline ?? user.tractorOnline;
+    if (tractorOnline && !tractorServiceMode) {
+      throw new BadRequestException('Choose a tractor service mode before going online.');
+    }
+    if (!tractorServiceMode && (tractorOnline || tractorInRepair)) {
+      throw new BadRequestException('Turn off online and repair status before removing tractor service mode.');
+    }
+    if (input.tractorOnline === true && tractorInRepair) {
       throw new BadRequestException('A tractor marked for repair cannot go online.');
     }
     const now = new Date();
