@@ -16,6 +16,7 @@ import { BookingWorkerReview, fetchBookingWorkerReview } from '../api/workers';
 import RateWorkerScreen from './RateWorkerScreen';
 import { colors } from '../theme';
 import BookingChat from './BookingChat';
+import TractorLiveLocationCard from './TractorLiveLocationCard';
 import type { ReportTarget } from './supportTypes';
 
 type Props = {
@@ -35,11 +36,16 @@ function isBookingBucket(value: unknown): value is BookingBucket {
   return value === 'upcoming' || value === 'pending' || value === 'past';
 }
 
-const cancellationReasons: Array<{ value: BookingCancellationReason; label: string }> = [
+const farmerLabourCancellationReasons: Array<{ value: BookingCancellationReason; label: string }> = [
   { value: 'plans_changed', label: 'Plans changed' },
   { value: 'found_another_worker', label: 'Found another worker' },
   { value: 'dates_changed', label: 'Dates changed' },
   { value: 'other', label: 'Other' },
+];
+const farmerTractorCancellationReasons: Array<{ value: BookingCancellationReason; label: string }> = [
+  { value: 'plans_changed', label: 'Plans changed' },
+  { value: 'found_another_worker', label: 'Found another driver' },
+  { value: 'field_not_ready', label: 'Field is not ready' },
 ];
 
 function Icon({ name, size = 20, color = colors.text }: {
@@ -64,9 +70,19 @@ function formatDateRange(start: string, end: string): string {
     : `${formatDate(start)} – ${formatDate(end, true)}`;
 }
 
+function formatTractorStart(value: string | null | undefined): string {
+  return value
+    ? new Date(value).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })
+    : 'Start time unavailable';
+}
+
 function countdown(expiresAt: string): string {
   const remaining = new Date(expiresAt).getTime() - Date.now();
   if (remaining <= 0) return 'Reply deadline passed';
+  if (remaining < 60_000) {
+    const seconds = Math.ceil(remaining / 1000);
+    return `Reply due in 0:${String(seconds).padStart(2, '0')}`;
+  }
   const hours = Math.floor(remaining / 3600000);
   const minutes = Math.floor((remaining % 3600000) / 60000);
   return hours ? `Reply due in ${hours}h` : `Reply due in ${minutes}m`;
@@ -208,6 +224,8 @@ export default function BookingsScreen({
   const selectedName = selectedItem?.worker?.name ?? 'worker';
   const selectedRequest = selectedItem?.request;
   const selectedType = selectedItem?.type;
+  const selectedIsTractor = selectedItem?.request.serviceType === 'tractor';
+  const cancelReasons = selectedIsTractor ? farmerTractorCancellationReasons : farmerLabourCancellationReasons;
   const confirmedPeopleCount = selectedItem?.booking?.peopleCount ?? selectedRequest?.peopleNeeded ?? 0;
   const durationDays = selectedRequest
     ? Math.max(1, Math.round(
@@ -216,7 +234,9 @@ export default function BookingsScreen({
     ) + 1)
     : 0;
   const totalCost = selectedRequest
-    ? confirmedPeopleCount * durationDays * selectedRequest.payPerDay
+    ? selectedRequest.serviceType === 'tractor'
+      ? selectedRequest.payPerDay
+      : confirmedPeopleCount * durationDays * selectedRequest.payPerDay
     : 0;
 
   if (ratingOpen && selectedItem?.booking && detail) {
@@ -341,26 +361,30 @@ export default function BookingsScreen({
 
       {detailLoading ? <View style={styles.loadingState}><ActivityIndicator color={colors.primary} /><Text style={styles.emptyText}>Loading contact and farm details…</Text></View>
         : <View style={styles.detailsCard}>
-          <DetailRow icon="calendar-outline" label="Dates" value={selectedRequest ? formatDateRange(selectedRequest.startDate, selectedRequest.endDate) : ''} />
+          <DetailRow icon="calendar-outline" label={selectedRequest?.serviceType === 'tractor' ? 'Start time' : 'Dates'} value={selectedRequest ? selectedRequest.serviceType === 'tractor' ? formatTractorStart(selectedRequest.startAt) : formatDateRange(selectedRequest.startDate, selectedRequest.endDate) : ''} />
           <DetailRow icon="reader-outline" label="Work" value={selectedRequest?.workType ?? ''} />
+          {selectedRequest?.serviceType === 'tractor' && selectedRequest.durationHours && <DetailRow icon="time-outline" label="Duration" value={`${selectedRequest.durationHours} hours`} />}
           <DetailRow icon="leaf-outline" label="Crop" value={selectedRequest?.crop ?? ''} />
           <DetailRow icon="location-outline" label="Farm" value={selectedRequest?.area ?? ''} />
-          <DetailRow
+          {selectedRequest?.serviceType !== 'tractor' && <DetailRow
             icon="people-outline"
             label={selectedItem.booking ? 'People confirmed' : 'People needed'}
             value={selectedItem.booking
               ? `${confirmedPeopleCount} of ${selectedRequest?.peopleNeeded ?? confirmedPeopleCount}`
               : String(selectedRequest?.peopleNeeded ?? 0)}
-          />
-          <DetailRow icon="cash-outline" label="Pay" value={`₹${selectedRequest?.payPerDay.toLocaleString('en-IN') ?? 0} / day`} last={!detail?.worker.phone} />
+          />}
+          <DetailRow icon="cash-outline" label={selectedRequest?.serviceType === 'tractor' ? 'Total farmer offer' : 'Pay'} value={`₹${selectedRequest?.payPerDay.toLocaleString('en-IN') ?? 0}${selectedRequest?.serviceType === 'tractor' ? ' total' : ' / day'}`} last={!detail?.worker.phone} />
           {detail?.worker.phone && detail.booking.status !== 'cancelled' && <DetailRow icon="call-outline" label="Worker mobile" value={detail.worker.phone} last />}
         </View>}
 
       {selectedType === 'request' && selectedItem.responseStatus === 'pending' && selectedItem.expiresAt && <Text style={styles.helperText}>{countdown(selectedItem.expiresAt)} · Phone numbers are shared after a worker accepts.</Text>}
       {selectedType === 'request' && selectedItem.declineReason === 'already_booked'
         && <Text style={styles.helperText}>Worker unavailable — they accepted another booking for overlapping dates.</Text>}
+      {selectedType === 'booking' && detail && selectedRequest?.serviceType === 'tractor' && <TractorLiveLocationCard requestId={selectedRequest.id} workerId={detail.booking.workerId} userId={farmerId} />}
       {selectedType === 'booking' && detail && <View style={styles.costCard}>
-        <Text style={styles.costFormula}>{confirmedPeopleCount} people × {durationDays} days × ₹{selectedRequest?.payPerDay}</Text>
+        <Text style={styles.costFormula}>{selectedRequest?.serviceType === 'tractor'
+          ? 'Agreed total offer'
+          : `${confirmedPeopleCount} people × ${durationDays} days × ₹${selectedRequest?.payPerDay}`}</Text>
         <Text style={styles.costTotal}>₹{totalCost.toLocaleString('en-IN')}</Text>
         <Text style={styles.helperText}>Payment is arranged directly with workers.</Text>
       </View>}
@@ -407,8 +431,10 @@ export default function BookingsScreen({
       <View style={styles.modalBackdrop}>
         <View style={styles.modalSheet}>
           <Text style={styles.modalTitle}>{selectedItem?.type === 'booking' ? 'Cancel this booking?' : 'Cancel this request?'}</Text>
-          <Text style={styles.modalCopy}>The other person will be told right away. Please choose a reason.</Text>
-          {cancellationReasons.map((reason) => <Pressable
+          <Text style={styles.modalCopy}>{selectedType === 'booking' && selectedIsTractor
+            ? `${selectedName} will be told right away. Please choose a reason.`
+            : 'The other person will be told right away. Please choose a reason.'}</Text>
+          {cancelReasons.map((reason) => <Pressable
             key={reason.value}
             style={[styles.reasonOption, cancelReason === reason.value && styles.reasonOptionSelected]}
             onPress={() => setCancelReason(reason.value)}
@@ -424,7 +450,7 @@ export default function BookingsScreen({
             onPress={() => { void submitCancellation(); }}
             disabled={!cancelReason || saving}
           />
-          <SecondaryButton label="Keep booking" onPress={() => setCancelOpen(false)} />
+          <SecondaryButton label={selectedType === 'booking' ? 'Keep booking' : 'Keep request'} onPress={() => setCancelOpen(false)} />
         </View>
       </View>
     </Modal>
@@ -445,6 +471,11 @@ function BookingCard({ item, bucket, onOpen, onCall, onCancel, responding }: {
       : item.booking?.status === 'completed' ? 'DONE'
         : bucket === 'pending' ? 'WAITING'
           : item.booking?.status === 'confirmed' ? 'CONFIRMED' : item.responseStatus.toUpperCase();
+  const dateAndPeople = item.request.serviceType === 'tractor'
+    ? `${formatTractorStart(item.request.startAt)} · ${item.request.durationHours ?? 0} hours`
+    : `${formatDateRange(item.request.startDate, item.request.endDate)} · ${item.booking
+      ? `${item.booking.peopleCount ?? item.request.peopleNeeded} of ${item.request.peopleNeeded} people confirmed`
+      : `${item.request.peopleNeeded} people requested`}`;
   return <View style={styles.bookingCard}>
     <Pressable style={styles.cardMain} onPress={onOpen} accessibilityRole="button" accessibilityLabel={`View ${badge.toLowerCase()} booking with ${name}`}>
       {item.worker?.profileImageUrl
@@ -454,13 +485,11 @@ function BookingCard({ item, bucket, onOpen, onCall, onCancel, responding }: {
         <View style={styles.nameAndBadge}><Text style={styles.personName}>{name}</Text><View style={[styles.statusBadge, bucket === 'pending' && styles.pendingBadge]}><Text style={[styles.statusText, bucket === 'pending' && styles.pendingText]}>{badge}</Text></View></View>
         <Text style={styles.requestLabel}>WORK REQUEST</Text>
         <Text style={styles.cardMeta}>{item.request.workType} · {item.request.crop}</Text>
-        <Text style={styles.cardMeta}>{formatDateRange(item.request.startDate, item.request.endDate)} · {item.booking
-          ? `${item.booking.peopleCount ?? item.request.peopleNeeded} of ${item.request.peopleNeeded} people confirmed`
-          : `${item.request.peopleNeeded} people requested`}</Text>
+        <Text style={styles.cardMeta}>{dateAndPeople}</Text>
       </View>
     </Pressable>
-    <Text style={styles.payLine}>₹{item.request.payPerDay.toLocaleString('en-IN')} / day</Text>
-    {bucket === 'pending' && item.expiresAt && <View style={styles.deadlineBox}><Icon name="time-outline" size={16} color={colors.warning} /><Text style={styles.deadlineText}>{countdown(item.expiresAt)} · Waiting for the worker to reply</Text></View>}
+    <Text style={styles.payLine}>₹{item.request.payPerDay.toLocaleString('en-IN')}{item.request.serviceType === 'tractor' ? ' total offer' : ' / day'}</Text>
+    {bucket === 'pending' && item.expiresAt && <View style={styles.deadlineBox}><Icon name="time-outline" size={16} color={colors.warning} /><Text style={styles.deadlineText}>{countdown(item.expiresAt)} · {item.request.serviceType === 'tractor' ? 'The next nearby driver is asked automatically if this driver passes or times out.' : 'Waiting for the worker to reply.'}</Text></View>}
     {bucket === 'past' && item.responseStatus === 'declined' && item.declineReason === 'already_booked'
       && <Text style={styles.deadlineText}>Worker unavailable — they accepted another booking for overlapping dates.</Text>}
     {bucket === 'upcoming' && item.booking?.status === 'confirmed' && <View style={styles.actionRow}>

@@ -10,6 +10,7 @@ import { RespondToRequestDto } from './dto/respond-to-request.dto';
 import { CancelBookingDto } from './dto/cancel-booking.dto';
 import { RepeatRequestDto, RequestPartyDto } from './dto/request-party.dto';
 import { SendBookingMessageDto } from './dto/send-booking-message.dto';
+import { UpdateTractorBookingProgressDto } from './dto/update-tractor-booking-progress.dto';
 
 function isWorkerRequestBucket(value: string): value is WorkerRequestBucket {
   return workerRequestBuckets.some((bucket) => bucket === value);
@@ -83,6 +84,20 @@ export class RequestsController {
     @Body() input: CancelBookingDto,
   ) {
     return this.requestsService.cancelBooking(requestId, workerId, input.userId, input.reason);
+  }
+
+  @Post('bookings/:requestId/:workerId/progress')
+  updateTractorBookingProgress(
+    @Param('requestId', new ParseUUIDPipe()) requestId: string,
+    @Param('workerId', new ParseUUIDPipe()) workerId: string,
+    @Body() input: UpdateTractorBookingProgressDto,
+  ) {
+    return this.requestsService.updateTractorBookingProgress(
+      requestId,
+      workerId,
+      input.userId,
+      input.progress,
+    );
   }
 
   @Get('worker/:workerId')

@@ -20,8 +20,10 @@ import {
   IsUrl,
   Max,
   MaxLength,
+  Matches,
   Min,
   Validate,
+  ValidateIf,
   ValidateNested,
   ValidatorConstraint,
   ValidatorConstraintInterface,
@@ -214,4 +216,80 @@ export class UpdateProfileDto {
   @ValidateNested({ each: true })
   @Type(() => FarmLocationDto)
   farms?: FarmLocationDto[];
+
+  @IsOptional()
+  @IsIn(['tractor_driver', 'driver_only'])
+  tractorServiceMode?: 'tractor_driver' | 'driver_only' | null;
+
+  @IsOptional()
+  @IsBoolean()
+  tractorOnline?: boolean;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsString()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
+  tractorOnlineStartTime?: string;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsString()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
+  tractorOnlineEndTime?: string;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(180)
+  tractorTravelBufferMinutes?: number;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsBoolean()
+  tractorInRepair?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  tractorBrand?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  tractorModel?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  tractorHorsepower?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @IsString({ each: true })
+  tractorAttachments?: string[];
+
+  @IsOptional()
+  @IsIn(['hour', 'acre', 'day'])
+  tractorRateType?: 'hour' | 'acre' | 'day' | null;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100000)
+  tractorRate?: number | null;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(500)
+  tractorTravelRadius?: number | null;
+
+  @IsOptional()
+  @IsIn(['not_added', 'pending', 'approved'])
+  tractorLicenceStatus?: 'not_added' | 'pending' | 'approved';
+
+  @IsOptional()
+  @IsIn(['not_added', 'pending', 'approved'])
+  tractorIdStatus?: 'not_added' | 'pending' | 'approved';
 }

@@ -110,6 +110,9 @@ export class WorkersController {
     @Query('query') query?: string,
     @Query('farmerId') farmerId?: string,
     @Query('workedWithMe') workedWithMe?: string,
+    @Query('serviceType') serviceType?: 'labour' | 'tractor',
+    @Query('tractorMode') tractorMode?: 'with_tractor' | 'driver_only' | 'all',
+    @Query('durationHours') durationHours?: string,
   ) {
     return this.workersService.findAll({
       from,
@@ -122,6 +125,9 @@ export class WorkersController {
       query,
       farmerId,
       workedWithMe: workedWithMe === 'true',
+      serviceType,
+      tractorMode,
+      durationHours,
     });
   }
 }

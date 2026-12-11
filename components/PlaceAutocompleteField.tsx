@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import Text from './AppText';
 import AppTextInput from './AppTextInput';
-import { autocompletePlaces, fetchPlaceDetails, PlaceDetails, PlacePrediction } from '../api/places';
+import { autocompletePlaces, fetchPlaceDetails, PlaceDetails, PlacePrediction, reverseGeocode } from '../api/places';
 import { userFacingError } from '../api/http';
 import { colors } from '../theme';
 
@@ -113,22 +113,26 @@ export default function PlaceAutocompleteField({
         throw new Error('Allow location access to use your current location.');
       }
       const position = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-      // Expo's reverse geocoder is native-only in this project. On web, keep
-      // the GPS coordinates and let the user replace them with a village name.
-      const [place] = Platform.OS === 'web'
-        ? []
-        : await Location.reverseGeocodeAsync({ latitude: position.coords.latitude, longitude: position.coords.longitude });
-      const addressParts = place
-        ? [place.name, place.street, place.district, place.subregion, place.city, place.region, place.country, place.postalCode].filter(Boolean)
-        : [];
-      const address = [...new Set(addressParts)].join(', ').trim()
-        || (value.trim() && value.trim() !== 'Current location' ? value.trim() : `GPS location (${position.coords.latitude.toFixed(5)}, ${position.coords.longitude.toFixed(5)})`);
+      const latitude = position.coords.latitude;
+      const longitude = position.coords.longitude;
+      let address = '';
+      let area: string | undefined;
+      if (Platform.OS === 'web') {
+        const place = await reverseGeocode(latitude, longitude);
+        address = place.address;
+        area = place.area;
+      } else {
+        const [place] = await Location.reverseGeocodeAsync({ latitude, longitude });
+        address = [...new Set([place?.name, place?.street, place?.district, place?.subregion, place?.city, place?.region, place?.country, place?.postalCode].filter(Boolean))].join(', ').trim();
+        area = place?.district ?? place?.city ?? place?.region ?? undefined;
+      }
+      if (!address) throw new Error('Could not find the village name. Search for your village instead.');
       await onSelect({
         address,
-        area: place?.district ?? place?.city ?? place?.region ?? undefined,
-        mapLink: `https://www.google.com/maps/search/?api=1&query=${position.coords.latitude},${position.coords.longitude}`,
-        latitude: position.coords.latitude,
-        longitude: position.coords.longitude,
+        area,
+        mapLink: `https://www.google.com/maps/search/?api=1&query=${latitude},${longitude}`,
+        latitude,
+        longitude,
       });
       selectedValue.current = address;
       setPredictions([]);

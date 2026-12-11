@@ -14,6 +14,9 @@ export type FarmLocation = {
   longitude?: number | null;
 };
 
+export type TractorModelOption = { name: string; horsepower: string };
+export type TractorBrandOption = { name: string };
+
 export type UserProfile = {
   id: string;
   phone: string;
@@ -40,10 +43,25 @@ export type UserProfile = {
   labourAvailablePeopleByDate?: Record<string, number>;
   labourShift: 'morning' | 'full_day';
   farms: FarmLocation[];
+  tractorServiceMode: 'tractor_driver' | 'driver_only' | null;
+  tractorOnline: boolean;
+  tractorOnlineStartTime: string;
+  tractorOnlineEndTime: string;
+  tractorTravelBufferMinutes: number;
+  tractorInRepair: boolean;
+  tractorBrand: string;
+  tractorModel: string;
+  tractorHorsepower: string;
+  tractorAttachments: string[];
+  tractorRateType: 'hour' | 'acre' | 'day' | null;
+  tractorRate: number | null;
+  tractorTravelRadius: number | null;
+  tractorLicenceStatus: 'not_added' | 'pending' | 'approved';
+  tractorIdStatus: 'not_added' | 'pending' | 'approved';
   createdAt: string;
 };
 
-export type ProfileDetails = Pick<UserProfile, 'firstName' | 'lastName' | 'email' | 'homeAddress' | 'homeAddressMapLink' | 'homeLatitude' | 'homeLongitude' | 'profileImageUrl' | 'roles' | 'preferredLanguage' | 'onboardingComplete' | 'labourSkills' | 'labourArea' | 'labourDailyRate' | 'labourTravelRadius' | 'labourLatitude' | 'labourLongitude' | 'labourAvailable' | 'labourAvailableDates' | 'labourShift' | 'farms'> & {
+export type ProfileDetails = Pick<UserProfile, 'firstName' | 'lastName' | 'email' | 'homeAddress' | 'homeAddressMapLink' | 'homeLatitude' | 'homeLongitude' | 'profileImageUrl' | 'roles' | 'preferredLanguage' | 'onboardingComplete' | 'labourSkills' | 'labourArea' | 'labourDailyRate' | 'labourTravelRadius' | 'labourLatitude' | 'labourLongitude' | 'labourAvailable' | 'labourAvailableDates' | 'labourShift' | 'farms'> & Partial<Pick<UserProfile, 'tractorServiceMode' | 'tractorOnline' | 'tractorOnlineStartTime' | 'tractorOnlineEndTime' | 'tractorTravelBufferMinutes' | 'tractorInRepair' | 'tractorBrand' | 'tractorModel' | 'tractorHorsepower' | 'tractorAttachments' | 'tractorRateType' | 'tractorRate' | 'tractorTravelRadius' | 'tractorLicenceStatus' | 'tractorIdStatus'>> & {
   labourAvailablePeopleByDate?: Record<string, number>;
 };
 export type UpdateProfileInput = Partial<ProfileDetails>;
@@ -53,6 +71,17 @@ export async function fetchProfile(userId: string): Promise<UserProfile> {
   return readApiResponse<UserProfile>(response, 'Could not load your profile. Please try again.');
 }
 
+export async function fetchTractorModels(brand?: string): Promise<TractorModelOption[]> {
+  const query = brand ? `?brand=${encodeURIComponent(brand)}` : '';
+  const response = await fetch(`${API_URL}/users/tractor-models${query}`);
+  return readApiResponse<TractorModelOption[]>(response, 'Could not load tractor models. Please try again.');
+}
+
+export async function fetchTractorBrands(): Promise<TractorBrandOption[]> {
+  const response = await fetch(`${API_URL}/users/tractor-brands`);
+  return readApiResponse<TractorBrandOption[]>(response, 'Could not load tractor companies. Please try again.');
+}
+
 export async function updateProfile(userId: string, input: UpdateProfileInput): Promise<UserProfile> {
   const response = await fetch(`${API_URL}/users/${encodeURIComponent(userId)}`, {
     method: 'PATCH',
@@ -60,6 +89,15 @@ export async function updateProfile(userId: string, input: UpdateProfileInput): 
     body: JSON.stringify(input),
   });
   return readApiResponse<UserProfile>(response, 'Could not save your profile. Please try again.');
+}
+
+export async function updateTractorLocation(userId: string, latitude: number, longitude: number): Promise<void> {
+  const response = await fetch(`${API_URL}/users/${encodeURIComponent(userId)}/tractor-location`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ latitude, longitude }),
+  });
+  await readApiResponse<{ updated: true }>(response, 'Could not update your live location.');
 }
 
 export async function uploadProfileImage(userId: string, asset: ImagePickerAsset): Promise<string> {

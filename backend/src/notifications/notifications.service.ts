@@ -8,6 +8,7 @@ type PushNotification = {
   title: string;
   body: string;
   data: { type: string; requestId: string };
+  channelId?: string;
 };
 
 type ExpoPushTicket = {
@@ -74,6 +75,7 @@ export class NotificationsService {
             title: notification.title,
             body: notification.body,
             data: notification.data,
+            ...(notification.channelId ? { channelId: notification.channelId } : {}),
           }))),
           signal: AbortSignal.timeout(10000),
         });

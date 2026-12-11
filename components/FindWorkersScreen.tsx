@@ -22,6 +22,7 @@ type Props = {
   onOpenProfile: () => void;
   onOpenBookings: (bucket?: 'upcoming' | 'pending' | 'past') => void;
   onOpenAlerts: () => void;
+  onOpenTractorFlow: () => void;
   latestAlert?: FarmerAlert | null;
   initialSearchDates?: { from: string; to: string } | null;
 };
@@ -140,6 +141,7 @@ export default function FindWorkersScreen({
   onOpenProfile,
   onOpenBookings,
   onOpenAlerts,
+  onOpenTractorFlow,
   latestAlert,
   initialSearchDates,
 }: Props) {
@@ -160,6 +162,7 @@ export default function FindWorkersScreen({
       : null);
   const [from, setFrom] = useState(defaultDate);
   const [to, setTo] = useState(initialSearchDates?.to ?? defaultDate);
+  const isCustomDateRange = !(from === today && to === today) && !(from === tomorrow && to === tomorrow);
   const [calendarMonth, setCalendarMonth] = useState(() => {
     const date = dateFromKey(defaultDate);
     return new Date(date.getFullYear(), date.getMonth(), 1);
@@ -832,16 +835,33 @@ export default function FindWorkersScreen({
           <Text style={styles.heading}>Find <Text style={styles.headingAccent}>workers</Text></Text>
           <Text style={styles.subtitle}>పనివారిని వెతకండి</Text>
         </View>
+        <View style={styles.headingActions}>
+          <Pressable style={styles.filterButton} onPress={() => setFiltersOpen(true)} accessibilityRole="button" accessibilityLabel="Open filters">
+            <Icon name="options-outline" size={20} />
+            <Text style={styles.filterButtonText}>Filters</Text>
+          </Pressable>
+        </View>
       </View>
 
-      <View style={styles.topFilters}>
-        <Pressable style={styles.filterButton} onPress={() => setFiltersOpen(true)} accessibilityRole="button" accessibilityLabel="Open filters">
-          <Icon name="options-outline" size={20} />
-          <Text style={styles.filterButtonText}>Filters</Text>
-        </Pressable>
-        <ScrollView style={styles.datePillsScroll} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.datePills}>
+      <View style={styles.filterGroup}>
+        <Text style={styles.filterGroupLabel}>Who do you need?</Text>
+        <View style={styles.serviceOptions} accessibilityRole="tablist">
+          <View style={[styles.serviceOption, styles.serviceOptionSelected]} accessibilityRole="tab" accessibilityState={{ selected: true }}>
+            <Icon name="people-outline" size={18} color="#FFFFFF" />
+            <Text style={[styles.serviceOptionText, styles.serviceOptionTextSelected]}>Farm workers</Text>
+          </View>
+          <Pressable style={styles.serviceOption} onPress={onOpenTractorFlow} accessibilityRole="button" accessibilityLabel="Find tractor services">
+            <Icon name="construct-outline" size={18} />
+            <Text style={styles.serviceOptionText}>Tractor</Text>
+          </Pressable>
+        </View>
+      </View>
+
+      <View style={styles.filterGroup}>
+        <Text style={styles.filterGroupLabel}>When do you need them?</Text>
+        <View style={styles.dateOptions}>
           <Pressable
-            style={[styles.pill, from === today && to === today && styles.pillActive, !sameDaySearchAvailable && styles.pillDisabled]}
+            style={[styles.pill, styles.dateOption, from === today && to === today && styles.pillActive, !sameDaySearchAvailable && styles.pillDisabled]}
             onPress={() => chooseQuickDate(today)}
             disabled={!sameDaySearchAvailable}
             accessibilityRole="button"
@@ -850,18 +870,23 @@ export default function FindWorkersScreen({
             <Text style={[styles.pillText, from === today && to === today && styles.pillActiveText]}>Today</Text>
           </Pressable>
           <Pressable
-            style={[styles.pill, from === tomorrow && to === tomorrow && styles.pillActive]}
+            style={[styles.pill, styles.dateOption, from === tomorrow && to === tomorrow && styles.pillActive]}
             onPress={() => chooseQuickDate(tomorrow)}
             accessibilityRole="button"
             accessibilityState={{ selected: from === tomorrow && to === tomorrow }}
           >
             <Text style={[styles.pillText, from === tomorrow && to === tomorrow && styles.pillActiveText]}>Tomorrow</Text>
           </Pressable>
-          <Pressable style={styles.pill} onPress={() => { setSelectingEndDate(false); setPickingDates(true); }} accessibilityRole="button">
-            <Icon name="calendar-outline" size={17} />
-            <Text style={styles.pillText}>Dates</Text>
+          <Pressable
+            style={[styles.pill, styles.dateOption, isCustomDateRange && styles.pillActive]}
+            onPress={() => { setSelectingEndDate(false); setPickingDates(true); }}
+            accessibilityRole="button"
+            accessibilityState={{ selected: isCustomDateRange }}
+          >
+            <Icon name="calendar-outline" size={17} color={isCustomDateRange ? '#FFFFFF' : colors.text} />
+            <Text style={[styles.pillText, isCustomDateRange && styles.pillActiveText]}>Dates</Text>
           </Pressable>
-        </ScrollView>
+        </View>
       </View>
 
       <View style={styles.distancePanel}>
@@ -1316,9 +1341,15 @@ const styles = StyleSheet.create({
   acceptedMessage: { color: colors.muted, fontSize: 12 },
   acceptedAction: { color: colors.primary, fontSize: 12, fontWeight: '800' },
   avatarButton: { width: 52, height: 52, alignItems: 'center', justifyContent: 'center', borderRadius: 26, backgroundColor: colors.surfaceMuted },
-  topFilters: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 15 },
-  datePillsScroll: { flex: 1, minWidth: 0 },
-  datePills: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingRight: 8 },
+  filterGroup: { marginBottom: 14 },
+  filterGroupLabel: { color: colors.muted, fontSize: 13, fontWeight: '700', marginBottom: 8 },
+  serviceOptions: { flexDirection: 'row', gap: 8 },
+  serviceOption: { flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 12, borderRadius: 23, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  serviceOptionSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
+  serviceOptionText: { color: colors.text, fontSize: 13, fontWeight: '700' },
+  serviceOptionTextSelected: { color: '#FFFFFF' },
+  dateOptions: { flexDirection: 'row', gap: 8 },
+  dateOption: { flex: 1, paddingHorizontal: 8 },
   distancePanel: { padding: 16, marginBottom: 15, borderRadius: 22, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
   distancePanelHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 12 },
   distancePanelTitle: { color: colors.text, fontSize: 15, fontWeight: '800' },

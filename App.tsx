@@ -4,6 +4,7 @@ import { StatusBar } from 'expo-status-bar';
 import Constants from 'expo-constants';
 import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
+import * as Location from 'expo-location';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -25,6 +26,8 @@ import ProfileScreen from './components/ProfileScreen';
 import RateWorkerFlowScreen from './components/RateWorkerFlowScreen';
 import ReviewsScreen from './components/ReviewsScreen';
 import OnboardingScreen from './components/OnboardingScreen';
+import TractorDriverHomeScreen from './components/TractorDriverHomeScreen';
+import TractorJobFlowScreen from './components/TractorJobFlowScreen';
 import MakeGroupScreen from './components/MakeGroupScreen';
 import FullScreenLoader from './components/FullScreenLoader';
 import HelpSupportScreen from './components/HelpSupportScreen';
@@ -34,7 +37,7 @@ import type { ReportTarget } from './components/supportTypes';
 import BrandLogo from './components/BrandLogo';
 import Text from './components/AppText';
 import AppTextInput from './components/AppTextInput';
-import { fetchProfile, FarmLocation, UserProfile } from './api/profile';
+import { fetchProfile, FarmLocation, updateProfile, updateTractorLocation, UserProfile } from './api/profile';
 import { API_URL } from './api/requests';
 import { fetchFarmerAlerts, type FarmerAlert } from './api/workers';
 import { registerExpoPushToken, unregisterExpoPushToken } from './api/push-notifications';
@@ -46,6 +49,10 @@ type StoredSession = { userId: string; phone: string; expiresAt: number };
 function normalizePhoneInput(value: string): string {
   const digits = value.replace(/\D/g, '');
   return (digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits).slice(0, 10);
+}
+
+function generateDevelopmentOtp(): string {
+  return String(Math.floor(100000 + Math.random() * 900000));
 }
 
 const SESSION_STORAGE_KEY = 'farmhands.session';
@@ -95,11 +102,16 @@ export default function App() {
   const [profileLoadAttempt, setProfileLoadAttempt] = useState(0);
   const [profileOpen, setProfileOpen] = useState(false);
   const [labourRequestsOpen, setLabourRequestsOpen] = useState(false);
+  const [tractorBookingsOpen, setTractorBookingsOpen] = useState(false);
+  const [tractorBookingFocusId, setTractorBookingFocusId] = useState<string | null>(null);
   const [labourGroupOpen, setLabourGroupOpen] = useState(false);
   const [labourHomeScreen, setLabourHomeScreen] = useState<'home' | 'profile'>('home');
+  const [tractorDriverInitialScreen, setTractorDriverInitialScreen] = useState<'home' | 'profile'>('home');
+  const [tractorOfferFocusKey, setTractorOfferFocusKey] = useState(0);
   const [labourReviewsOpen, setLabourReviewsOpen] = useState(false);
   const [supportScreen, setSupportScreen] = useState<'help' | 'report' | null>(null);
   const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
+  const [tractorFlowOpen, setTractorFlowOpen] = useState(false);
   const [reportTarget, setReportTarget] = useState<ReportTarget>({ userId: null, name: 'Farmhands support', role: 'farmer' });
   const [pendingPushData, setPendingPushData] = useState<Record<string, unknown> | null>(null);
   const [authError, setAuthError] = useState('');
@@ -112,6 +124,56 @@ export default function App() {
   const isFullScreenFlow = Boolean(ratingTarget) || accountSettingsOpen || isNewWorkerSearch || isBookingsScreen
     || supportScreen !== null
     || ((networkTab === 'alerts' || networkTab === 'workers' || networkTab === 'reviews') && !profileOpen);
+
+  useEffect(() => {
+    if (!profile?.tractorOnline || !profile.tractorServiceMode) return;
+    let active = true;
+    let publishing = false;
+    let subscription: Location.LocationSubscription | null = null;
+    const publishCurrentLocation = async () => {
+      if (!active || publishing || AppState.currentState !== 'active') return;
+      publishing = true;
+      try {
+        const permission = await Location.getForegroundPermissionsAsync();
+        if (!permission.granted || !active) return;
+        const position = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+        if (active) {
+          await updateTractorLocation(profile.id, position.coords.latitude, position.coords.longitude);
+        }
+      } catch (locationError: unknown) {
+        if (__DEV__) console.warn('[Farmhands] Could not publish the current tractor location.', locationError);
+      } finally {
+        publishing = false;
+      }
+    };
+    void publishCurrentLocation();
+    const refreshInterval = setInterval(() => { void publishCurrentLocation(); }, 30000);
+    void Location.watchPositionAsync({
+      accuracy: Location.Accuracy.Balanced,
+      timeInterval: 10000,
+      distanceInterval: 20,
+    }, (position) => {
+      if (!active || AppState.currentState !== 'active') return;
+      void updateTractorLocation(profile.id, position.coords.latitude, position.coords.longitude)
+        .catch((locationError: unknown) => {
+          if (__DEV__) console.warn('[Farmhands] Could not update tractor location.', locationError);
+        });
+    }).then((watcher) => {
+      if (active) subscription = watcher;
+      else watcher.remove();
+    }).catch((locationError: unknown) => {
+      if (__DEV__) console.warn('[Farmhands] Tractor location tracking could not start.', locationError);
+    });
+    const appStateSubscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void publishCurrentLocation();
+    });
+    return () => {
+      active = false;
+      clearInterval(refreshInterval);
+      appStateSubscription.remove();
+      subscription?.remove();
+    };
+  }, [profile?.id, profile?.tractorOnline, profile?.tractorServiceMode]);
 
   function navigateNetworkTab(nextTab: NetworkTab, rememberCurrent = true) {
     if (nextTab === networkTab) return;
@@ -126,6 +188,32 @@ export default function App() {
   function resetNetworkTab(nextTab: NetworkTab) {
     networkHistory.current = [];
     setNetworkTab(nextTab);
+  }
+
+  function openTractorRequests() {
+    setTractorDriverInitialScreen('home');
+    setTractorBookingsOpen(false);
+    setLabourRequestsOpen(true);
+  }
+
+  function openTractorBookings(requestId?: string) {
+    setTractorBookingFocusId(requestId ?? null);
+    setTractorDriverInitialScreen('home');
+    setLabourRequestsOpen(false);
+    setTractorBookingsOpen(true);
+  }
+
+  function openTractorProfile() {
+    setLabourRequestsOpen(false);
+    setTractorBookingsOpen(false);
+    setTractorDriverInitialScreen('profile');
+  }
+
+  function closeTractorList() {
+    setLabourRequestsOpen(false);
+    setTractorBookingsOpen(false);
+    setTractorBookingFocusId(null);
+    setTractorDriverInitialScreen('home');
   }
 
   function openFarmerProfile() {
@@ -154,7 +242,19 @@ export default function App() {
     }
     setPendingPushData(null);
     if (profile.roles.includes('labour')) {
-      if (type === 'request_created' || type === 'booking_cancelled' || type === 'booking_message') {
+      if (type === 'request_created' && profile.tractorServiceMode) {
+        setLabourRequestsOpen(false);
+        setTractorBookingsOpen(false);
+        setSupportScreen(null);
+        setTractorDriverInitialScreen('home');
+        setTractorOfferFocusKey((key) => key + 1);
+        return;
+      }
+      if (type === 'booking_progress') {
+        setTractorBookingsOpen(true);
+        setLabourRequestsOpen(false);
+      } else if (type === 'request_created' || type === 'booking_cancelled' || type === 'booking_message') {
+        setTractorBookingsOpen(false);
         setLabourReviewsOpen(false);
         setLabourGroupOpen(false);
         setLabourHomeScreen('home');
@@ -162,7 +262,7 @@ export default function App() {
       }
       return;
     }
-    if (type === 'request_accepted' || type === 'booking_message') {
+    if (type === 'request_accepted' || type === 'booking_message' || type === 'booking_progress') {
       setInitialBookingBucket('upcoming');
       setProfileOpen(false);
       resetNetworkTab('bookings');
@@ -288,6 +388,13 @@ export default function App() {
           importance: Notifications.AndroidImportance.MAX,
           vibrationPattern: [0, 250, 250, 250],
           lightColor: '#1B52BC',
+        });
+        await Notifications.setNotificationChannelAsync('tractor-offers', {
+          name: 'Tractor offers',
+          importance: Notifications.AndroidImportance.MAX,
+          vibrationPattern: [0, 500, 250, 500, 250, 750],
+          lightColor: '#1B52BC',
+          sound: 'default',
         });
       }
 
@@ -418,6 +525,14 @@ export default function App() {
       const response = await fetch(`${API_URL}/auth/request-otp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: normalizedPhone }) });
       if (!response.ok) throw new Error('Unable to send OTP');
       setOtpRequested(true);
+      if (__DEV__) {
+        // Development has no SMS provider yet. Keep this branch compile-time
+        // limited to development so a generated code is never exposed in a
+        // production build.
+        setOtp(generateDevelopmentOtp());
+      } else {
+        setOtp('');
+      }
     } catch {
       setAuthError('Could not reach the server. Start the backend and try again.');
     } finally {
@@ -456,6 +571,16 @@ export default function App() {
   }
 
   async function signOut() {
+    // Do not leave a tractor advertised as online after an explicit logout.
+    // The location freshness window is only a crash/network safety net.
+    if (profile?.tractorOnline) {
+      try {
+        const savedProfile = await updateProfile(profile.id, { tractorOnline: false });
+        setProfile(savedProfile);
+      } catch (error: unknown) {
+        if (__DEV__) console.warn('[Farmhands] Could not mark tractor offline during sign out.', error);
+      }
+    }
     await AsyncStorage.removeItem(SESSION_STORAGE_KEY);
     setUserId(null);
     setUserPhone(null);
@@ -467,6 +592,8 @@ export default function App() {
     resetNetworkTab('find');
     setInitialWorkerDates(null);
     setLabourRequestsOpen(false);
+    setTractorBookingsOpen(false);
+    setTractorDriverInitialScreen('home');
     setLabourGroupOpen(false);
     setLabourHomeScreen('home');
     setLabourReviewsOpen(false);
@@ -528,7 +655,36 @@ export default function App() {
         profile={profile}
         onProfileChange={setProfile}
         onBack={() => { void signOut(); }}
-      /> : accountSettingsOpen && userId ? <AccountSettingsScreen userId={userId} onBack={() => setAccountSettingsOpen(false)} onDeleted={signOut} /> : profile?.roles.includes('labour') && userId ? supportScreen === 'help' ? <HelpSupportScreen onBack={closeSupport} /> : supportScreen === 'report' ? <ReportBlockScreen reporterId={userId} target={reportTarget} onBack={closeSupport} /> : labourGroupOpen ? <MakeGroupScreen
+      /> : accountSettingsOpen && userId ? <AccountSettingsScreen userId={userId} onBack={() => setAccountSettingsOpen(false)} onDeleted={signOut}             /> : profile?.roles.includes('labour') && profile.tractorServiceMode ? supportScreen === 'help' ? <HelpSupportScreen onBack={closeSupport} /> : supportScreen === 'report' && userId ? <ReportBlockScreen reporterId={userId} target={reportTarget} onBack={closeSupport} /> : tractorBookingsOpen && userId ? <LabourRequestsScreen
+        key={`tractor-bookings-${userId}`}
+        workerId={userId}
+        initialRequestId={tractorBookingFocusId ?? undefined}
+        bookingsMode
+        showTractorTabs
+        onBackToHome={closeTractorList}
+        onOpenBookings={openTractorBookings}
+        onOpenRequests={openTractorRequests}
+        onOpenProfile={openTractorProfile}
+        onReportUser={(target) => openReport(target)}
+      /> : labourRequestsOpen && userId ? <LabourRequestsScreen
+        key={`tractor-requests-${userId}`}
+        workerId={userId}
+        showTractorTabs
+        onBackToHome={closeTractorList}
+        onOpenBookings={openTractorBookings}
+        onOpenRequests={openTractorRequests}
+        onOpenProfile={openTractorProfile}
+        onReportUser={(target) => openReport(target)}
+      /> : <TractorDriverHomeScreen
+        key={`tractor-home-${userId}-${tractorOfferFocusKey}`}
+        profile={profile}
+        initialScreen={tractorDriverInitialScreen}
+        onProfileChange={setProfile}
+        onOpenBookings={openTractorBookings}
+        onOpenRequests={openTractorRequests}
+        onOpenHelpSupport={() => setSupportScreen('help')}
+        onSignOut={() => { void signOut(); }}
+      /> : profile?.roles.includes('labour') && userId ? supportScreen === 'help' ? <HelpSupportScreen onBack={closeSupport} /> : supportScreen === 'report' ? <ReportBlockScreen reporterId={userId} target={reportTarget} onBack={closeSupport} /> : labourGroupOpen ? <MakeGroupScreen
         key={`group-${userId}`}
         leaderId={userId}
         leaderName={`${profile.firstName} ${profile.lastName}`.trim()}
@@ -548,6 +704,7 @@ export default function App() {
         userId={userId}
         profile={profile}
         initialScreen={labourHomeScreen}
+        onBack={() => { void signOut(); }}
         onProfileChange={setProfile}
         onOpenRequests={() => { setLabourHomeScreen('home'); setLabourRequestsOpen(true); }}
         onOpenGroup={() => setLabourGroupOpen(true)}
@@ -579,7 +736,13 @@ export default function App() {
         {supportScreen === 'help' && <HelpSupportScreen onBack={closeSupport} />}
         {supportScreen === 'report' && userId && <ReportBlockScreen reporterId={userId} target={reportTarget} onBack={closeSupport} />}
         {supportScreen === null && accountSettingsOpen && userId && <AccountSettingsScreen userId={userId} onBack={() => setAccountSettingsOpen(false)} onDeleted={signOut} />}
-        {supportScreen === null && ratingTarget && userId ? <RateWorkerFlowScreen
+        {supportScreen === null && tractorFlowOpen && userId ? <TractorJobFlowScreen
+          farmerId={userId}
+          farms={profile?.farms ?? []}
+          homeLocation={{ address: profile?.homeAddress ?? '', latitude: profile?.homeLatitude ?? null, longitude: profile?.homeLongitude ?? null }}
+          onBack={() => setTractorFlowOpen(false)}
+          onOpenBookings={() => { setTractorFlowOpen(false); setInitialBookingBucket('pending'); resetNetworkTab('bookings'); }}
+        /> : supportScreen === null && ratingTarget && userId ? <RateWorkerFlowScreen
           requestId={ratingTarget.requestId}
           workerId={ratingTarget.workerId}
           farmerId={userId}
@@ -625,6 +788,7 @@ export default function App() {
               navigateNetworkTab('bookings');
             }}
             onOpenAlerts={() => navigateNetworkTab('alerts')}
+            onOpenTractorFlow={() => setTractorFlowOpen(true)}
             latestAlert={latestFarmerAlert}
             initialSearchDates={initialWorkerDates}
           />}

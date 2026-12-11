@@ -1,6 +1,10 @@
-import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsDateString, IsInt, IsNotEmpty, IsOptional, IsPositive, IsString, IsUrl, IsUUID, Max, MaxLength, Min } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsDateString, IsIn, IsInt, IsNotEmpty, IsOptional, IsPositive, IsString, IsUrl, IsUUID, Max, MaxLength, Min } from 'class-validator';
 
 export class CreateRequestDto {
+  @IsOptional()
+  @IsIn(['labour', 'tractor'])
+  serviceType?: 'labour' | 'tractor';
+
   @IsString()
   @IsNotEmpty()
   @MaxLength(160)
@@ -31,6 +35,16 @@ export class CreateRequestDto {
 
   @IsDateString()
   endDate!: string;
+
+  @IsOptional()
+  @IsDateString()
+  startAt?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(12)
+  durationHours?: number;
 
   @IsInt()
   @Min(1)
