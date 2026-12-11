@@ -1,5 +1,5 @@
 import type { ComponentProps } from 'react';
-import { StyleSheet, Text as NativeText } from 'react-native';
+import { StyleSheet, Text as NativeText, useWindowDimensions } from 'react-native';
 import type { TextStyle } from 'react-native';
 
 const fontByWeight = {
@@ -18,7 +18,13 @@ export function appFontFamily(fontWeight: TextStyle['fontWeight'] | undefined): 
 }
 
 export default function AppText(props: ComponentProps<typeof NativeText>) {
-  const fontWeight = StyleSheet.flatten(props.style)?.fontWeight;
+  const { width } = useWindowDimensions();
+  const flattenedStyle = StyleSheet.flatten(props.style);
+  const fontWeight = flattenedStyle?.fontWeight;
+  const fontSize = flattenedStyle?.fontSize;
+  const responsiveFontSize = typeof fontSize === 'number' && width < 360
+    ? Math.max(11, Math.round(fontSize * 0.9))
+    : fontSize;
 
-  return <NativeText {...props} style={[props.style, { fontFamily: appFontFamily(fontWeight) }]} />;
+  return <NativeText {...props} style={[props.style, { fontFamily: appFontFamily(fontWeight), ...(responsiveFontSize ? { fontSize: responsiveFontSize } : {}) }]} />;
 }

@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Text from './AppText';
-import AppTextInput from './AppTextInput';
 import {
   cancelRequest,
   createRequest,
@@ -16,6 +15,7 @@ import type { FarmLocation } from '../api/profile';
 import { colors } from '../theme';
 import { tractorBookingConfig } from '../api/tractor-booking-config';
 import TractorDriverSearchMap from './TractorDriverSearchMap';
+import { PrimaryButton as SharedPrimaryButton, ScreenContainer, ScreenHeader, TextField } from './ui';
 
 type Props = {
   farmerId: string;
@@ -386,9 +386,9 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
   </Screen>;
 }
 
-function Screen({ onBack, title, subtitle, children }: { onBack: () => void; title: string; subtitle: string; children: ReactNode }) { return <View style={styles.page}><ScrollView contentContainerStyle={styles.content}><Pressable style={styles.backButton} onPress={onBack} accessibilityRole="button"><Ionicons name="chevron-back" size={22} color={colors.primary} /><Text style={styles.backText}>Back</Text></Pressable><Text style={styles.title}>{title}</Text><Text style={styles.subtitle}>{subtitle}</Text>{children}</ScrollView></View>; }
-function ModeButton({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) { return <Pressable style={[styles.modeButton, selected && styles.modeButtonSelected]} onPress={onPress}><Text style={[styles.modeButtonText, selected && styles.modeButtonTextSelected]}>{label}</Text></Pressable>; }
-function TextInput({ value, onChange, placeholder, keyboardType = 'default' }: { value: string; onChange: (value: string) => void; placeholder: string; keyboardType?: 'default' | 'number-pad' }) { return <AppTextInput value={value} onChangeText={onChange} placeholder={placeholder} keyboardType={keyboardType} placeholderTextColor={colors.muted} style={styles.textInput} />; }
+function Screen({ onBack, title, subtitle, children }: { onBack: () => void; title: string; subtitle: string; children: ReactNode }) { return <View style={styles.page}><ScreenContainer><ScreenHeader onBack={onBack} title={title} subtitle={subtitle} />{children}</ScreenContainer></View>; }
+function ModeButton({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) { return <Pressable style={[styles.modeButton, selected && styles.modeButtonSelected]} onPress={onPress} accessibilityRole="button" accessibilityState={{ selected }}><Text style={[styles.modeButtonText, selected && styles.modeButtonTextSelected]}>{label}</Text></Pressable>; }
+function TextInput({ value, onChange, placeholder, keyboardType = 'default' }: { value: string; onChange: (value: string) => void; placeholder: string; keyboardType?: 'default' | 'number-pad' }) { return <TextField value={value} onChangeText={onChange} placeholder={placeholder} keyboardType={keyboardType} />; }
 function DropdownField({ label, value, options, onSelect, open, onToggle }: { label: string; value: string; options: Array<{ label: string; value: string }>; onSelect: (value: string) => void; open: boolean; onToggle: () => void }) {
   return <View style={styles.dropdownWrap}>
     <Text style={styles.dropdownLabel}>{label}</Text>
@@ -398,7 +398,7 @@ function DropdownField({ label, value, options, onSelect, open, onToggle }: { la
     {open && <View style={styles.dropdownOptions}>{options.map((option) => <Pressable key={option.value} style={styles.dropdownOption} onPress={() => onSelect(option.value)} accessibilityRole="button"><Text style={styles.dropdownOptionText}>{option.label}</Text></Pressable>)}</View>}
   </View>;
 }
-function PrimaryButton({ label, onPress, loading, disabled = false }: { label: string; onPress: () => void; loading?: boolean; disabled?: boolean }) { return <Pressable style={[styles.primaryButton, (loading || disabled) && styles.disabled]} onPress={onPress} disabled={loading || disabled}>{loading ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>{label}</Text>}</Pressable>; }
+function PrimaryButton({ label, onPress, loading, disabled = false }: { label: string; onPress: () => void; loading?: boolean; disabled?: boolean }) { return <SharedPrimaryButton label={label} onPress={onPress} loading={loading} disabled={disabled} />; }
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: 'transparent' },

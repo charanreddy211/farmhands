@@ -11,6 +11,7 @@ import { fetchWorkerRequests, respondToRequest, type RequestDeclineReason, type 
 import { fetchLabourGroup } from '../api/groups';
 import { colors } from '../theme';
 import LogoutConfirmModal from './LogoutConfirmModal';
+import { PrimaryButton as SharedPrimaryButton } from './ui';
 
 type Screen = 'home' | 'skills' | 'availability' | 'profile';
 type Props = {
@@ -1109,10 +1110,7 @@ function MonthButton({ label, icon, onPress }: { label: string; icon: keyof type
 }
 
 function PrimaryButton({ label, onPress, disabled }: { label: string; onPress: () => void; disabled: boolean }) {
-  return <Pressable style={[styles.primaryButton, disabled && styles.buttonDisabled]} onPress={onPress} disabled={disabled} accessibilityRole="button">
-    {disabled && <ActivityIndicator color="#FFFFFF" />}
-    <Text style={styles.primaryButtonText}>{label}</Text>
-  </Pressable>;
+  return <SharedPrimaryButton label={label} onPress={onPress} disabled={disabled} loading={disabled} />;
 }
 
 function TabButton({ label, icon, selected, badgeCount = 0, onPress }: { label: string; icon: keyof typeof Ionicons.glyphMap; selected: boolean; badgeCount?: number; onPress: () => void }) {

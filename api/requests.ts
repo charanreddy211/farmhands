@@ -1,4 +1,4 @@
-import { readResponse as readApiResponse } from './http';
+import { fetchWithTimeout, readResponse as readApiResponse } from './http';
 import { API_URL } from './config';
 
 export { API_URL };
@@ -137,7 +137,7 @@ if (process.env.NODE_ENV !== 'production') {
 }
 
 export async function fetchWorkerRequests(workerId: string, bucket: WorkerRequestBucket): Promise<WorkerRequest[]> {
-  const response = await fetch(
+  const response = await fetchWithTimeout(
     `${API_URL}/requests/worker/${encodeURIComponent(workerId)}?bucket=${bucket}`,
   );
   return readApiResponse<WorkerRequest[]>(response, 'Could not load work requests. Please try again.');
@@ -158,7 +158,7 @@ export async function respondToRequest(
 }
 
 export async function fetchBookings(userId: string, role: 'farmer' | 'labour', bucket: BookingBucket): Promise<BookingListItem[]> {
-  const response = await fetch(
+  const response = await fetchWithTimeout(
     `${API_URL}/requests/bookings/${encodeURIComponent(userId)}?role=${role}&bucket=${bucket}`,
   );
   const bookings = await readApiResponse<BookingListItem[]>(response, 'Could not load bookings. Please try again.');
@@ -169,7 +169,7 @@ export async function fetchBookings(userId: string, role: 'farmer' | 'labour', b
 }
 
 export async function fetchBookingDetails(requestId: string, workerId: string, userId: string): Promise<BookingDetails> {
-  const response = await fetch(
+  const response = await fetchWithTimeout(
     `${API_URL}/requests/bookings/${encodeURIComponent(requestId)}/${encodeURIComponent(workerId)}?userId=${encodeURIComponent(userId)}`,
   );
   return readApiResponse<BookingDetails>(response, 'Could not load booking details. Please try again.');

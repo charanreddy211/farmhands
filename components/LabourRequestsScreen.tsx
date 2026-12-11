@@ -26,6 +26,7 @@ import { colors } from '../theme';
 import BookingChat from './BookingChat';
 import TractorLiveLocationCard from './TractorLiveLocationCard';
 import type { ReportTarget } from './supportTypes';
+import { PrimaryButton as SharedPrimaryButton, SecondaryButton as SharedSecondaryButton } from './ui';
 
 type Props = {
   workerId: string;
@@ -758,16 +759,11 @@ function SummaryValue({ label, value, last = false }: { label: string; value: st
 }
 
 function PrimaryButton({ label, onPress, disabled }: { label: string; onPress: () => void; disabled: boolean }) {
-  return <Pressable style={[styles.primaryButton, disabled && styles.buttonDisabled]} onPress={onPress} disabled={disabled} accessibilityRole="button">
-    {disabled && <ActivityIndicator color="#FFFFFF" />}
-    <Text style={styles.primaryButtonText}>{label}</Text>
-  </Pressable>;
+  return <SharedPrimaryButton label={label} onPress={onPress} disabled={disabled} loading={disabled} />;
 }
 
 function SecondaryButton({ label, onPress, disabled }: { label: string; onPress: () => void; disabled: boolean }) {
-  return <Pressable style={[styles.secondaryButton, disabled && styles.buttonDisabled]} onPress={onPress} disabled={disabled} accessibilityRole="button">
-    <Text style={styles.secondaryButtonText}>{label}</Text>
-  </Pressable>;
+  return <SharedSecondaryButton label={label} onPress={onPress} disabled={disabled} />;
 }
 
 const styles = StyleSheet.create({

@@ -283,6 +283,7 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
         ? `${input.title} · ₹${input.payPerDay.toLocaleString('en-IN')} total`
         : `${input.title} - ${input.peopleNeeded} worker${input.peopleNeeded === 1 ? '' : 's'} needed`,
       data: { type: 'request_created', requestId: request.id },
+      priority: 'high',
       ...(serviceType === 'tractor' ? { channelId: 'tractor-offers' } : {}),
     });
     return request;
@@ -604,6 +605,7 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
         title: 'New tractor offer',
         body: `${worker.firstName} ${worker.lastName} passed on "${result.requestTitle}". You have 60 seconds to respond.`.trim(),
         data: { type: 'request_created', requestId },
+        priority: 'high',
         channelId: 'tractor-offers',
       });
     }

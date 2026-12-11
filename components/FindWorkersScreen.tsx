@@ -11,6 +11,7 @@ import WorkRequestForm from './WorkRequestForm';
 import { autocompletePlaces, fetchPlaceDetails, PlaceDetails } from '../api/places';
 import { fetchWorkers, saveWorkerSearchAlert, FarmerAlert, WorkerProfile, WorkerSearchParams, WorkerSearchResponse } from '../api/workers';
 import { colors } from '../theme';
+import { PrimaryButton as SharedPrimaryButton } from './ui';
 
 type Props = {
   farmerId: string;
@@ -1277,10 +1278,7 @@ function Pill({ label, onPress }: { label: string; onPress: () => void }) {
 }
 
 function PrimaryButton({ label, onPress, disabled }: { label: string; onPress: () => void; disabled: boolean }) {
-  return <Pressable style={[styles.primaryButton, disabled && styles.buttonDisabled]} onPress={onPress} disabled={disabled} accessibilityRole="button">
-    {disabled && <ActivityIndicator color="#FFFFFF" />}
-    <Text style={styles.primaryButtonText}>{label}</Text>
-  </Pressable>;
+  return <SharedPrimaryButton label={label} onPress={onPress} disabled={disabled} loading={disabled} />;
 }
 
 function FilterSection({ title, children }: { title: string; children: React.ReactNode }) {
