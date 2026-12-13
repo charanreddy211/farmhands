@@ -104,6 +104,7 @@ export default function App() {
   const [profileLoadAttempt, setProfileLoadAttempt] = useState(0);
   const [profileOpen, setProfileOpen] = useState(false);
   const [labourRequestsOpen, setLabourRequestsOpen] = useState(false);
+  const [labourBookingsOpen, setLabourBookingsOpen] = useState(false);
   const [tractorBookingsOpen, setTractorBookingsOpen] = useState(false);
   const [tractorBookingFocusId, setTractorBookingFocusId] = useState<string | null>(null);
   const [labourGroupOpen, setLabourGroupOpen] = useState(false);
@@ -198,10 +199,29 @@ export default function App() {
     setLabourRequestsOpen(true);
   }
 
+  function openLabourRequests() {
+    setLabourBookingsOpen(false);
+    setLabourRequestsOpen(true);
+    setLabourHomeScreen('home');
+  }
+
+  function openLabourBookings() {
+    setLabourRequestsOpen(false);
+    setLabourBookingsOpen(true);
+    setLabourHomeScreen('home');
+  }
+
+  function closeLabourList() {
+    setLabourRequestsOpen(false);
+    setLabourBookingsOpen(false);
+    setLabourHomeScreen('home');
+  }
+
   function openTractorBookings(requestId?: string) {
     setTractorBookingFocusId(requestId ?? null);
     setTractorDriverInitialScreen('home');
     setLabourRequestsOpen(false);
+    setLabourBookingsOpen(false);
     setTractorBookingsOpen(true);
   }
 
@@ -594,6 +614,7 @@ export default function App() {
     resetNetworkTab('find');
     setInitialWorkerDates(null);
     setLabourRequestsOpen(false);
+    setLabourBookingsOpen(false);
     setTractorBookingsOpen(false);
     setTractorDriverInitialScreen('home');
     setLabourGroupOpen(false);
@@ -610,11 +631,10 @@ export default function App() {
 
   return (
     <SafeAreaView style={styles.safe}>
-      <StatusBar style="dark" backgroundColor="#FFFFFF" translucent={false} />
+      <StatusBar style="dark" backgroundColor={colors.surface} translucent={false} />
       <LinearGradient
         {...screenBackgroundGradient}
-        style={StyleSheet.absoluteFill}
-        pointerEvents="none"
+        style={[StyleSheet.absoluteFill, { pointerEvents: 'none' }]}
       />
       {!authReady ? <FullScreenLoader
         title="Restoring your sign-in…"
@@ -662,7 +682,7 @@ export default function App() {
         workerId={userId}
         initialRequestId={tractorBookingFocusId ?? undefined}
         bookingsMode
-        showTractorTabs
+        showBookingTabs
         onBackToHome={closeTractorList}
         onOpenBookings={openTractorBookings}
         onOpenRequests={openTractorRequests}
@@ -671,7 +691,7 @@ export default function App() {
       /> : labourRequestsOpen && userId ? <LabourRequestsScreen
         key={`tractor-requests-${userId}`}
         workerId={userId}
-        showTractorTabs
+        showBookingTabs
         onBackToHome={closeTractorList}
         onOpenBookings={openTractorBookings}
         onOpenRequests={openTractorRequests}
@@ -695,11 +715,24 @@ export default function App() {
         userId={userId}
         role="labour"
         onBack={() => setLabourReviewsOpen(false)}
+      /> : labourBookingsOpen ? <LabourRequestsScreen
+        key={`bookings-${userId}`}
+        workerId={userId}
+        bookingsMode
+        showBookingTabs
+        onBackToHome={closeLabourList}
+        onOpenBookings={openLabourBookings}
+        onOpenRequests={openLabourRequests}
+        onOpenProfile={() => { closeLabourList(); setLabourHomeScreen('profile'); }}
+        onReportUser={(target) => openReport(target)}
       /> : labourRequestsOpen ? <LabourRequestsScreen
         key={`requests-${userId}`}
         workerId={userId}
-        onBackToHome={() => { setLabourRequestsOpen(false); setLabourHomeScreen('home'); }}
-        onOpenProfile={() => { setLabourRequestsOpen(false); setLabourHomeScreen('profile'); }}
+        showBookingTabs
+        onBackToHome={closeLabourList}
+        onOpenBookings={openLabourBookings}
+        onOpenRequests={openLabourRequests}
+        onOpenProfile={() => { closeLabourList(); setLabourHomeScreen('profile'); }}
         onReportUser={(target) => openReport(target)}
       /> : <LabourExperienceScreen
         key={`${userId}-${labourHomeScreen}`}
@@ -708,7 +741,8 @@ export default function App() {
         initialScreen={labourHomeScreen}
         onBack={() => { void signOut(); }}
         onProfileChange={setProfile}
-        onOpenRequests={() => { setLabourHomeScreen('home'); setLabourRequestsOpen(true); }}
+        onOpenRequests={openLabourRequests}
+        onOpenBookings={openLabourBookings}
         onOpenGroup={() => setLabourGroupOpen(true)}
         onOpenReviews={() => { setLabourHomeScreen('profile'); setLabourReviewsOpen(true); }}
         onOpenHelpSupport={() => setSupportScreen('help')}
@@ -846,27 +880,27 @@ const authStyles = StyleSheet.create({
   authScroll: { flex: 1, backgroundColor: 'transparent' },
   restoringSession: { flex: 1, backgroundColor: 'transparent', alignItems: 'center', justifyContent: 'center', gap: 10 },
   restoringText: { color: '#64748B', fontSize: 14, fontWeight: '600' },
-  authScreen: { width: '100%', maxWidth: 760, alignSelf: 'center', flexGrow: 1, paddingHorizontal: 24, paddingTop: 28, paddingBottom: 24 },
-  authHeader: { minHeight: 52, justifyContent: 'center', marginBottom: 78 },
-  authCopy: { marginBottom: 30 },
-  authHeading: { color: '#0F172A', fontSize: 38, lineHeight: 47, fontWeight: '800', letterSpacing: -1 },
-  authAccent: { color: '#3477F6' },
-  authSubheading: { color: '#64748B', fontSize: 17, lineHeight: 25, marginTop: 8 },
-  authLink: { color: '#0F172A', fontWeight: '700' },
+  authScreen: { width: '100%', maxWidth: 560, alignSelf: 'center', flexGrow: 1, paddingHorizontal: 20, paddingTop: 24, paddingBottom: 20 },
+  authHeader: { minHeight: 48, justifyContent: 'center', marginBottom: 56 },
+  authCopy: { marginBottom: 24 },
+  authHeading: { color: colors.text, fontSize: 34, lineHeight: 42, fontWeight: '800', letterSpacing: -0.8 },
+  authAccent: { color: colors.primary },
+  authSubheading: { color: colors.muted, fontSize: 16, lineHeight: 23, marginTop: 7 },
+  authLink: { color: colors.text, fontWeight: '700' },
   authForm: { backgroundColor: 'transparent' },
-  phoneInputRow: { minHeight: 66, backgroundColor: '#FFFFFF', borderRadius: 32, borderWidth: 1, borderColor: '#E2E8F0', flexDirection: 'row', alignItems: 'center', paddingHorizontal: 18, marginBottom: 18 },
-  countryCode: { color: '#0F172A', fontSize: 17, fontWeight: '700', paddingRight: 15, borderRightWidth: 1, borderRightColor: '#E2E8F0' },
-  phoneInput: { flex: 1, height: 62, paddingHorizontal: 14, color: '#0F172A', fontSize: 18, fontWeight: '600' },
+  phoneInputRow: { minHeight: 56, backgroundColor: colors.surface, borderRadius: 16, borderWidth: 1, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 15, marginBottom: 16 },
+  countryCode: { color: colors.text, fontSize: 16, fontWeight: '700', paddingRight: 13, borderRightWidth: 1, borderRightColor: colors.border },
+  phoneInput: { flex: 1, height: 54, paddingHorizontal: 13, color: colors.text, fontSize: 16, fontWeight: '600' },
   otpRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 7, marginTop: 2 },
-  otpCell: { flex: 1, minWidth: 0, height: 64, textAlign: 'center', color: '#0F172A', fontSize: 24, fontWeight: '800', backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 20 },
-  otpCellFilled: { borderColor: '#2563EB', backgroundColor: '#EFF6FF' },
-  otpCellError: { borderColor: '#B91C1C' },
-  resendRow: { alignSelf: 'flex-start', paddingVertical: 12 },
-  privacy: { flexDirection: 'row', alignItems: 'center', gap: 10, color: '#64748B', fontSize: 14, lineHeight: 21, marginTop: 18 },
-  authError: { color: '#B91C1C', fontSize: 14, lineHeight: 20, marginTop: 8 },
-  authFooter: { marginTop: 'auto', paddingTop: 34 },
-  publishButton: { minHeight: 66, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, backgroundColor: '#2563EB', borderRadius: 34, paddingHorizontal: 18 },
-  publishText: { color: '#FFFFFF', fontSize: 18, fontWeight: '800' },
+  otpCell: { flex: 1, minWidth: 0, height: 56, textAlign: 'center', color: colors.text, fontSize: 22, fontWeight: '800', backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 14 },
+  otpCellFilled: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
+  otpCellError: { borderColor: colors.danger },
+  resendRow: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', paddingVertical: 8 },
+  privacy: { flexDirection: 'row', alignItems: 'center', gap: 10, color: colors.muted, fontSize: 13, lineHeight: 19, marginTop: 16 },
+  authError: { color: colors.danger, fontSize: 14, lineHeight: 20, marginTop: 8 },
+  authFooter: { marginTop: 'auto', paddingTop: 24 },
+  publishButton: { minHeight: 54, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, backgroundColor: colors.primary, borderRadius: 27, paddingHorizontal: 18 },
+  publishText: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
   disabled: { opacity: 0.65 },
 });
 
