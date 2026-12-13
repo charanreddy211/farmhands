@@ -36,6 +36,7 @@ type WorkerSearchInput = {
   serviceType?: 'labour' | 'tractor';
   tractorMode?: 'with_tractor' | 'driver_only' | 'all';
   durationHours?: string;
+  startAt?: string;
 };
 
 const DISTANCE_RANGES_KM = [3, 5, 7, 10, 15, 20] as const;
@@ -695,12 +696,17 @@ export class WorkersService {
     if (serviceType === 'tractor' && (!tractorDurationHours || !Number.isInteger(tractorDurationHours))) {
       throw new BadRequestException('Choose a whole number of tractor booking hours.');
     }
-    const searchStartAt = new Date();
+    const now = new Date();
+    const requestedStartAt = input.startAt ? new Date(input.startAt) : null;
+    if (requestedStartAt && Number.isNaN(requestedStartAt.getTime())) {
+      throw new BadRequestException('Choose a valid tractor start time.');
+    }
+    const searchStartAt = requestedStartAt && requestedStartAt > now ? requestedStartAt : now;
     const searchEndAt = new Date(searchStartAt.getTime() + (tractorDurationHours ?? 0) * 60 * 60 * 1000);
     // Online status is the driver's explicit availability signal. Allow a
     // short reconnect/background gap for the last GPS fix; the app refreshes
     // this value every 30 seconds while online.
-    const tractorLocationFreshness = new Date(searchStartAt.getTime() - TRACTOR_LOCATION_FRESHNESS_MS);
+    const tractorLocationFreshness = new Date(now.getTime() - TRACTOR_LOCATION_FRESHNESS_MS);
     const requestedWorkerIds = serviceType === 'labour' && farmerId && from && to
       ? new Set((await this.recipients.createQueryBuilder('recipient')
         .innerJoin('recipient.request', 'request')

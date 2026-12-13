@@ -166,9 +166,6 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
       if (startAt.getTime() < Date.now() - 15 * 60 * 1000) {
         throw new BadRequestException('Choose a start time that has not passed.');
       }
-      if (startAt.getTime() > Date.now() + 60 * 1000) {
-        throw new BadRequestException('Tractor bookings can only start now.');
-      }
       const endAt = new Date(startAt.getTime() + input.durationHours * 60 * 60 * 1000);
       if (currentFarmDate(startAt) !== input.startDate || currentFarmDate(endAt) !== input.endDate) {
         throw new BadRequestException('The tractor booking dates must match its start time and duration.');
@@ -856,15 +853,11 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
       ? booking.farmer.farms.find((location) => location.id === booking.request.farmLocationId)
       : undefined;
     const now = new Date();
-    const tractorEndAt = booking.request.startAt && booking.request.durationHours
-      ? new Date(booking.request.startAt.getTime() + booking.request.durationHours * 60 * 60 * 1000)
-      : null;
     const trackingActive = booking.request.serviceType === 'tractor'
       && booking.status === 'confirmed'
-      && booking.request.startAt !== null
-      && tractorEndAt !== null
-      && now >= booking.request.startAt
-      && now < tractorEndAt;
+      && booking.tractorProgress !== null
+      && booking.tractorProgress !== 'accepted'
+      && booking.tractorProgress !== 'done';
     const driverLocationIsFresh = booking.worker.tractorLocationUpdatedAt !== null
       && now.getTime() - booking.worker.tractorLocationUpdatedAt.getTime() <= TRACTOR_LOCATION_FRESHNESS_MS;
     const farmLatitude = typeof farm?.latitude === 'number' ? farm.latitude : booking.farmer.homeLatitude;
@@ -899,7 +892,7 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
             updatedAt: booking.worker.tractorLocationUpdatedAt,
           }
           : null,
-        farmLocation: trackingActive
+        farmLocation: booking.status === 'confirmed'
           && typeof farmLatitude === 'number'
           && Number.isFinite(farmLatitude)
           && typeof farmLongitude === 'number'

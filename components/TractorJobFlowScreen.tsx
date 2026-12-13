@@ -26,11 +26,25 @@ type Props = {
 };
 
 type Step = 'details' | 'list' | 'profile' | 'review' | 'sent';
+type DetailStep = 'start' | 'job' | 'offer';
 type TractorMode = 'with_tractor' | 'driver_only' | 'all';
+type BookingTiming = 'now' | 'later';
 type SentRequestStatus = 'waiting' | 'booked' | 'expired' | 'cancelled';
 const WORK_OPTIONS = ['Ploughing', 'Rotavator', 'Harrowing', 'Trailer', 'Sowing', 'Other'];
 
 function dateKey(date: Date): string { return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(date); }
+function addFarmDays(value: string, days: number): string {
+  const date = new Date(`${value}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+function farmDateTime(date: string, time: string): Date { return new Date(`${date}T${time}:00+05:30`); }
+function scheduleDateLabel(value: string): string {
+  const today = dateKey(new Date());
+  if (value === today) return 'Today';
+  if (value === addFarmDays(today, 1)) return 'Tomorrow';
+  return new Date(`${value}T00:00:00Z`).toLocaleDateString('en-IN', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' });
+}
 function initials(name: string): string { return name.trim().charAt(0).toUpperCase() || '?'; }
 function driverRateLabel(worker: WorkerProfile): string {
   return worker.tractorRate && worker.tractorRateType
@@ -40,11 +54,15 @@ function driverRateLabel(worker: WorkerProfile): string {
 
 export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, onBack, onOpenBookings }: Props) {
   const [step, setStep] = useState<Step>('details');
+  const [detailStep, setDetailStep] = useState<DetailStep>('start');
   const [workType, setWorkType] = useState(WORK_OPTIONS[0]);
   const [customWork, setCustomWork] = useState('');
   const [acres, setAcres] = useState(1);
   const [unknownAcres, setUnknownAcres] = useState(false);
   const [durationHours, setDurationHours] = useState<number>(tractorBookingConfig.durationHours[0]);
+  const [bookingTiming, setBookingTiming] = useState<BookingTiming>('now');
+  const [scheduledDate, setScheduledDate] = useState(() => addFarmDays(dateKey(new Date()), 1));
+  const [scheduledTime, setScheduledTime] = useState<string>(tractorBookingConfig.startTimes[1]);
   const [offerChoice, setOfferChoice] = useState(String(tractorBookingConfig.offerAmountsInr[2]));
   const [customOfferAmount, setCustomOfferAmount] = useState('');
   const [openDropdown, setOpenDropdown] = useState<string | null>(null);
@@ -81,8 +99,12 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
       : null;
   const jobName = workType === 'Other' ? customWork.trim() || 'Tractor work' : workType;
   const offerAmount = offerChoice === 'custom' ? Number(customOfferAmount) : Number(offerChoice);
-  const startAt = new Date();
+  const startAt = bookingTiming === 'now' ? new Date() : farmDateTime(scheduledDate, scheduledTime);
   const requestDate = dateKey(startAt);
+  const startLabel = bookingTiming === 'now'
+    ? 'As soon as a driver accepts'
+    : `${scheduleDateLabel(scheduledDate)} at ${scheduledTime}`;
+  const availabilityLabel = bookingTiming === 'now' ? 'AVAILABLE NOW' : 'AVAILABLE AT SELECTED TIME';
   const matchingDrivers = (result?.workers ?? []).filter((worker) => worker.available);
   const selectedDriver = matchingDrivers.find((worker) => worker.id === selectedDriverId) ?? null;
 
@@ -101,6 +123,10 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
       setError('Enter a valid whole-number offer in rupees.');
       return;
     }
+    if (bookingTiming === 'later' && startAt.getTime() < Date.now() + 10 * 60 * 1000) {
+      setError('Choose a future start time at least 10 minutes from now.');
+      return;
+    }
     setLoading(true);
     setError('');
     try {
@@ -116,6 +142,7 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
         serviceType: 'tractor',
         tractorMode: searchMode,
         durationHours,
+          startAt: startAt.toISOString(),
       });
       setResult(next);
       setStep('list');
@@ -145,7 +172,7 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
     setLoading(true);
     setError('');
     try {
-      const requestStartAt = new Date();
+      const requestStartAt = startAt;
       const requestEndAt = new Date(requestStartAt.getTime() + durationHours * 60 * 60 * 1000);
       const requestStartDate = dateKey(requestStartAt);
       const requestEndDate = dateKey(requestEndAt);
@@ -244,34 +271,88 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
     .filter((worker): worker is WorkerProfile => Boolean(worker));
   const firstReviewDriver = reviewDrivers[0] ?? null;
 
-  if (step === 'details') return <Screen onBack={onBack} title="Tractor job" subtitle="ట్రాక్టర్ దేనికి కావాలి?">
-    <Text style={styles.question}>What do you need the <Text style={styles.accent}>tractor</Text> for?</Text>
-    <DropdownField label="TYPE OF WORK" value={workType} options={WORK_OPTIONS.map((value) => ({ label: value, value }))} onSelect={(value) => { setWorkType(value); setOpenDropdown(null); }} open={openDropdown === 'work'} onToggle={() => setOpenDropdown(openDropdown === 'work' ? null : 'work')} />
-    {workType === 'Other' && <TextInput value={customWork} onChange={setCustomWork} placeholder="Tell us the tractor work" />}
-    <Text style={styles.label}>FIELD SIZE</Text>
-    <View style={styles.acresRow}><Pressable style={styles.roundButton} onPress={() => setAcres((value) => Math.max(1, value - 1))}><Text style={styles.roundButtonText}>−</Text></Pressable><Text style={styles.acresValue}>{unknownAcres ? '—' : acres} {unknownAcres ? '' : 'acres'}</Text><Pressable style={styles.roundButton} onPress={() => setAcres((value) => value + 1)}><Text style={styles.roundButtonText}>+</Text></Pressable></View>
-    <Pressable style={styles.switchRow} onPress={() => setUnknownAcres((value) => !value)} accessibilityRole="switch" accessibilityState={{ checked: unknownAcres }}><Text style={styles.cardText}>I do not know the acres</Text><View style={[styles.switch, unknownAcres && styles.switchOn]}><View style={[styles.switchThumb, unknownAcres && styles.switchThumbOn]} /></View></Pressable>
-    <Text style={styles.label}>HOW LONG?</Text>
-    <DropdownField label="WORK DURATION" value={`${durationHours} ${durationHours === 1 ? 'hour' : 'hours'}`} options={tractorBookingConfig.durationHours.map((value) => ({ label: `${value} ${value === 1 ? 'hour' : 'hours'}`, value: String(value) }))} onSelect={(value) => { setDurationHours(Number(value)); setOpenDropdown(null); }} open={openDropdown === 'duration'} onToggle={() => setOpenDropdown(openDropdown === 'duration' ? null : 'duration')} />
-    <Text style={styles.label}>START TIME</Text>
-    <View style={styles.infoRow}><Ionicons name="time-outline" size={18} color={colors.primary} /><Text style={styles.cardText}>As soon as a driver accepts</Text></View>
-    <Text style={styles.label}>YOUR TOTAL OFFER (₹)</Text>
-    <DropdownField label="OFFER FOR THE WHOLE JOB" value={offerChoice === 'custom' ? 'Custom amount' : `₹${Number(offerChoice).toLocaleString('en-IN')}`} options={[...tractorBookingConfig.offerAmountsInr.map((value) => ({ label: `₹${value.toLocaleString('en-IN')}`, value: String(value) })), { label: 'Enter a different amount', value: 'custom' }]} onSelect={(value) => { setOfferChoice(value); setOpenDropdown(null); }} open={openDropdown === 'offer'} onToggle={() => setOpenDropdown(openDropdown === 'offer' ? null : 'offer')} />
-    {offerChoice === 'custom' && <TextInput value={customOfferAmount} onChange={setCustomOfferAmount} placeholder="Enter your total offer in rupees" keyboardType="number-pad" />}
-    <Text style={styles.hintText}>Only nearby drivers who are free for these hours will receive your offer. Preset amounts can be changed in the tractor booking config.</Text>
-    {farms.length > 1
-      ? <DropdownField
-        label="FARM"
-        value={farm?.name || farm?.address || 'Choose a farm'}
-        options={farms.map((location) => ({ label: location.name || location.address, value: location.id }))}
-        onSelect={(value) => { setSelectedFarmId(value); setOpenDropdown(null); }}
-        open={openDropdown === 'farm'}
-        onToggle={() => setOpenDropdown(openDropdown === 'farm' ? null : 'farm')}
-      />
-      : <><Text style={styles.label}>FARM</Text><View style={styles.infoRow}><Ionicons name="location-outline" size={18} color={colors.primary} /><Text style={styles.cardText}>{farm?.name || farm?.address || homeLocation.address || 'Farm location not set'}</Text></View></>}
-    {farm && !searchCoordinates && <Text style={styles.hintText}>This farm needs a saved map pin before nearby drivers can be searched.</Text>}
-    {!!error && <Text style={styles.errorText}>{error}</Text>}
-    <PrimaryButton label="Find tractor drivers" onPress={() => { void findDrivers(); }} loading={loading} />
+  const detailStepNumber = detailStep === 'start' ? 1 : detailStep === 'job' ? 2 : 3;
+  const detailStepTitle = detailStep === 'start' ? 'Where and when?' : detailStep === 'job' ? 'What work is needed?' : 'Set your offer';
+
+  function handleDetailsBack() {
+    if (detailStep === 'offer') {
+      setDetailStep('job');
+      setError('');
+      return;
+    }
+    if (detailStep === 'job') {
+      setDetailStep('start');
+      setError('');
+      return;
+    }
+    onBack();
+  }
+
+  function openDetails() {
+    setDetailStep('start');
+    setError('');
+    setStep('details');
+  }
+
+  if (step === 'details') return <Screen onBack={handleDetailsBack} title="Book a tractor" subtitle="A few quick choices, then we’ll show available services." progress={detailStepNumber} footer={
+    <PrimaryButton
+      label={detailStep === 'start' ? 'Continue to job details' : detailStep === 'job' ? 'Continue to offer' : 'Find available services'}
+      onPress={() => {
+        if (detailStep === 'start') setDetailStep('job');
+        else if (detailStep === 'job') setDetailStep('offer');
+        else void findDrivers();
+        setError('');
+      }}
+      loading={detailStep === 'offer' && loading}
+    />
+  }>
+    <Text style={styles.stepHeading}>{detailStepTitle}</Text>
+    {detailStep === 'start' && <>
+      <Text style={styles.question}>Choose the farm and time for your tractor work.</Text>
+      {farms.length > 1
+        ? <DropdownField
+          label="YOUR FARM"
+          value={farm?.name || farm?.address || 'Choose a farm'}
+          options={farms.map((location) => ({ label: location.name || location.address, value: location.id }))}
+          onSelect={(value) => { setSelectedFarmId(value); setOpenDropdown(null); }}
+          open={openDropdown === 'farm'}
+          onToggle={() => setOpenDropdown(openDropdown === 'farm' ? null : 'farm')}
+        />
+        : <><Text style={styles.label}>YOUR FARM</Text><View style={styles.locationCard}><Ionicons name="location-outline" size={20} color={colors.primary} /><View style={styles.locationCopy}><Text style={styles.cardTitle}>{farm?.name || 'Farm location'}</Text><Text style={styles.cardText}>{farm?.address || homeLocation.address || 'Farm location not set'}</Text></View></View></>}
+      {farm && !searchCoordinates && <View style={styles.warningCard}><Ionicons name="warning-outline" size={19} color={colors.warning} /><Text style={styles.warningText}>This farm needs a saved map pin before we can find nearby tractor services.</Text></View>}
+      <Text style={styles.label}>WHEN DO YOU NEED IT?</Text>
+      <View style={styles.timingCards}>
+        <ChoiceCard icon="flash-outline" title="Now" description="Start as soon as a driver accepts" selected={bookingTiming === 'now'} onPress={() => setBookingTiming('now')} />
+        <ChoiceCard icon="calendar-outline" title="Schedule later" description="Choose a future date and time" selected={bookingTiming === 'later'} onPress={() => setBookingTiming('later')} />
+      </View>
+      {bookingTiming === 'later' && <View style={styles.scheduleFields}>
+        <DropdownField label="DATE" value={scheduleDateLabel(scheduledDate)} options={Array.from({ length: tractorBookingConfig.scheduleDays }, (_, index) => { const value = addFarmDays(dateKey(new Date()), index); return { label: scheduleDateLabel(value), value }; })} onSelect={(value) => { setScheduledDate(value); setOpenDropdown(null); }} open={openDropdown === 'schedule-date'} onToggle={() => setOpenDropdown(openDropdown === 'schedule-date' ? null : 'schedule-date')} />
+        <DropdownField label="START TIME" value={scheduledTime} options={tractorBookingConfig.startTimes.map((value) => ({ label: value, value }))} onSelect={(value) => { setScheduledTime(value); setOpenDropdown(null); }} open={openDropdown === 'schedule-time'} onToggle={() => setOpenDropdown(openDropdown === 'schedule-time' ? null : 'schedule-time')} />
+        <View style={styles.infoRow}><Ionicons name="calendar-outline" size={18} color={colors.primary} /><Text style={styles.cardText}>Drivers can accept this future job now.</Text></View>
+      </View>}
+    </>}
+    {detailStep === 'job' && <>
+      <Text style={styles.question}>What work should the tractor do?</Text>
+      <DropdownField label="TYPE OF WORK" value={workType} options={WORK_OPTIONS.map((value) => ({ label: value, value }))} onSelect={(value) => { setWorkType(value); setOpenDropdown(null); }} open={openDropdown === 'work'} onToggle={() => setOpenDropdown(openDropdown === 'work' ? null : 'work')} />
+      {workType === 'Other' && <TextInput value={customWork} onChange={setCustomWork} placeholder="Tell us the tractor work" />}
+      <Text style={styles.label}>FIELD SIZE</Text>
+      <View style={styles.acresRow}><Pressable style={styles.roundButton} onPress={() => setAcres((value) => Math.max(1, value - 1))} accessibilityLabel="Reduce acres"><Text style={styles.roundButtonText}>−</Text></Pressable><Text style={styles.acresValue}>{unknownAcres ? '—' : acres} {unknownAcres ? '' : 'acres'}</Text><Pressable style={styles.roundButton} onPress={() => setAcres((value) => value + 1)} accessibilityLabel="Increase acres"><Text style={styles.roundButtonText}>+</Text></Pressable></View>
+      <Pressable style={styles.switchRow} onPress={() => setUnknownAcres((value) => !value)} accessibilityRole="switch" accessibilityState={{ checked: unknownAcres }}><Text style={styles.cardText}>I do not know the acres</Text><View style={[styles.switch, unknownAcres && styles.switchOn]}><View style={[styles.switchThumb, unknownAcres && styles.switchThumbOn]} /></View></Pressable>
+      <Text style={styles.label}>HOW LONG?</Text>
+      <DropdownField label="WORK DURATION" value={`${durationHours} ${durationHours === 1 ? 'hour' : 'hours'}`} options={tractorBookingConfig.durationHours.map((value) => ({ label: `${value} ${value === 1 ? 'hour' : 'hours'}`, value: String(value) }))} onSelect={(value) => { setDurationHours(Number(value)); setOpenDropdown(null); }} open={openDropdown === 'duration'} onToggle={() => setOpenDropdown(openDropdown === 'duration' ? null : 'duration')} />
+    </>}
+    {detailStep === 'offer' && <>
+      <Text style={styles.question}>What is your total offer for this job?</Text>
+      <View style={styles.summaryCard}>
+        <View style={styles.summaryRow}><Ionicons name="location-outline" size={18} color={colors.primary} /><Text style={styles.cardText}>{farm?.name || farm?.address || homeLocation.address || 'Farm location'}</Text></View>
+        <View style={styles.summaryRow}><Ionicons name="construct-outline" size={18} color={colors.primary} /><Text style={styles.cardText}>{jobName} · {durationHours} {durationHours === 1 ? 'hour' : 'hours'}</Text></View>
+        <View style={styles.summaryRow}><Ionicons name={bookingTiming === 'now' ? 'flash-outline' : 'calendar-outline'} size={18} color={colors.primary} /><Text style={styles.cardText}>{startLabel}</Text></View>
+      </View>
+      <DropdownField label="TOTAL OFFER FOR THE WHOLE JOB" value={offerChoice === 'custom' ? 'Custom amount' : `₹${Number(offerChoice).toLocaleString('en-IN')}`} options={[...tractorBookingConfig.offerAmountsInr.map((value) => ({ label: `₹${value.toLocaleString('en-IN')}`, value: String(value) })), { label: 'Enter a different amount', value: 'custom' }]} onSelect={(value) => { setOfferChoice(value); setOpenDropdown(null); }} open={openDropdown === 'offer'} onToggle={() => setOpenDropdown(openDropdown === 'offer' ? null : 'offer')} />
+      {offerChoice === 'custom' && <TextInput value={customOfferAmount} onChange={setCustomOfferAmount} placeholder="Enter total offer in rupees" keyboardType="number-pad" />}
+      <Text style={styles.hintText}>Only nearby drivers who are free for these hours will receive your offer. Your exact farm location is shared only after a driver accepts.</Text>
+    </>}
+    {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
   </Screen>;
 
   if (step === 'sent') return <Screen onBack={onBack} title={sentStatus === 'booked' ? 'Driver booked' : sentStatus === 'expired' ? 'No driver accepted' : sentStatus === 'cancelled' ? 'Request cancelled' : 'Asking the driver'} subtitle={sentStatus === 'waiting' ? reviewWorkerIds.length > 1 ? 'The next nearby driver is asked if this driver does not reply.' : 'Waiting for the selected driver to reply.' : 'You can review the latest booking details any time.'}>
@@ -284,7 +365,7 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
           : sentStatus === 'cancelled'
             ? 'The tractor request was cancelled'
             : `Waiting for ${sentBooking?.worker?.name || firstReviewDriver?.name || 'a driver'}`}</Text>
-      <Text style={styles.cardText}>{jobName} · {durationHours}h · Starting when accepted</Text>
+      <Text style={styles.cardText}>{jobName} · {durationHours}h · {startLabel}</Text>
       <Text style={styles.price}>₹{offerAmount.toLocaleString('en-IN')} total</Text>
       {sentStatus === 'waiting' && <Text style={styles.cardText}>Reply window · {countdownLabel}.{reviewWorkerIds.length > 1 ? ' The next nearest driver will be asked automatically.' : ''}</Text>}
       {sentStatus === 'booked' && <Text style={styles.cardText}>Your farm location is shared with the driver for this booking.</Text>}
@@ -306,7 +387,7 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
         </View>
       </View>
       <Text style={styles.cardText}>Work · {jobName}</Text>
-      <Text style={styles.cardText}>When · Now · about {durationHours} hours</Text>
+      <Text style={styles.cardText}>When · {startLabel} · {durationHours} hours</Text>
       <Text style={styles.cardText}>Farm · {farm?.name || farm?.address || 'Selected farm'}</Text>
       <Text style={styles.cardText}>Offer · ₹{offerAmount.toLocaleString('en-IN')} total</Text>
       <Text style={styles.privacyNote}>The driver sees the general area first. Your exact farm location is shared only after they accept.</Text>
@@ -324,14 +405,15 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
         <View style={styles.avatar}><Text style={styles.avatarText}>{initials(selectedDriver.name)}</Text></View>
         <View style={styles.providerCopy}>
           <Text style={styles.cardTitle}>{selectedDriver.name}</Text>
-          <Text style={styles.onlineLabel}>ONLINE NOW · {selectedDriver.tractorServiceMode === 'tractor_driver' ? 'TRACTOR + DRIVER' : 'DRIVER ONLY'}</Text>
+        <Text style={styles.onlineLabel}>{availabilityLabel} · {selectedDriver.tractorServiceMode === 'tractor_driver' ? 'TRACTOR + DRIVER' : 'DRIVER ONLY'}</Text>
         </View>
       </View>
       <Text style={styles.cardText}>{selectedDriver.rating === null ? 'No ratings yet' : `★ ${selectedDriver.rating} · ${selectedDriver.reviewCount} jobs`}</Text>
       <Text style={styles.cardText}>{selectedDriver.distanceKm === null ? 'Distance unavailable' : `${selectedDriver.distanceKm} km away · approximate area`}</Text>
       <Text style={styles.cardText}>{driverRateLabel(selectedDriver)}</Text>
-      <Text style={styles.cardText}>{selectedDriver.tractorBrand ? `${selectedDriver.tractorBrand} ${selectedDriver.tractorModel || ''}` : 'Driver service'}{selectedDriver.tractorHorsepower ? ` · ${selectedDriver.tractorHorsepower} HP` : ''}</Text>
-      {!!selectedDriver.tractorAttachments?.length && <Text style={styles.cardText}>{selectedDriver.tractorAttachments.join(', ')}</Text>}
+      {selectedDriver.tractorServiceMode === 'tractor_driver'
+        ? <><Text style={styles.cardText}>{selectedDriver.tractorBrand ? `${selectedDriver.tractorBrand} ${selectedDriver.tractorModel || ''}` : 'Tractor service'}{selectedDriver.tractorHorsepower ? ` · ${selectedDriver.tractorHorsepower} HP` : ''}</Text>{!!selectedDriver.tractorAttachments?.length && <Text style={styles.cardText}>{selectedDriver.tractorAttachments.join(', ')}</Text>}</>
+        : <Text style={styles.cardText}>Driver service · Farmer provides the tractor</Text>}
       <View style={styles.licenseRow}>
         <Ionicons name={selectedDriver.tractorLicenceStatus === 'approved' ? 'shield-checkmark' : 'shield-outline'} size={18} color={selectedDriver.tractorLicenceStatus === 'approved' ? colors.success : colors.muted} />
         <Text style={styles.cardText}>{selectedDriver.tractorLicenceStatus === 'approved' ? 'Licence verified' : 'Licence not verified'}</Text>
@@ -348,7 +430,7 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
     />
   </Screen>;
 
-  return <Screen onBack={() => setStep('details')} title="Drivers near you" subtitle={`${jobName} · ${durationHours} ${durationHours === 1 ? 'hour' : 'hours'} · Starting now`}>
+  return <Screen onBack={openDetails} title="Drivers near you" subtitle={`${jobName} · ${durationHours} ${durationHours === 1 ? 'hour' : 'hours'} · ${startLabel}`}>
     <TractorDriverSearchMap
       farmName={farm?.name || farm?.address || homeLocation.address || 'Farm location'}
       drivers={matchingDrivers}
@@ -357,17 +439,19 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
     <View style={styles.modeTabs}><ModeButton label="With tractor" selected={tractorMode === 'with_tractor'} onPress={() => { setTractorMode('with_tractor'); void findDrivers('with_tractor'); }} /><ModeButton label="Driver only" selected={tractorMode === 'driver_only'} onPress={() => { setTractorMode('driver_only'); void findDrivers('driver_only'); }} /></View>
     <View style={styles.jobSummary}>
       <View style={styles.summaryCopy}><Text style={styles.label}>YOUR OFFER</Text><Text style={styles.cardTitle}>{unknownAcres ? 'Field size unknown' : `${acres} acres`} · {durationHours}h</Text><Text style={styles.cardText}>₹{offerAmount.toLocaleString('en-IN')} total</Text></View>
-      <Pressable onPress={() => setStep('details')} accessibilityRole="button"><Text style={styles.linkText}>Edit</Text></Pressable>
+      <Pressable onPress={openDetails} accessibilityRole="button"><Text style={styles.linkText}>Edit details</Text></Pressable>
     </View>
-    <Text style={styles.resultLabel}>{matchingDrivers.length} drivers free · {Math.min(matchingDrivers.length, tractorBookingConfig.maxBroadcastDrivers)} will receive the offer</Text>
+    <Text style={styles.resultLabel}>{matchingDrivers.length} drivers available for this time · {Math.min(matchingDrivers.length, tractorBookingConfig.maxBroadcastDrivers)} will receive the offer</Text>
     {matchingDrivers.map((worker) => <Pressable key={worker.id} style={styles.providerCard} onPress={() => { setSelectedDriverId(worker.id); setStep('profile'); }} accessibilityRole="button" accessibilityLabel={`View ${worker.name}'s tractor driver profile`}>
       <View style={styles.avatar}><Text style={styles.avatarText}>{initials(worker.name)}</Text></View>
       <View style={styles.providerCopy}>
         <View style={styles.providerHeading}><Text style={styles.cardTitle}>{worker.name}</Text><Ionicons name="chevron-forward" size={18} color={colors.muted} /></View>
-        <Text style={styles.onlineLabel}>ONLINE NOW · {worker.tractorServiceMode === 'tractor_driver' ? 'TRACTOR + DRIVER' : 'DRIVER ONLY'}</Text>
+        <Text style={styles.onlineLabel}>{availabilityLabel} · {worker.tractorServiceMode === 'tractor_driver' ? 'TRACTOR + DRIVER' : 'DRIVER ONLY'}</Text>
         <Text style={styles.cardText}>{worker.rating === null ? 'No ratings' : `★ ${worker.rating} · ${worker.reviewCount} jobs`} · {worker.distanceKm === null ? 'Distance unavailable' : `${worker.distanceKm} km away`}</Text>
         <Text style={styles.cardText}>{driverRateLabel(worker)}</Text>
-        <Text style={styles.cardText}>{worker.tractorBrand ? `${worker.tractorBrand} ${worker.tractorModel || ''}` : 'Driver service'}{worker.tractorAttachments?.length ? ` · ${worker.tractorAttachments.join(', ')}` : ''}</Text>
+        <Text style={styles.cardText}>{worker.tractorServiceMode === 'tractor_driver'
+          ? `${worker.tractorBrand ? `${worker.tractorBrand} ${worker.tractorModel || ''}` : 'Tractor service'}${worker.tractorAttachments?.length ? ` · ${worker.tractorAttachments.join(', ')}` : ''}`
+          : 'Driver service · Farmer provides the tractor'}</Text>
       </View>
     </Pressable>)}
     {!!error && <Text style={styles.errorText}>{error}</Text>}
@@ -378,7 +462,7 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
       {tractorMode === 'with_tractor' && <Pressable style={styles.secondaryButton} onPress={() => { setTractorMode('driver_only'); void findDrivers('driver_only'); }} disabled={loading} accessibilityRole="button">
         <Text style={styles.secondaryButtonText}>Try driver only</Text><Ionicons name="chevron-forward" size={18} color={colors.primary} />
       </Pressable>}
-      <Pressable style={{ alignSelf: 'flex-start', paddingHorizontal: 14, paddingVertical: 9, marginTop: 4, borderRadius: 16, backgroundColor: colors.primarySoft }} onPress={() => setStep('details')} accessibilityRole="button">
+      <Pressable style={{ alignSelf: 'flex-start', paddingHorizontal: 14, paddingVertical: 9, marginTop: 4, borderRadius: 16, backgroundColor: colors.primarySoft }} onPress={openDetails} accessibilityRole="button">
         <Text style={{ color: colors.primary, fontWeight: '800' }}>Edit job details</Text>
       </Pressable>
     </View>}
@@ -386,8 +470,24 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
   </Screen>;
 }
 
-function Screen({ onBack, title, subtitle, children }: { onBack: () => void; title: string; subtitle: string; children: ReactNode }) { return <View style={styles.page}><ScreenContainer><ScreenHeader onBack={onBack} title={title} subtitle={subtitle} />{children}</ScreenContainer></View>; }
+function Screen({ onBack, title, subtitle, progress, footer, children }: { onBack: () => void; title: string; subtitle: string; progress?: number; footer?: ReactNode; children: ReactNode }) {
+  return <View style={styles.page}>
+    <ScreenContainer>
+      <ScreenHeader onBack={onBack} title={title} subtitle={subtitle} />
+      {progress && <View style={styles.progressBlock} accessibilityLabel={`Step ${progress} of 3`}><View style={styles.progressHeader}><Text style={styles.progressLabel}>BOOK A TRACTOR</Text><Text style={styles.progressCount}>Step {progress} of 3</Text></View><View style={styles.progressTrack}>{[1, 2, 3].map((value) => <View key={value} style={[styles.progressSegment, value <= progress && styles.progressSegmentActive]} />)}</View></View>}
+      {children}
+    </ScreenContainer>
+    {footer && <View style={styles.stickyFooter}>{footer}</View>}
+  </View>;
+}
 function ModeButton({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) { return <Pressable style={[styles.modeButton, selected && styles.modeButtonSelected]} onPress={onPress} accessibilityRole="button" accessibilityState={{ selected }}><Text style={[styles.modeButtonText, selected && styles.modeButtonTextSelected]}>{label}</Text></Pressable>; }
+function ChoiceCard({ icon, title, description, selected, onPress }: { icon: keyof typeof Ionicons.glyphMap; title: string; description: string; selected: boolean; onPress: () => void }) {
+  return <Pressable style={[styles.choiceCard, selected && styles.choiceCardSelected]} onPress={onPress} accessibilityRole="radio" accessibilityState={{ selected }}>
+    <View style={[styles.choiceIcon, selected && styles.choiceIconSelected]}><Ionicons name={icon} size={20} color={selected ? '#FFFFFF' : colors.primary} /></View>
+    <View style={styles.choiceCopy}><Text style={[styles.choiceTitle, selected && styles.choiceTitleSelected]}>{title}</Text><Text style={styles.choiceDescription}>{description}</Text></View>
+    <View style={[styles.choiceRadio, selected && styles.choiceRadioSelected]}>{selected && <View style={styles.choiceRadioDot} />}</View>
+  </Pressable>;
+}
 function TextInput({ value, onChange, placeholder, keyboardType = 'default' }: { value: string; onChange: (value: string) => void; placeholder: string; keyboardType?: 'default' | 'number-pad' }) { return <TextField value={value} onChangeText={onChange} placeholder={placeholder} keyboardType={keyboardType} />; }
 function DropdownField({ label, value, options, onSelect, open, onToggle }: { label: string; value: string; options: Array<{ label: string; value: string }>; onSelect: (value: string) => void; open: boolean; onToggle: () => void }) {
   return <View style={styles.dropdownWrap}>
@@ -408,6 +508,14 @@ const styles = StyleSheet.create({
   title: { color: colors.text, fontSize: 29, fontWeight: '800' },
   subtitle: { color: colors.muted, fontSize: 15, lineHeight: 21, marginTop: 5, marginBottom: 18 },
   question: { color: colors.text, fontSize: 22, lineHeight: 28, fontWeight: '800', marginBottom: 16 },
+  stepHeading: { color: colors.text, fontSize: 20, lineHeight: 26, fontWeight: '800', marginBottom: 8 },
+  progressBlock: { marginBottom: 18 },
+  progressHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
+  progressLabel: { color: colors.primary, fontSize: 10, fontWeight: '800', letterSpacing: 1 },
+  progressCount: { color: colors.muted, fontSize: 12, fontWeight: '700' },
+  progressTrack: { flexDirection: 'row', gap: 5 },
+  progressSegment: { flex: 1, height: 5, borderRadius: 3, backgroundColor: colors.border },
+  progressSegmentActive: { backgroundColor: colors.primary },
   accent: { color: colors.primary },
   label: { color: colors.muted, fontSize: 11, fontWeight: '800', letterSpacing: 0.7, marginTop: 16, marginBottom: 8 },
   textInput: { minHeight: 50, justifyContent: 'center', paddingHorizontal: 15, borderRadius: 16, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
@@ -421,10 +529,30 @@ const styles = StyleSheet.create({
   switchThumb: { width: 20, height: 20, borderRadius: 10, backgroundColor: colors.surface },
   switchThumbOn: { alignSelf: 'flex-end' },
   infoRow: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 14, borderRadius: 16, backgroundColor: colors.surface },
+  locationCard: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderRadius: 18, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  locationCopy: { flex: 1 },
+  warningCard: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, padding: 12, marginTop: 8, borderRadius: 16, borderWidth: 1, borderColor: '#FDE68A', backgroundColor: colors.warningSoft },
+  warningText: { flex: 1, color: colors.warning, fontSize: 12, lineHeight: 18 },
+  timingCards: { gap: 10 },
+  choiceCard: { flexDirection: 'row', alignItems: 'center', gap: 11, padding: 13, borderRadius: 18, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  choiceCardSelected: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
+  choiceIcon: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 19, backgroundColor: colors.primarySoft },
+  choiceIconSelected: { backgroundColor: colors.primary },
+  choiceCopy: { flex: 1 },
+  choiceTitle: { color: colors.text, fontSize: 15, fontWeight: '800' },
+  choiceTitleSelected: { color: colors.primary },
+  choiceDescription: { color: colors.muted, fontSize: 12, lineHeight: 17, marginTop: 2 },
+  choiceRadio: { width: 22, height: 22, alignItems: 'center', justifyContent: 'center', borderRadius: 11, borderWidth: 1.5, borderColor: colors.border },
+  choiceRadioSelected: { borderColor: colors.primary },
+  choiceRadioDot: { width: 11, height: 11, borderRadius: 6, backgroundColor: colors.primary },
+  scheduleFields: { marginTop: 14 },
+  summaryCard: { gap: 10, padding: 14, marginBottom: 6, borderRadius: 18, backgroundColor: colors.primarySoft },
+  summaryRow: { flexDirection: 'row', alignItems: 'center', gap: 9 },
   errorText: { color: colors.danger, fontSize: 13, lineHeight: 18, marginTop: 12 },
   hintText: { color: colors.muted, fontSize: 12, lineHeight: 17, marginTop: 8 },
   primaryButton: { minHeight: 56, alignItems: 'center', justifyContent: 'center', marginTop: 24, borderRadius: 28, backgroundColor: colors.primary },
   primaryButtonText: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
+  stickyFooter: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 12, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface },
   disabled: { opacity: 0.6 },
   modeTabs: { flexDirection: 'row', padding: 4, marginBottom: 14, borderRadius: 16, backgroundColor: colors.primarySoft, gap: 4 },
   modeButton: { flex: 1, minHeight: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 12 },

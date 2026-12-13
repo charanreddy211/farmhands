@@ -24,7 +24,6 @@ import {
 import RateFarmerScreen from './RateFarmerScreen';
 import { colors } from '../theme';
 import BookingChat from './BookingChat';
-import TractorLiveLocationCard from './TractorLiveLocationCard';
 import type { ReportTarget } from './supportTypes';
 import { PrimaryButton as SharedPrimaryButton, SecondaryButton as SharedSecondaryButton } from './ui';
 
@@ -32,7 +31,7 @@ type Props = {
   workerId: string;
   initialRequestId?: string;
   bookingsMode?: boolean;
-  showTractorTabs?: boolean;
+  showBookingTabs?: boolean;
   onBackToHome: () => void;
   onOpenBookings?: () => void;
   onOpenProfile: () => void;
@@ -40,6 +39,7 @@ type Props = {
   onReportUser: (target: ReportTarget) => void;
 };
 
+const requestBuckets: WorkerRequestBucket[] = ['new'];
 const buckets: WorkerRequestBucket[] = ['new', 'accepted', 'past'];
 const bookingBuckets: WorkerRequestBucket[] = ['accepted', 'past'];
 const labourDeclineReasons: Array<{ value: RequestDeclineReason; label: string }> = [
@@ -116,7 +116,7 @@ function distanceLabel(distanceKm: number | null | undefined, isApproximate = fa
     : 'Driving distance unavailable';
 }
 
-export default function LabourRequestsScreen({ workerId, initialRequestId, bookingsMode = false, showTractorTabs = false, onBackToHome, onOpenBookings, onOpenProfile, onOpenRequests, onReportUser }: Props) {
+export default function LabourRequestsScreen({ workerId, initialRequestId, bookingsMode = false, showBookingTabs = false, onBackToHome, onOpenBookings, onOpenProfile, onOpenRequests, onReportUser }: Props) {
   const [bucket, setBucket] = useState<WorkerRequestBucket>(() => bookingsMode ? 'accepted' : 'new');
   const [requests, setRequests] = useState<Record<WorkerRequestBucket, WorkerRequest[]>>({
     new: [],
@@ -356,7 +356,7 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
     past: requests.past.filter((request) => request.bookingStatus !== null),
   };
   const visibleRequests = bookingsMode ? bookingRequests : requests;
-  const visibleBuckets = bookingsMode ? bookingBuckets : buckets;
+  const visibleBuckets = bookingsMode ? bookingBuckets : requestBuckets;
   const activeRequests = visibleRequests[bucket];
   const detail = selectedRequest;
   const acceptingPeopleCount = selectedRequest?.maxAcceptingPeople ?? 0;
@@ -452,9 +452,6 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
           {!!review.comment && <Text style={styles.farmerReviewComment}>{review.comment}</Text>}
         </View>)}
       </View>}
-      {detail.request.serviceType === 'tractor' && detail.responseStatus === 'accepted'
-        && bookingDetails?.booking.status === 'confirmed'
-        && <TractorLiveLocationCard requestId={detail.request.id} workerId={workerId} userId={workerId} />}
       {detail.responseStatus === 'pending' && detail.request.status === 'open' && <View style={styles.detailActions}>
         <PrimaryButton label="Accept" onPress={() => beginAccept(detail)} disabled={responding} />
         <SecondaryButton label="Decline" onPress={() => { setDeclineReason(null); setDeclineOpen(true); }} disabled={responding} />
@@ -498,7 +495,7 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
       </Text>}
       {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
     </ScrollView> : <>
-      <View style={styles.tabs} accessibilityRole="tablist">
+      {visibleBuckets.length > 1 && <View style={styles.tabs} accessibilityRole="tablist">
         {visibleBuckets.map((value) => <Pressable
           key={value}
           style={[styles.tab, bucket === value && styles.tabSelected]}
@@ -513,7 +510,7 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
             <Text style={[styles.countText, bucket === value && styles.countTextSelected]}>{visibleRequests[value].length}</Text>
           </View>
         </Pressable>)}
-      </View>
+      </View>}
       <ScrollView contentContainerStyle={styles.listContent} showsVerticalScrollIndicator={false}>
         {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
         {loading ? <View style={styles.loadingState}><ActivityIndicator color={colors.primary} /><Text style={styles.emptyText}>Loading requests…</Text></View>
@@ -538,18 +535,18 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
     {!!error && detail && <Text style={[styles.errorText, styles.detailError]} accessibilityRole="alert">{error}</Text>}
 
     {!detail && <View style={styles.bottomBar}>
-      {showTractorTabs ? <>
+      {showBookingTabs ? <>
         <Pressable style={styles.bottomTab} onPress={onBackToHome} accessibilityRole="button">
           <Icon name="home-outline" color={colors.muted} />
           <Text style={styles.bottomTabText}>Home</Text>
         </Pressable>
-        <Pressable style={styles.bottomTab} onPress={onOpenBookings} accessibilityRole="tab" accessibilityState={{ selected: bookingsMode }}>
-          <Icon name="reader-outline" color={bookingsMode ? colors.primary : colors.muted} />
-          <Text style={[styles.bottomTabText, bookingsMode && styles.bottomTabSelected]}>Bookings</Text>
-        </Pressable>
         <Pressable style={styles.bottomTab} onPress={onOpenRequests} accessibilityRole="tab" accessibilityState={{ selected: !bookingsMode }}>
           <Icon name="notifications-outline" color={!bookingsMode ? colors.primary : colors.muted} />
           <Text style={[styles.bottomTabText, !bookingsMode && styles.bottomTabSelected]}>Requests</Text>
+        </Pressable>
+        <Pressable style={styles.bottomTab} onPress={onOpenBookings} accessibilityRole="tab" accessibilityState={{ selected: bookingsMode }}>
+          <Icon name="reader-outline" color={bookingsMode ? colors.primary : colors.muted} />
+          <Text style={[styles.bottomTabText, bookingsMode && styles.bottomTabSelected]}>Bookings</Text>
         </Pressable>
         <Pressable style={styles.bottomTab} onPress={onOpenProfile} accessibilityRole="button">
           <Icon name="person-outline" color={colors.muted} />
