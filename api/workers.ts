@@ -49,6 +49,7 @@ export type WorkerSearchParams = {
   serviceType?: 'labour' | 'tractor';
   tractorMode?: 'with_tractor' | 'driver_only' | 'all';
   durationHours?: number;
+  startAt?: string;
 };
 
 export type WorkerSearchResponse = {
@@ -179,6 +180,7 @@ export async function fetchWorkers(params: WorkerSearchParams, signal?: AbortSig
     ...(params.serviceType ? { serviceType: params.serviceType } : {}),
     ...(params.tractorMode && params.tractorMode !== 'all' ? { tractorMode: params.tractorMode } : {}),
     ...(params.durationHours !== undefined ? { durationHours: String(params.durationHours) } : {}),
+    ...(params.startAt ? { startAt: params.startAt } : {}),
   });
   if (process.env.NODE_ENV !== 'production') {
     console.info('[Farmhands] worker search started', {

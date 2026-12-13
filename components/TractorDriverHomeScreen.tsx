@@ -1,16 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import Text from './AppText';
 import AppTextInput from './AppTextInput';
 import PlaceAutocompleteField from './PlaceAutocompleteField';
 import { updateProfile, updateTractorLocation, type UpdateProfileInput, type UserProfile } from '../api/profile';
-import { fetchBookings, fetchWorkerRequests, respondToRequest, type BookingListItem, type WorkerRequest } from '../api/requests';
+import { fetchBookings, type BookingListItem } from '../api/requests';
 import { colors } from '../theme';
 import LogoutConfirmModal from './LogoutConfirmModal';
 
 type DriverScreen = 'home' | 'schedule' | 'profile' | 'earnings' | 'edit';
+type TractorServiceMode = 'tractor_driver' | 'driver_only';
 
 type Props = {
   profile: UserProfile;
@@ -55,63 +56,20 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
   const [earningsBookings, setEarningsBookings] = useState<BookingListItem[]>([]);
   const [earningsLoading, setEarningsLoading] = useState(false);
   const [earningsError, setEarningsError] = useState('');
-  const [tractorOffers, setTractorOffers] = useState<WorkerRequest[]>([]);
-  const [offersLoading, setOffersLoading] = useState(true);
-  const [offersError, setOffersError] = useState('');
-  const [respondingOfferId, setRespondingOfferId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [logoutVisible, setLogoutVisible] = useState(false);
-  const refreshingOffers = useRef(false);
   const rateLabel = profile.tractorRate && profile.tractorRateType
     ? `₹${profile.tractorRate.toLocaleString('en-IN')} per ${profile.tractorRateType}`
     : 'Rate not set';
 
-  async function loadTractorOffers() {
-    if (refreshingOffers.current) return;
-    refreshingOffers.current = true;
-    try {
-      const requests = await fetchWorkerRequests(profile.id, 'new');
-      setTractorOffers(requests.filter((request) =>
-        request.request.serviceType === 'tractor'
-        && request.request.status === 'open'
-        && request.responseStatus === 'pending'
-        && Date.parse(request.expiresAt) > Date.now()));
-      setOffersError('');
-    } catch (loadError) {
-      setOffersError(loadError instanceof Error ? loadError.message : 'Could not load tractor offers.');
-    } finally {
-      setOffersLoading(false);
-      refreshingOffers.current = false;
-    }
-  }
-
-  async function respondToTractorOffer(offer: WorkerRequest, status: 'accepted' | 'declined') {
-    setRespondingOfferId(offer.request.id);
-    setOffersError('');
-    try {
-      const response = await respondToRequest(
-        offer.request.id,
-        profile.id,
-        status,
-        status === 'declined' ? 'not_available' : undefined,
-      );
-      setTractorOffers((current) => current.filter((item) => item.request.id !== offer.request.id));
-      if (status === 'accepted') onOpenBookings(response.requestId);
-    } catch (responseError) {
-      setOffersError(responseError instanceof Error ? responseError.message : 'Could not save your response. Please try again.');
-    } finally {
-      setRespondingOfferId(null);
-    }
-  }
-
   async function toggleOnline() {
     if (profile.tractorInRepair) {
-      setError('Turn off repair mode before going online.');
+      setError('Turn off unavailable mode before going online.');
       return;
     }
     if (!profile.tractorOnline && !profile.tractorServiceMode) {
-      setError('Complete your tractor service profile before going online.');
+        setError('Complete your service profile before going online.');
       return;
     }
     setSaving(true);
@@ -218,20 +176,6 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
   }, [profile.id, screen]);
 
   useEffect(() => {
-    void loadTractorOffers();
-    const interval = setInterval(() => {
-      if (AppState.currentState === 'active') void loadTractorOffers();
-    }, 10000);
-    const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void loadTractorOffers();
-    });
-    return () => {
-      clearInterval(interval);
-      subscription.remove();
-    };
-  }, [profile.id]);
-
-  useEffect(() => {
     setScreen(initialScreen);
   }, [initialScreen]);
 
@@ -253,9 +197,9 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
       <View style={styles.header}>
         {screen !== 'home' && <Pressable style={styles.headerBack} onPress={() => setScreen('home')} accessibilityRole="button" accessibilityLabel="Back to home"><Ionicons name="chevron-back" size={22} color={colors.primary} /></Pressable>}
         <View style={styles.headerCopy}>
-          <Text style={styles.eyebrow}>TRACTOR DRIVER</Text>
+          <Text style={styles.eyebrow}>{profile.tractorServiceMode === 'driver_only' ? 'DRIVER' : 'TRACTOR DRIVER'}</Text>
           <Text style={styles.title}>{screenTitle ?? <>Ready to <Text style={styles.titleAccent}>work?</Text></>}</Text>
-          <Text style={styles.subtitle}>{screen === 'home' ? 'పని చేయడానికి సిద్ధమా?' : screen === 'schedule' ? 'Your bookings and availability.' : screen === 'earnings' ? 'Completed tractor jobs.' : screen === 'edit' ? 'Keep your service details up to date.' : 'Your tractor service details.'}</Text>
+          <Text style={styles.subtitle}>{screen === 'home' ? 'పని చేయడానికి సిద్ధమా?' : screen === 'schedule' ? 'Your bookings and availability.' : screen === 'earnings' ? 'Completed jobs.' : screen === 'edit' ? 'Keep your service details up to date.' : profile.tractorServiceMode === 'tractor_driver' ? 'Your tractor service details.' : 'Your driver service details.'}</Text>
         </View>
         {screen === 'profile' && <Pressable style={styles.profileEditButton} onPress={() => setScreen('edit')} accessibilityRole="button" accessibilityLabel="Edit profile">
           <Ionicons name="pencil" size={18} color={colors.primary} />
@@ -267,18 +211,10 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
         todayBookings={todayBookings}
         bookingsError={bookingsError}
         onOpenSchedule={() => setScreen('schedule')}
-        onOpenBookings={onOpenBookings}
-        tractorOffers={tractorOffers}
-        offersLoading={offersLoading}
-        offersError={offersError}
-        respondingOfferId={respondingOfferId}
         rateLabel={rateLabel}
         saving={saving}
         error={error}
-        onRespondToOffer={(offer, status) => { void respondToTractorOffer(offer, status); }}
         onToggleOnline={() => { void toggleOnline(); }}
-        onOpenRequests={onOpenRequests}
-        onOpenProfile={() => setScreen('profile')}
       />}
       {screen === 'schedule' && <ScheduleContent
         profile={profile}
@@ -288,38 +224,31 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
         onCancel={() => { setError(''); setScreen('home'); }}
         onSave={(settings) => { void saveSchedule(settings); }}
       />}
-      {screen === 'profile' && <ProfileContent profile={profile} rateLabel={rateLabel} onEdit={() => setScreen('edit')} onOpenHelpSupport={onOpenHelpSupport} onOpenLogout={() => setLogoutVisible(true)} />}
+      {screen === 'profile' && <ProfileContent profile={profile} rateLabel={rateLabel} onEdit={() => setScreen('edit')} onOpenEarnings={() => setScreen('earnings')} onOpenHelpSupport={onOpenHelpSupport} onOpenLogout={() => setLogoutVisible(true)} />}
       {screen === 'earnings' && <EarningsContent bookings={earningsBookings} loading={earningsLoading} error={earningsError} onOpenBookings={onOpenBookings} />}
       {screen === 'edit' && <EditProfileContent profile={profile} onCancel={() => setScreen('profile')} onSaved={(saved) => { onProfileChange(saved); setScreen('profile'); }} />}
     </ScrollView>
     <View style={styles.tabBar} accessibilityRole="tablist">
       <TabButton label="Home" icon="home-outline" selected={screen === 'home'} onPress={() => setScreen('home')} />
       <TabButton label="Requests" icon="notifications-outline" selected={false} onPress={onOpenRequests} />
-      <TabButton label="Earnings" icon="cash-outline" selected={screen === 'earnings'} onPress={() => setScreen('earnings')} />
+      <TabButton label="Bookings" icon="reader-outline" selected={false} onPress={() => onOpenBookings()} />
       <TabButton label="Profile" icon="person-outline" selected={screen === 'profile'} onPress={() => setScreen('profile')} />
     </View>
     <LogoutConfirmModal visible={logoutVisible} onCancel={() => setLogoutVisible(false)} onConfirm={() => { setLogoutVisible(false); onSignOut(); }} />
   </View>;
 }
 
-function HomeContent({ profile, todayBookings, bookingsError, onOpenSchedule, onOpenBookings, tractorOffers, offersLoading, offersError, respondingOfferId, rateLabel, saving, error, onRespondToOffer, onToggleOnline, onOpenRequests, onOpenProfile }: {
+function HomeContent({ profile, todayBookings, bookingsError, onOpenSchedule, rateLabel, saving, error, onToggleOnline }: {
   profile: UserProfile;
   todayBookings: BookingListItem[];
   bookingsError: string;
   onOpenSchedule: () => void;
-  onOpenBookings: (requestId?: string) => void;
-  tractorOffers: WorkerRequest[];
-  offersLoading: boolean;
-  offersError: string;
-  respondingOfferId: string | null;
   rateLabel: string;
   saving: boolean;
   error: string;
-  onRespondToOffer: (offer: WorkerRequest, status: 'accepted' | 'declined') => void;
   onToggleOnline: () => void;
-  onOpenRequests: () => void;
-  onOpenProfile: () => void;
 }) {
+  const bringsTractor = profile.tractorServiceMode === 'tractor_driver';
   const bookedToday = todayBookings.reduce((total, item) => total + item.request.payPerDay, 0);
   const nextBooking = todayBookings
     .filter((item) => item.request.startAt && Date.parse(item.request.startAt) > Date.now())
@@ -334,12 +263,12 @@ function HomeContent({ profile, todayBookings, bookingsError, onOpenSchedule, on
 
   return <>
     <View style={styles.serviceCard}>
-      <View style={styles.serviceIcon}><MaterialCommunityIcons name="tractor-variant" size={30} color={colors.primary} /></View>
-      <View style={styles.serviceCopy}><Text style={styles.cardTitle}>{profile.tractorBrand || 'Your tractor'}</Text><Text style={styles.cardText}>{profile.tractorModel || 'Tractor service'} · {profile.tractorHorsepower || 'HP not set'}</Text><Text style={styles.cardText}>{rateLabel}</Text></View>
+      <View style={styles.serviceIcon}><MaterialCommunityIcons name={bringsTractor ? 'tractor-variant' : 'account-outline'} size={30} color={colors.primary} /></View>
+      <View style={styles.serviceCopy}><Text style={styles.cardTitle}>{bringsTractor ? profile.tractorBrand || 'Your tractor' : 'Driver service'}</Text><Text style={styles.cardText}>{bringsTractor ? `${profile.tractorModel || 'Tractor service'} · ${profile.tractorHorsepower || 'HP not set'}` : 'Drive the farmer’s tractor'}</Text><Text style={styles.cardText}>{rateLabel}</Text></View>
       {profile.tractorLicenceStatus === 'approved' && <View style={styles.verifiedPill}><Text style={styles.verifiedText}>LICENCE VERIFIED</Text></View>}
     </View>
     <Pressable style={[styles.availabilityCard, profile.tractorOnline && styles.onlineCard, profile.tractorInRepair && styles.repairAvailabilityCard]} onPress={onToggleOnline} disabled={saving || profile.tractorInRepair} accessibilityRole="switch" accessibilityState={{ checked: profile.tractorOnline, disabled: saving || profile.tractorInRepair }}>
-      <View style={styles.serviceCopy}><Text style={styles.sectionTitle}>{profile.tractorInRepair ? 'Tractor in repair' : profile.tractorOnline ? 'You are online' : 'Go online for offers'}</Text><Text style={styles.cardText}>{profile.tractorInRepair ? 'You are hidden from farmer search until the repair is finished.' : profile.tractorOnline ? 'Farmers can send you nearby offers. Only booked hours block your schedule.' : 'Turn this on when you are ready to receive jobs.'}</Text></View>
+      <View style={styles.serviceCopy}><Text style={styles.sectionTitle}>{profile.tractorInRepair ? bringsTractor ? 'Tractor in repair' : 'Temporarily unavailable' : profile.tractorOnline ? 'You are online' : 'Go online for offers'}</Text><Text style={styles.cardText}>{profile.tractorInRepair ? 'You are hidden from farmer search until the service is ready.' : profile.tractorOnline ? `Farmers can find you for ${bringsTractor ? 'tractor jobs' : 'driver jobs'} during your online hours. Booked hours stay blocked.` : `Turn this on when you are ready to receive ${bringsTractor ? 'tractor jobs' : 'driver jobs'}.`}</Text></View>
       <View style={[styles.switch, profile.tractorOnline && styles.switchOn, profile.tractorInRepair && styles.switchDisabled]}><View style={[styles.switchThumb, profile.tractorOnline && styles.switchThumbOn]} /></View>
     </Pressable>
     {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
@@ -351,26 +280,6 @@ function HomeContent({ profile, todayBookings, bookingsError, onOpenSchedule, on
         <Text style={styles.profileLinkText}>Open schedule</Text><Ionicons name="chevron-forward" size={17} color={colors.primary} />
       </Pressable>
     </View>
-    <View style={styles.sectionHeader}>
-      <Text style={styles.sectionTitle}>New tractor offers</Text>
-      {!!tractorOffers.length && <Text style={styles.offerCount}>{tractorOffers.length} waiting</Text>}
-    </View>
-    {offersLoading && !tractorOffers.length
-      ? <View style={styles.scheduleEmpty}><ActivityIndicator color={colors.primary} /></View>
-      : tractorOffers.length
-        ? tractorOffers.map((offer) => <TractorOfferCard
-          key={offer.request.id}
-          offer={offer}
-          online={profile.tractorOnline}
-          responding={respondingOfferId === offer.request.id}
-          disabled={respondingOfferId !== null}
-          onAccept={() => onRespondToOffer(offer, 'accepted')}
-          onDecline={() => onRespondToOffer(offer, 'declined')}
-        />)
-        : <View style={styles.scheduleEmpty}>
-          <Text style={styles.cardText}>{offersError || 'New offers will appear here while you are online.'}</Text>
-        </View>}
-    {!!offersError && !!tractorOffers.length && <Text style={styles.errorText} accessibilityRole="alert">{offersError}</Text>}
     <View style={styles.sectionHeader}><Text style={styles.sectionTitle}>Today’s booked hours</Text><Text style={styles.sectionMeta}>Only these hours are blocked</Text></View>
     {todayBookings.map((item) => item.request.startAt && <View key={item.request.id} style={styles.scheduleCard}>
       <View style={styles.scheduleIcon}><Ionicons name="time-outline" size={19} color={colors.primary} /></View>
@@ -378,11 +287,8 @@ function HomeContent({ profile, todayBookings, bookingsError, onOpenSchedule, on
       <Text style={styles.scheduleOffer}>₹{item.request.payPerDay.toLocaleString('en-IN')}</Text>
     </View>)}
     {!todayBookings.length && <View style={styles.scheduleEmpty}>
-      <Text style={styles.cardText}>{bookingsError || 'No tractor hours booked today. Stay online to receive offers.'}</Text>
+      <Text style={styles.cardText}>{bookingsError || `No ${bringsTractor ? 'tractor' : 'driver'} hours booked today. Future bookings are shown in Schedule.`}</Text>
     </View>}
-    <Pressable style={styles.profileLink} onPress={onOpenRequests} accessibilityRole="button"><Text style={styles.profileLinkText}>View all requests</Text><Ionicons name="arrow-forward" size={18} color={colors.primary} /></Pressable>
-    <Pressable style={styles.profileLink} onPress={() => onOpenBookings()} accessibilityRole="button"><Text style={styles.profileLinkText}>View bookings</Text><Ionicons name="arrow-forward" size={18} color={colors.primary} /></Pressable>
-    <Pressable style={styles.profileLink} onPress={onOpenProfile} accessibilityRole="button"><Text style={styles.profileLinkText}>View my tractor profile</Text><Ionicons name="arrow-forward" size={18} color={colors.primary} /></Pressable>
   </>;
 }
 
@@ -394,6 +300,7 @@ function ScheduleContent({ profile, bookings, saving, error, onCancel, onSave }:
   onCancel: () => void;
   onSave: (settings: Pick<UpdateProfileInput, 'tractorOnlineStartTime' | 'tractorOnlineEndTime' | 'tractorTravelBufferMinutes' | 'tractorInRepair'>) => void;
 }) {
+  const bringsTractor = profile.tractorServiceMode === 'tractor_driver';
   const [selectedDate, setSelectedDate] = useState(farmDateKey(new Date()));
   const [startTime, setStartTime] = useState(profile.tractorOnlineStartTime);
   const [endTime, setEndTime] = useState(profile.tractorOnlineEndTime);
@@ -471,7 +378,7 @@ function ScheduleContent({ profile, bookings, saving, error, onCancel, onSave }:
     </View>
     <View style={styles.settingsCard}>
       <Text style={styles.sectionTitle}>Online hours</Text>
-      <Text style={styles.cardText}>Choose when farmers can send you tractor offers.</Text>
+      <Text style={styles.cardText}>Choose when farmers can send you {bringsTractor ? 'tractor' : 'driver'} jobs. Confirmed bookings block only their time plus your travel buffer.</Text>
       <View style={styles.timeInputs}>
         <View style={styles.timeInput}>
           <Text style={styles.fieldLabel}>From</Text>
@@ -497,8 +404,8 @@ function ScheduleContent({ profile, bookings, saving, error, onCancel, onSave }:
     </View>
     <Pressable style={[styles.repairCard, inRepair && styles.repairCardSelected]} onPress={() => setInRepair((value) => !value)} accessibilityRole="switch" accessibilityState={{ checked: inRepair }}>
       <View style={styles.serviceCopy}>
-        <Text style={styles.cardTitle}>Tractor in repair</Text>
-        <Text style={styles.cardText}>Hide me from farmer search until it is ready.</Text>
+        <Text style={styles.cardTitle}>{bringsTractor ? 'Tractor in repair' : 'Temporarily unavailable'}</Text>
+        <Text style={styles.cardText}>Hide me from farmer search until I am ready.</Text>
       </View>
       <View style={[styles.switch, inRepair && styles.switchOn]}><View style={[styles.switchThumb, inRepair && styles.switchThumbOn]} /></View>
     </Pressable>
@@ -539,63 +446,6 @@ function EarningsContent({ bookings, loading, error, onOpenBookings }: {
   </>;
 }
 
-function TractorOfferCard({ offer, online, responding, disabled, onAccept, onDecline }: {
-  offer: WorkerRequest;
-  online: boolean;
-  responding: boolean;
-  disabled: boolean;
-  onAccept: () => void;
-  onDecline: () => void;
-}) {
-  const [now, setNow] = useState(Date.now());
-  const farmerName = offer.farmer?.name || 'Farmer';
-  const distance = typeof offer.distanceKm === 'number'
-    ? `${offer.distanceKm.toFixed(1)} km${offer.distanceIsApproximate ? ' (approx. straight-line)' : ''}`
-    : 'Distance unavailable';
-  const remainingSeconds = Math.max(0, Math.ceil((Date.parse(offer.expiresAt) - now) / 1000));
-
-  useEffect(() => {
-    const interval = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(interval);
-  }, []);
-
-  return <View style={styles.offerCard}>
-    <View style={styles.offerBadge}><Ionicons name="flash-outline" size={14} color={colors.primary} /><Text style={styles.offerBadgeText}>NEW JOB · {Math.floor(remainingSeconds / 60)}:{String(remainingSeconds % 60).padStart(2, '0')}</Text></View>
-    <View style={styles.offerFarmer}>
-      <View style={styles.offerAvatar}><Text style={styles.offerAvatarText}>{farmerName.charAt(0).toUpperCase()}</Text></View>
-      <View style={styles.offerFarmerCopy}>
-        <Text style={styles.offerFarmerName}>{farmerName}</Text>
-        <Text style={styles.cardText}>{offer.request.workType} · Tractor work</Text>
-      </View>
-      <Ionicons name="chevron-forward" size={20} color={colors.muted} />
-    </View>
-    <Text style={styles.offerTime}>{formatOfferDate(offer.request.startAt)} · {offer.request.durationHours ?? 0} {offer.request.durationHours === 1 ? 'hour' : 'hours'} · <Text style={styles.offerPrice}>₹{offer.request.payPerDay.toLocaleString('en-IN')} total</Text></Text>
-    <View style={styles.offerMeta}><Ionicons name="navigate-outline" size={15} color={colors.primary} /><Text style={styles.offerDistance}>{distance}</Text></View>
-    <Text style={[styles.offerExpiry, remainingSeconds <= 15 && styles.offerExpiryUrgent]}>
-      {remainingSeconds > 0 ? 'You have 60 seconds to respond' : 'This request may have expired'}
-    </Text>
-    <Text style={styles.offerHelp}>Accept to confirm this job. Booked hours start when you accept.</Text>
-    <View style={styles.offerActions}>
-      <Pressable
-        style={[styles.offerAccept, (!online || disabled) && styles.disabled]}
-        onPress={onAccept}
-        disabled={!online || disabled}
-        accessibilityRole="button"
-      >
-        {responding ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.offerAcceptText}>{online ? 'Accept' : 'Go online to accept'}</Text>}
-      </Pressable>
-      <Pressable
-        style={[styles.offerDecline, disabled && styles.disabled]}
-        onPress={onDecline}
-        disabled={disabled}
-        accessibilityRole="button"
-      >
-        <Text style={styles.offerDeclineText}>Skip</Text>
-      </Pressable>
-    </View>
-  </View>;
-}
-
 function formatOfferDate(startAt: string | null): string {
   return startAt
     ? new Date(startAt).toLocaleString('en-IN', {
@@ -609,11 +459,13 @@ function formatOfferDate(startAt: string | null): string {
     : 'Start time unavailable';
 }
 
-function ProfileContent({ profile, rateLabel, onEdit, onOpenHelpSupport, onOpenLogout }: { profile: UserProfile; rateLabel: string; onEdit: () => void; onOpenHelpSupport?: () => void; onOpenLogout: () => void }) {
+function ProfileContent({ profile, rateLabel, onEdit, onOpenEarnings, onOpenHelpSupport, onOpenLogout }: { profile: UserProfile; rateLabel: string; onEdit: () => void; onOpenEarnings: () => void; onOpenHelpSupport?: () => void; onOpenLogout: () => void }) {
+  const bringsTractor = profile.tractorServiceMode === 'tractor_driver';
   return <>
     <View style={styles.profileHero}><View style={styles.avatar}><Text style={styles.avatarText}>{profile.firstName.charAt(0).toUpperCase() || 'D'}</Text></View><Text style={styles.profileName}>{`${profile.firstName} ${profile.lastName}`.trim() || 'Driver'}</Text><View style={styles.verifiedPill}><Text style={styles.verifiedText}>{profile.tractorLicenceStatus === 'approved' ? 'LICENCE VERIFIED' : 'LICENCE CHECKING'}</Text></View></View>
-    <View style={styles.detailCard}><DetailRow icon="account-outline" label="Service mode" value={profile.tractorServiceMode === 'driver_only' ? 'Driver only' : 'Tractor + driver'} /><DetailRow icon="tractor-variant" label="Tractor" value={`${profile.tractorBrand || 'Not set'}${profile.tractorModel ? ` ${profile.tractorModel}` : ''}${profile.tractorHorsepower ? ` · ${profile.tractorHorsepower}` : ''}`} /><DetailRow icon="tools" label="Attachments" value={profile.tractorAttachments.join(', ') || 'None added'} /><DetailRow icon="wallet-outline" label="Rate" value={rateLabel} /><DetailRow icon="map-marker-outline" label="Work location" value={profile.homeAddress || 'Not set'} /><DetailRow icon="map-marker-outline" label="Travel up to" value={`${profile.tractorTravelRadius ?? '—'} km`} /></View>
-    <Pressable style={styles.editServiceButton} onPress={onEdit} accessibilityRole="button"><Text style={styles.editServiceText}>Edit tractor and rates</Text></Pressable>
+    <View style={styles.detailCard}><DetailRow icon="account-outline" label="Service mode" value={bringsTractor ? 'Tractor + driver' : 'Driver only'} />{bringsTractor && <><DetailRow icon="tractor-variant" label="Tractor" value={`${profile.tractorBrand || 'Not set'}${profile.tractorModel ? ` ${profile.tractorModel}` : ''}${profile.tractorHorsepower ? ` · ${profile.tractorHorsepower}` : ''}`} /><DetailRow icon="tools" label="Attachments" value={profile.tractorAttachments.join(', ') || 'None added'} /></>}<DetailRow icon="wallet-outline" label="Rate" value={rateLabel} /><DetailRow icon="map-marker-outline" label="Work location" value={profile.homeAddress || 'Not set'} /><DetailRow icon="map-marker-outline" label="Travel up to" value={`${profile.tractorTravelRadius ?? '—'} km`} /></View>
+    <Pressable style={styles.editServiceButton} onPress={onEdit} accessibilityRole="button"><Text style={styles.editServiceText}>Edit service profile</Text></Pressable>
+    <Pressable style={styles.availabilityCard} onPress={onOpenEarnings} accessibilityRole="button"><Text style={styles.sectionTitle}>Earnings</Text><Ionicons name="chevron-forward" size={21} color={colors.muted} /></Pressable>
     {onOpenHelpSupport && <Pressable style={styles.availabilityCard} onPress={onOpenHelpSupport} accessibilityRole="button"><Text style={styles.sectionTitle}>Help and support</Text><Ionicons name="chevron-forward" size={21} color={colors.muted} /></Pressable>}
     <Pressable style={styles.logoutButton} onPress={onOpenLogout} accessibilityRole="button" accessibilityLabel="Log out"><Ionicons name="log-out-outline" size={19} color={colors.primary} /><Text style={styles.logoutText}>Log out</Text></Pressable>
   </>;
@@ -629,6 +481,7 @@ function EditProfileContent({ profile, onCancel, onSaved }: { profile: UserProfi
   const [tractorModel, setTractorModel] = useState(profile.tractorModel);
   const [tractorHorsepower, setTractorHorsepower] = useState(profile.tractorHorsepower);
   const [attachments, setAttachments] = useState(profile.tractorAttachments.join(', '));
+  const [serviceMode, setServiceMode] = useState<TractorServiceMode>(profile.tractorServiceMode ?? 'tractor_driver');
   const [rateType, setRateType] = useState<'hour' | 'acre' | 'day'>(profile.tractorRateType ?? 'day');
   const [rate, setRate] = useState(profile.tractorRate?.toString() ?? '');
   const [travelRadius, setTravelRadius] = useState(profile.tractorTravelRadius?.toString() ?? '10');
@@ -638,6 +491,14 @@ function EditProfileContent({ profile, onCancel, onSaved }: { profile: UserProfi
   async function save() {
     if (!firstName.trim() || !address.trim() || !coordinates || !Number(rate) || !Number(travelRadius)) {
       setError('Enter your name, work location, rate, and travel distance.');
+      return;
+    }
+    if (serviceMode === 'tractor_driver' && !tractorBrand.trim()) {
+      setError('Add your tractor company before choosing Tractor + driver.');
+      return;
+    }
+    if (profile.tractorOnline && serviceMode !== profile.tractorServiceMode) {
+      setError('Go offline before changing your service mode.');
       return;
     }
     setSaving(true);
@@ -650,6 +511,7 @@ function EditProfileContent({ profile, onCancel, onSaved }: { profile: UserProfi
         homeAddressMapLink: mapLink,
         homeLatitude: coordinates.latitude,
         homeLongitude: coordinates.longitude,
+        tractorServiceMode: serviceMode,
         tractorBrand: tractorBrand.trim(),
         tractorModel: tractorModel.trim(),
         tractorHorsepower: tractorHorsepower.trim(),
@@ -669,6 +531,12 @@ function EditProfileContent({ profile, onCancel, onSaved }: { profile: UserProfi
   return <View style={styles.editCard}>
     <EditField label="First name" value={firstName} onChangeText={setFirstName} placeholder="Enter your first name" />
     <EditField label="Last name" value={lastName} onChangeText={setLastName} placeholder="Enter your last name" />
+    <Text style={styles.fieldLabel}>SERVICE MODE</Text>
+    <View style={styles.serviceModeOptions} accessibilityRole="radiogroup">
+      <ServiceModeOption selected={serviceMode === 'tractor_driver'} onPress={() => setServiceMode('tractor_driver')} title="Tractor + driver" description="I bring my tractor and drive it." icon="tractor-variant" />
+      <ServiceModeOption selected={serviceMode === 'driver_only'} onPress={() => setServiceMode('driver_only')} title="Driver only" description="I drive the farmer’s tractor." icon="account-outline" />
+    </View>
+    {profile.tractorOnline && serviceMode !== profile.tractorServiceMode && <Text style={styles.modeWarning}>Go offline from Home before saving a different service mode.</Text>}
     <PlaceAutocompleteField
       label="Work location"
       value={address}
@@ -684,10 +552,12 @@ function EditProfileContent({ profile, onCancel, onSaved }: { profile: UserProfi
       }}
       hint={coordinates ? 'Location selected.' : 'Search and select your work location.'}
     />
-    <EditField label="Tractor brand" value={tractorBrand} onChangeText={setTractorBrand} placeholder="For example: Mahindra" />
-    <EditField label="Tractor model" value={tractorModel} onChangeText={setTractorModel} placeholder="For example: 575 DI" />
-    <EditField label="Horsepower" value={tractorHorsepower} onChangeText={setTractorHorsepower} placeholder="For example: 45 HP" />
-    <EditField label="Attachments" value={attachments} onChangeText={setAttachments} placeholder="Comma-separated, e.g. Plough, Rotavator" />
+    {serviceMode === 'tractor_driver' && <>
+      <EditField label="Tractor brand" value={tractorBrand} onChangeText={setTractorBrand} placeholder="For example: Mahindra" />
+      <EditField label="Tractor model" value={tractorModel} onChangeText={setTractorModel} placeholder="For example: 575 DI" />
+      <EditField label="Horsepower" value={tractorHorsepower} onChangeText={setTractorHorsepower} placeholder="For example: 45 HP" />
+      <EditField label="Attachments" value={attachments} onChangeText={setAttachments} placeholder="Comma-separated, e.g. Plough, Rotavator" />
+    </>}
     <Text style={styles.fieldLabel}>Rate unit</Text>
     <View style={styles.bufferOptions}>
       {(['hour', 'acre', 'day'] as const).map((value) => <Pressable key={value} style={[styles.bufferOption, rateType === value && styles.bufferOptionSelected]} onPress={() => setRateType(value)} accessibilityRole="radio" accessibilityState={{ checked: rateType === value }}>
@@ -735,6 +605,14 @@ function EditField({ label, value, onChangeText, placeholder, keyboardType = 'de
   </View>;
 }
 
+function ServiceModeOption({ selected, onPress, title, description, icon }: { selected: boolean; onPress: () => void; title: string; description: string; icon: keyof typeof MaterialCommunityIcons.glyphMap }) {
+  return <Pressable style={[styles.serviceModeOption, selected && styles.serviceModeOptionSelected]} onPress={onPress} accessibilityRole="radio" accessibilityState={{ selected }} accessibilityLabel={`${title}: ${description}`}>
+    <View style={[styles.serviceModeIcon, selected && styles.serviceModeIconSelected]}><MaterialCommunityIcons name={icon} size={21} color={selected ? colors.primary : colors.muted} /></View>
+    <View style={styles.serviceModeCopy}><Text style={styles.serviceModeTitle}>{title}</Text><Text style={styles.serviceModeDescription}>{description}</Text></View>
+    <View style={[styles.serviceModeRadio, selected && styles.serviceModeRadioSelected]}>{selected && <View style={styles.serviceModeRadioDot} />}</View>
+  </Pressable>;
+}
+
 function DetailRow({ icon, label, value }: { icon: keyof typeof MaterialCommunityIcons.glyphMap; label: string; value: string }) { return <View style={styles.detailRow}><MaterialCommunityIcons name={icon} size={20} color={colors.primary} /><Text style={styles.cardText}>{label}</Text><Text style={styles.detailValue}>{value}</Text></View>; }
 function TabButton({ label, icon, selected, onPress }: { label: string; icon: keyof typeof Ionicons.glyphMap; selected: boolean; onPress: () => void }) { return <Pressable style={styles.tabButton} onPress={onPress} accessibilityRole="tab" accessibilityState={{ selected }}><Ionicons name={icon} size={22} color={selected ? colors.primary : colors.muted} /><Text style={[styles.tabLabel, selected && styles.tabLabelSelected]}>{label}</Text></Pressable>; }
 
@@ -771,27 +649,6 @@ const styles = StyleSheet.create({
   sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 8, marginBottom: 10 },
   sectionTitle: { color: colors.text, fontSize: 17, fontWeight: '800' },
   sectionMeta: { color: colors.muted, fontSize: 11 },
-  offerCount: { color: colors.primary, fontSize: 12, fontWeight: '800' },
-  offerCard: { padding: 16, marginBottom: 12, borderRadius: 22, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  offerBadge: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 6, marginBottom: 13, borderRadius: 14, backgroundColor: colors.primarySoft },
-  offerBadgeText: { color: colors.primary, fontSize: 11, fontWeight: '800' },
-  offerFarmer: { flexDirection: 'row', alignItems: 'center', gap: 11, marginBottom: 12 },
-  offerAvatar: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 24, backgroundColor: colors.primarySoft },
-  offerAvatarText: { color: colors.primary, fontSize: 19, fontWeight: '800' },
-  offerFarmerCopy: { flex: 1 },
-  offerFarmerName: { color: colors.text, fontSize: 16, fontWeight: '800' },
-  offerTime: { color: colors.muted, fontSize: 13, lineHeight: 20 },
-  offerPrice: { color: colors.text, fontWeight: '800' },
-  offerMeta: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 9 },
-  offerDistance: { color: colors.primary, fontSize: 12, fontWeight: '700' },
-  offerExpiry: { color: colors.warning, fontSize: 12, fontWeight: '700', marginTop: 8 },
-  offerExpiryUrgent: { color: colors.danger },
-  offerHelp: { color: colors.muted, fontSize: 11, lineHeight: 16, marginTop: 8 },
-  offerActions: { flexDirection: 'row', gap: 10, marginTop: 12 },
-  offerAccept: { flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10, borderRadius: 24, backgroundColor: colors.primary },
-  offerAcceptText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800', textAlign: 'center' },
-  offerDecline: { flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 24, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  offerDeclineText: { color: colors.text, fontSize: 14, fontWeight: '700' },
   scheduleCard: { flexDirection: 'row', alignItems: 'center', gap: 11, padding: 13, marginBottom: 8, borderRadius: 18, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   scheduleIcon: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 13, backgroundColor: colors.primarySoft },
   scheduleCopy: { flex: 1, minWidth: 0 },
@@ -821,6 +678,18 @@ const styles = StyleSheet.create({
   bufferOptions: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 8 },
   bufferOption: { minHeight: 34, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10, borderRadius: 17, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   bufferOptionSelected: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
+  serviceModeOptions: { gap: 8, marginBottom: 8 },
+  serviceModeOption: { minHeight: 68, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: 17, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  serviceModeOptionSelected: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
+  serviceModeIcon: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: colors.surfaceMuted },
+  serviceModeIconSelected: { backgroundColor: colors.surface },
+  serviceModeCopy: { flex: 1, minWidth: 0 },
+  serviceModeTitle: { color: colors.text, fontSize: 14, fontWeight: '800' },
+  serviceModeDescription: { color: colors.muted, fontSize: 12, lineHeight: 17, marginTop: 2 },
+  serviceModeRadio: { width: 20, height: 20, alignItems: 'center', justifyContent: 'center', borderRadius: 10, borderWidth: 2, borderColor: colors.border },
+  serviceModeRadioSelected: { borderColor: colors.primary },
+  serviceModeRadioDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.primary },
+  modeWarning: { color: colors.warning, fontSize: 12, lineHeight: 17, marginBottom: 8 },
   bufferText: { color: colors.muted, fontSize: 11, fontWeight: '700' },
   bufferTextSelected: { color: colors.primary },
   repairCard: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: 16, marginBottom: 12, borderRadius: 18, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },

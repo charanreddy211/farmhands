@@ -21,6 +21,7 @@ type Props = {
   onBack?: () => void;
   onProfileChange: (profile: UserProfile) => void;
   onOpenRequests: () => void;
+  onOpenBookings: () => void;
   onOpenGroup: () => void;
   onOpenReviews: () => void;
   onOpenHelpSupport: () => void;
@@ -91,7 +92,7 @@ function isProfileComplete(profile: UserProfile): boolean {
   );
 }
 
-export default function LabourExperienceScreen({ userId, profile, initialScreen, onBack, onProfileChange, onOpenRequests, onOpenGroup, onOpenReviews, onOpenHelpSupport, onOpenReportSupport, onOpenAccountSettings, onSignOut }: Props) {
+export default function LabourExperienceScreen({ userId, profile, initialScreen, onBack, onProfileChange, onOpenRequests, onOpenBookings, onOpenGroup, onOpenReviews, onOpenHelpSupport, onOpenReportSupport, onOpenAccountSettings, onSignOut }: Props) {
   const firstScreen = profile.onboardingComplete && isProfileComplete(profile) ? initialScreen ?? 'home' : 'setup';
   const [screen, setScreen] = useState<Screen | 'setup'>(firstScreen);
   const screenHistory = useRef<Array<Screen | 'setup'>>([]);
@@ -984,6 +985,7 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
     {screen !== 'setup' && <View style={styles.tabBar} accessibilityRole="tablist">
       <TabButton label="Home" icon="home-outline" selected={screen === 'home'} onPress={goHome} />
       <TabButton label="Requests" icon="notifications-outline" selected={false} badgeCount={newRequestCount} onPress={onOpenRequests} />
+      <TabButton label="Bookings" icon="reader-outline" selected={false} onPress={onOpenBookings} />
       <TabButton label="Profile" icon="person-outline" selected={screen === 'profile'} onPress={() => navigateScreen('profile')} />
     </View>}
     <Modal visible={availabilityChoiceDate !== null} transparent animationType="slide" onRequestClose={() => setAvailabilityChoiceDate(null)}>

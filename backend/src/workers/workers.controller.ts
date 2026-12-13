@@ -113,6 +113,7 @@ export class WorkersController {
     @Query('serviceType') serviceType?: 'labour' | 'tractor',
     @Query('tractorMode') tractorMode?: 'with_tractor' | 'driver_only' | 'all',
     @Query('durationHours') durationHours?: string,
+    @Query('startAt') startAt?: string,
   ) {
     return this.workersService.findAll({
       from,
@@ -128,6 +129,7 @@ export class WorkersController {
       serviceType,
       tractorMode,
       durationHours,
+      startAt,
     });
   }
 }

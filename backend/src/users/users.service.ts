@@ -47,6 +47,11 @@ export class UsersService {
     if (tractorOnline && !tractorServiceMode) {
       throw new BadRequestException('Choose a tractor service mode before going online.');
     }
+    if (input.tractorServiceMode !== undefined
+      && input.tractorServiceMode !== user.tractorServiceMode
+      && tractorOnline) {
+      throw new BadRequestException('Turn off online status before changing tractor service mode.');
+    }
     if (!tractorServiceMode && (tractorOnline || tractorInRepair)) {
       throw new BadRequestException('Turn off online and repair status before removing tractor service mode.');
     }
@@ -91,7 +96,7 @@ export class UsersService {
     const user = await this.users.findOne({ where: { id } });
     if (!user) throw new NotFoundException('User profile not found.');
     if (!user.tractorServiceMode || !user.tractorOnline || user.tractorInRepair) {
-      throw new BadRequestException('Go online as a tractor driver before sharing your location.');
+      throw new BadRequestException('Go online before sharing your location.');
     }
     user.tractorCurrentLatitude = input.latitude;
     user.tractorCurrentLongitude = input.longitude;

@@ -171,7 +171,7 @@ export default function FullScreenLoader({
             <Text style={styles.title}>{title}</Text>
             <Text style={styles.subtitle}>{subtitle}</Text>
           </AnimatedView>
-          {!!slowTitle && <AnimatedView style={[styles.messageLayer, styles.slowMessage, { opacity: slowTitleOpacity }]} pointerEvents="none">
+          {!!slowTitle && <AnimatedView style={[styles.messageLayer, styles.slowMessage, { opacity: slowTitleOpacity, pointerEvents: 'none' }]}>
             <Text style={styles.title}>{slowTitle}</Text>
             <Text style={styles.subtitle}>{slowSubtitle}</Text>
           </AnimatedView>}
