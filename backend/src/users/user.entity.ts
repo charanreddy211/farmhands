@@ -108,6 +108,9 @@ export class User {
   @Column({ type: 'varchar', length: 5, default: '18:00' })
   tractorOnlineEndTime!: string;
 
+  @Column({ type: 'date', array: true, default: () => "'{}'", transformer: dateArrayTransformer })
+  tractorAvailableDates!: string[];
+
   @Column({ type: 'integer', default: 30 })
   tractorTravelBufferMinutes!: number;
 

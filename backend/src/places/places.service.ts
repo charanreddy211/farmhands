@@ -16,6 +16,7 @@ type PlaceDetails = {
 
 export type Coordinates = { latitude: number; longitude: number };
 export type DistanceResult = { distanceKm: number | null; isApproximate: boolean };
+export type DrivingRouteResult = { encodedPolyline: string; distanceKm: number | null; durationSeconds: number | null };
 
 type RouteMatrixElement = {
   originIndex?: number;
@@ -30,7 +31,9 @@ export class PlacesService {
   private readonly logger = new Logger(PlacesService.name);
   private readonly apiKey = process.env.GOOGLE_MAPS_API_KEY;
   private readonly routeMatrixUrl = 'https://routes.googleapis.com/distanceMatrix/v2:computeRouteMatrix';
+  private readonly routesUrl = 'https://routes.googleapis.com/directions/v2:computeRoutes';
   private readonly drivingDistanceCache = new Map<string, DistanceResult & { expiresAt: number }>();
+  private readonly drivingRouteCache = new Map<string, DrivingRouteResult & { expiresAt: number }>();
 
   async autocomplete(input: string): Promise<PlacePrediction[]> {
     if (!input?.trim()) return [];
@@ -247,6 +250,59 @@ export class PlacesService {
       }
     }
     return distances;
+  }
+
+  async drivingRoute(origin: Coordinates, destination: Coordinates): Promise<DrivingRouteResult | null> {
+    const key = `${origin.latitude},${origin.longitude}>${destination.latitude},${destination.longitude}`;
+    const cached = this.drivingRouteCache.get(key);
+    if (cached && cached.expiresAt > Date.now()) return cached;
+    if (cached) this.drivingRouteCache.delete(key);
+
+    try {
+      const response = await this.googleRequest(this.routesUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Goog-FieldMask': 'routes.polyline.encodedPolyline,routes.distanceMeters,routes.duration',
+        },
+        body: JSON.stringify({
+          origin: { location: { latLng: origin } },
+          destination: { location: { latLng: destination } },
+          travelMode: 'DRIVE',
+          routingPreference: 'TRAFFIC_AWARE',
+          polylineQuality: 'OVERVIEW',
+          polylineEncoding: 'ENCODED_POLYLINE',
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      const result = await response.json() as {
+        routes?: Array<{
+          polyline?: { encodedPolyline?: string };
+          distanceMeters?: number;
+          duration?: string;
+        }>;
+      };
+      const route = result.routes?.[0];
+      const encodedPolyline = route?.polyline?.encodedPolyline;
+      if (!encodedPolyline) return null;
+      const durationSeconds = route.duration?.endsWith('s') ? Number.parseFloat(route.duration.slice(0, -1)) : null;
+      const value: DrivingRouteResult & { expiresAt: number } = {
+        encodedPolyline,
+        distanceKm: typeof route.distanceMeters === 'number' ? route.distanceMeters / 1000 : null,
+        durationSeconds: durationSeconds !== null && Number.isFinite(durationSeconds) ? durationSeconds : null,
+        expiresAt: Date.now() + 60 * 1000,
+      };
+      this.drivingRouteCache.set(key, value);
+      while (this.drivingRouteCache.size > 1000) {
+        const oldestKey = this.drivingRouteCache.keys().next().value;
+        if (typeof oldestKey !== 'string') break;
+        this.drivingRouteCache.delete(oldestKey);
+      }
+      return value;
+    } catch (error) {
+      this.logger.warn(`Google route preview unavailable: ${error instanceof Error ? error.message : String(error)}`);
+      return null;
+    }
   }
 
   private async googleRequest(url: string, init: RequestInit): Promise<Response> {

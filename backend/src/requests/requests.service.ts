@@ -187,9 +187,10 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
       const groupByLeader = new Map(groups.map((group) => [group.leaderId, group]));
       if (serviceType === 'tractor') {
         const firstDriver = selectedWorkers.find((worker) => worker.id === input.workerIds[0]);
+        const scheduledForLater = Boolean(startAt && startAt.getTime() > Date.now() + 15 * 60 * 1000);
+        const requestedDate = startAt ? currentFarmDate(startAt) : '';
         if (!firstDriver
           || !firstDriver.tractorServiceMode
-          || !firstDriver.tractorOnline
           || firstDriver.tractorInRepair
           || !startAt
           || !input.durationHours
@@ -198,7 +199,9 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
             firstDriver.tractorOnlineEndTime,
             startAt,
             input.durationHours,
-          )) {
+          )
+          || (!scheduledForLater && !firstDriver.tractorOnline)
+          || (scheduledForLater && !firstDriver.tractorAvailableDates?.includes(requestedDate))) {
           throw new BadRequestException('The first selected tractor driver is no longer available during these hours.');
         }
       } else {
@@ -257,7 +260,7 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
           startAt,
           durationHours: serviceType === 'tractor' ? input.durationHours ?? null : null,
           expiresAt: serviceType === 'tractor'
-            ? new Date(Date.now() + 60 * 1000)
+            ? new Date(Date.now() + (startAt && startAt.getTime() > Date.now() + 15 * 60 * 1000 ? 6 * 60 * 60 * 1000 : 60 * 1000))
             : new Date(Date.now() + 6 * 60 * 60 * 1000),
         }),
       );
@@ -481,26 +484,21 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
 
       if (status === RequestResponseAction.ACCEPT) {
         const acceptingWorker = await manager.getRepository(User).findOne({ where: { id: workerId } });
+        const scheduledForLater = Boolean(request.startAt && request.startAt.getTime() > Date.now() + 15 * 60 * 1000);
+        const requestedDate = request.startAt ? currentFarmDate(request.startAt) : request.startDate;
         if (request.serviceType === 'tractor'
           && (!acceptingWorker?.tractorServiceMode
-            || !acceptingWorker.tractorOnline
             || acceptingWorker.tractorInRepair
             || !request.durationHours
             || !isWithinTractorOnlineHours(
               acceptingWorker.tractorOnlineStartTime,
               acceptingWorker.tractorOnlineEndTime,
-              respondedAt,
+              request.startAt ?? respondedAt,
               request.durationHours,
-            ))) {
+            )
+            || (!scheduledForLater && !acceptingWorker.tractorOnline)
+            || (scheduledForLater && !acceptingWorker.tractorAvailableDates?.includes(requestedDate)))) {
           throw new BadRequestException('You are no longer available for this tractor booking.');
-        }
-        if (request.serviceType === 'tractor' && request.durationHours) {
-          request.startAt = respondedAt;
-          request.startDate = currentFarmDate(respondedAt);
-          request.endDate = currentFarmDate(new Date(
-            respondedAt.getTime() + request.durationHours * 60 * 60 * 1000,
-          ));
-          await manager.getRepository(RequestEntity).save(request);
         }
         const conflictQuery = manager.getRepository(Booking).createQueryBuilder('booking')
           .innerJoin('booking.request', 'booked_request')
@@ -631,17 +629,21 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
       }
 
       const driver = await manager.getRepository(User).findOne({ where: { id: nextRecipient.workerId } });
+      const scheduledForLater = Boolean(request.startAt && request.startAt.getTime() > now.getTime() + 15 * 60 * 1000);
+      const requestedDate = request.startAt ? currentFarmDate(request.startAt) : request.startDate;
       const canAccept = Boolean(
         driver?.tractorServiceMode
-        && driver.tractorOnline
         && !driver.tractorInRepair
         && request.durationHours
         && isWithinTractorOnlineHours(
           driver.tractorOnlineStartTime,
           driver.tractorOnlineEndTime,
-          now,
+          request.startAt ?? now,
           request.durationHours,
-        ),
+        )
+        && (scheduledForLater
+          ? driver.tractorAvailableDates?.includes(requestedDate)
+          : driver.tractorOnline),
       );
       if (!canAccept || !driver || !request.durationHours) {
         nextRecipient.status = 'cancelled';
@@ -650,9 +652,10 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
         continue;
       }
 
-      const endAt = new Date(now.getTime() + request.durationHours * 60 * 60 * 1000);
-      const startDate = currentFarmDate(now);
-      const endDate = currentFarmDate(endAt);
+      const bookingStartAt = request.startAt ?? now;
+      const endAt = new Date(bookingStartAt.getTime() + request.durationHours * 60 * 60 * 1000);
+      const startDate = request.startAt ? request.startDate : currentFarmDate(now);
+      const endDate = request.startAt ? request.endDate : currentFarmDate(endAt);
       const conflictCount = await manager.getRepository(Booking).createQueryBuilder('booking')
         .innerJoin('booking.request', 'booked_request')
         .innerJoin('booking.worker', 'worker')
@@ -666,7 +669,7 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
           OR (booked_request."serviceType" <> 'tractor'
             AND booked_request."startDate" <= :endDate
             AND booked_request."endDate" >= :startDate)
-        )`, { startAt: now, endAt, startDate, endDate })
+        )`, { startAt: bookingStartAt, endAt, startDate, endDate })
         .getCount();
       if (conflictCount) {
         nextRecipient.status = 'cancelled';
@@ -678,7 +681,7 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
       nextRecipient.status = 'pending';
       nextRecipient.respondedAt = null;
       await recipientRepository.save(nextRecipient);
-      request.expiresAt = new Date(now.getTime() + 60 * 1000);
+      request.expiresAt = new Date(now.getTime() + (scheduledForLater ? 6 * 60 * 60 * 1000 : 60 * 1000));
       await manager.getRepository(RequestEntity).save(request);
       return nextRecipient.workerId;
     }
@@ -862,6 +865,19 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
       && now.getTime() - booking.worker.tractorLocationUpdatedAt.getTime() <= TRACTOR_LOCATION_FRESHNESS_MS;
     const farmLatitude = typeof farm?.latitude === 'number' ? farm.latitude : booking.farmer.homeLatitude;
     const farmLongitude = typeof farm?.longitude === 'number' ? farm.longitude : booking.farmer.homeLongitude;
+    const routeOrigin = trackingActive
+      && driverLocationIsFresh
+      && booking.worker.tractorCurrentLatitude !== null
+      && booking.worker.tractorCurrentLongitude !== null
+      ? { latitude: booking.worker.tractorCurrentLatitude, longitude: booking.worker.tractorCurrentLongitude }
+      : null;
+    const routeDestination = typeof farmLatitude === 'number' && Number.isFinite(farmLatitude)
+      && typeof farmLongitude === 'number' && Number.isFinite(farmLongitude)
+      ? { latitude: farmLatitude, longitude: farmLongitude }
+      : null;
+    const drivingRoute = booking.request.serviceType === 'tractor' && routeOrigin && routeDestination
+      ? await this.places.drivingRoute(routeOrigin, routeDestination)
+      : null;
     return {
       request: this.requestSummary(booking.request),
       booking: {
@@ -899,6 +915,9 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
           && Number.isFinite(farmLongitude)
           ? { latitude: farmLatitude, longitude: farmLongitude }
           : null,
+        routePolyline: drivingRoute?.encodedPolyline ?? null,
+        routeDistanceKm: drivingRoute?.distanceKm ?? null,
+        routeDurationSeconds: drivingRoute?.durationSeconds ?? null,
       } : null,
     };
   }

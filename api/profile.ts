@@ -47,6 +47,7 @@ export type UserProfile = {
   tractorOnline: boolean;
   tractorOnlineStartTime: string;
   tractorOnlineEndTime: string;
+  tractorAvailableDates: string[];
   tractorTravelBufferMinutes: number;
   tractorInRepair: boolean;
   tractorBrand: string;
@@ -61,7 +62,7 @@ export type UserProfile = {
   createdAt: string;
 };
 
-export type ProfileDetails = Pick<UserProfile, 'firstName' | 'lastName' | 'email' | 'homeAddress' | 'homeAddressMapLink' | 'homeLatitude' | 'homeLongitude' | 'profileImageUrl' | 'roles' | 'preferredLanguage' | 'onboardingComplete' | 'labourSkills' | 'labourArea' | 'labourDailyRate' | 'labourTravelRadius' | 'labourLatitude' | 'labourLongitude' | 'labourAvailable' | 'labourAvailableDates' | 'labourShift' | 'farms'> & Partial<Pick<UserProfile, 'tractorServiceMode' | 'tractorOnline' | 'tractorOnlineStartTime' | 'tractorOnlineEndTime' | 'tractorTravelBufferMinutes' | 'tractorInRepair' | 'tractorBrand' | 'tractorModel' | 'tractorHorsepower' | 'tractorAttachments' | 'tractorRateType' | 'tractorRate' | 'tractorTravelRadius' | 'tractorLicenceStatus' | 'tractorIdStatus'>> & {
+export type ProfileDetails = Pick<UserProfile, 'firstName' | 'lastName' | 'email' | 'homeAddress' | 'homeAddressMapLink' | 'homeLatitude' | 'homeLongitude' | 'profileImageUrl' | 'roles' | 'preferredLanguage' | 'onboardingComplete' | 'labourSkills' | 'labourArea' | 'labourDailyRate' | 'labourTravelRadius' | 'labourLatitude' | 'labourLongitude' | 'labourAvailable' | 'labourAvailableDates' | 'labourShift' | 'farms'> & Partial<Pick<UserProfile, 'tractorServiceMode' | 'tractorOnline' | 'tractorOnlineStartTime' | 'tractorOnlineEndTime' | 'tractorAvailableDates' | 'tractorTravelBufferMinutes' | 'tractorInRepair' | 'tractorBrand' | 'tractorModel' | 'tractorHorsepower' | 'tractorAttachments' | 'tractorRateType' | 'tractorRate' | 'tractorTravelRadius' | 'tractorLicenceStatus' | 'tractorIdStatus'>> & {
   labourAvailablePeopleByDate?: Record<string, number>;
 };
 export type UpdateProfileInput = Partial<ProfileDetails>;

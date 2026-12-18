@@ -703,6 +703,11 @@ export class WorkersService {
     }
     const searchStartAt = requestedStartAt && requestedStartAt > now ? requestedStartAt : now;
     const searchEndAt = new Date(searchStartAt.getTime() + (tractorDurationHours ?? 0) * 60 * 60 * 1000);
+    // A scheduled job is different from a live job. Scheduled searches use the
+    // driver's saved work location and selected future date; live searches use
+    // the online switch and a fresh GPS position.
+    const isScheduledTractorSearch = serviceType === 'tractor'
+      && Boolean(requestedStartAt && requestedStartAt.getTime() > now.getTime() + 15 * 60 * 1000);
     // Online status is the driver's explicit availability signal. Allow a
     // short reconnect/background gap for the last GPS fix; the app refreshes
     // this value every 30 seconds while online.
@@ -720,10 +725,14 @@ export class WorkersService {
       .where(':role = ANY(user.roles)', { role: 'labour' })
       .andWhere("user.firstName <> ''")
       .andWhere(serviceType === 'tractor' ? 'user.tractorServiceMode IS NOT NULL' : 'user.tractorServiceMode IS NULL')
-      .andWhere(serviceType === 'tractor' ? 'user.tractorOnline = :tractorOnline' : '1=1', { tractorOnline: true })
+      .andWhere(serviceType === 'tractor' && !isScheduledTractorSearch ? 'user.tractorOnline = :tractorOnline' : '1=1', { tractorOnline: true })
       .andWhere(serviceType === 'tractor' ? 'user.tractorInRepair = :tractorInRepair' : '1=1', { tractorInRepair: false })
-      .andWhere(serviceType === 'tractor' ? 'user.tractorLocationUpdatedAt >= :locationFreshness' : '1=1', { locationFreshness: tractorLocationFreshness })
-      .andWhere(serviceType === 'tractor' ? 'user.tractorCurrentLatitude IS NOT NULL AND user.tractorCurrentLongitude IS NOT NULL' : '1=1')
+      .andWhere(serviceType === 'tractor' && !isScheduledTractorSearch ? 'user.tractorLocationUpdatedAt >= :locationFreshness' : '1=1', { locationFreshness: tractorLocationFreshness })
+      .andWhere(serviceType === 'tractor'
+        ? (isScheduledTractorSearch
+          ? 'COALESCE(user.labourLatitude, user.homeLatitude) IS NOT NULL AND COALESCE(user.labourLongitude, user.homeLongitude) IS NOT NULL'
+          : 'user.tractorCurrentLatitude IS NOT NULL AND user.tractorCurrentLongitude IS NOT NULL')
+        : '1=1')
       .andWhere(serviceType === 'tractor' && input.tractorMode === 'with_tractor' ? 'user.tractorServiceMode = :tractorDriver' : '1=1', { tractorDriver: 'tractor_driver' })
       .andWhere(serviceType === 'tractor' && input.tractorMode === 'driver_only' ? 'user.tractorServiceMode = :driverOnlyMode' : '1=1', { driverOnlyMode: 'driver_only' })
       .orderBy('user.firstName', 'ASC')
@@ -838,8 +847,12 @@ export class WorkersService {
       }
       if (workedWithIds && !workedWithIds.has(worker.id)) return [];
 
-      const workerLatitude = serviceType === 'tractor' ? worker.tractorCurrentLatitude : worker.labourLatitude;
-      const workerLongitude = serviceType === 'tractor' ? worker.tractorCurrentLongitude : worker.labourLongitude;
+      const workerLatitude = serviceType === 'tractor'
+        ? (isScheduledTractorSearch ? worker.labourLatitude ?? worker.homeLatitude : worker.tractorCurrentLatitude)
+        : worker.labourLatitude;
+      const workerLongitude = serviceType === 'tractor'
+        ? (isScheduledTractorSearch ? worker.labourLongitude ?? worker.homeLongitude : worker.tractorCurrentLongitude)
+        : worker.labourLongitude;
       const coordinates = isValidCoordinates(workerLatitude, workerLongitude)
         ? { latitude: workerLatitude as number, longitude: workerLongitude as number }
         : null;
@@ -850,6 +863,8 @@ export class WorkersService {
         searchStartAt,
         tractorDurationHours ?? 0,
       )) return [];
+      if (isScheduledTractorSearch
+        && !worker.tractorAvailableDates?.includes(currentFarmDate(searchStartAt))) return [];
       const directDistanceKm = center && coordinates ? distanceInKm(center, coordinates) : null;
       const travelRadiusKm = serviceType === 'tractor' ? worker.tractorTravelRadius : worker.labourTravelRadius;
       if (directDistanceKm !== null && travelRadiusKm !== null
@@ -878,7 +893,9 @@ export class WorkersService {
         tractorRate: worker.tractorRate,
         tractorLicenceStatus: worker.tractorLicenceStatus,
         available: serviceType === 'tractor'
-          ? worker.tractorOnline && !tractorBusyWorkerIds.has(worker.id)
+          ? (isScheduledTractorSearch
+            ? worker.tractorAvailableDates?.includes(currentFarmDate(searchStartAt)) === true
+            : worker.tractorOnline) && !tractorBusyWorkerIds.has(worker.id)
           : requestedDates.length
             ? availableForRange
             : isSameDayAvailabilityOpen() && worker.labourAvailable && !bookedDates.has(currentFarmDate()),
