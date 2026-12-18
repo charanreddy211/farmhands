@@ -360,6 +360,8 @@ export default function BookingsScreen({
         </View>
       </View>}
 
+      {selectedType === 'booking' && detail && selectedRequest?.serviceType === 'tractor' && <TractorLiveLocationCard requestId={selectedRequest.id} workerId={detail.booking.workerId} userId={farmerId} />}
+
       {detailLoading ? <View style={styles.loadingState}><ActivityIndicator color={colors.primary} /><Text style={styles.emptyText}>Loading contact and farm details…</Text></View>
         : <View style={styles.detailsCard}>
           <DetailRow icon="calendar-outline" label={selectedRequest?.serviceType === 'tractor' ? 'Start time' : 'Dates'} value={selectedRequest ? selectedRequest.serviceType === 'tractor' ? formatTractorStart(selectedRequest.startAt) : formatDateRange(selectedRequest.startDate, selectedRequest.endDate) : ''} />
@@ -381,7 +383,6 @@ export default function BookingsScreen({
       {selectedType === 'request' && selectedItem.responseStatus === 'pending' && selectedItem.expiresAt && <Text style={styles.helperText}>{countdown(selectedItem.expiresAt)} · Phone numbers are shared after a worker accepts.</Text>}
       {selectedType === 'request' && selectedItem.declineReason === 'already_booked'
         && <Text style={styles.helperText}>Worker unavailable — they accepted another booking for overlapping dates.</Text>}
-      {selectedType === 'booking' && detail && selectedRequest?.serviceType === 'tractor' && <TractorLiveLocationCard requestId={selectedRequest.id} workerId={detail.booking.workerId} userId={farmerId} />}
       {selectedType === 'booking' && detail && <View style={styles.costCard}>
         <Text style={styles.costFormula}>{selectedRequest?.serviceType === 'tractor'
           ? 'Agreed total offer'

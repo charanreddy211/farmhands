@@ -106,7 +106,7 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
     }
   }
 
-  async function saveSchedule(input: Pick<UpdateProfileInput, 'tractorOnlineStartTime' | 'tractorOnlineEndTime' | 'tractorTravelBufferMinutes' | 'tractorInRepair'>) {
+  async function saveSchedule(input: Pick<UpdateProfileInput, 'tractorOnlineStartTime' | 'tractorOnlineEndTime' | 'tractorAvailableDates' | 'tractorTravelBufferMinutes' | 'tractorInRepair'>) {
     setSaving(true);
     setError('');
     try {
@@ -298,7 +298,7 @@ function ScheduleContent({ profile, bookings, saving, error, onCancel, onSave }:
   saving: boolean;
   error: string;
   onCancel: () => void;
-  onSave: (settings: Pick<UpdateProfileInput, 'tractorOnlineStartTime' | 'tractorOnlineEndTime' | 'tractorTravelBufferMinutes' | 'tractorInRepair'>) => void;
+  onSave: (settings: Pick<UpdateProfileInput, 'tractorOnlineStartTime' | 'tractorOnlineEndTime' | 'tractorAvailableDates' | 'tractorTravelBufferMinutes' | 'tractorInRepair'>) => void;
 }) {
   const bringsTractor = profile.tractorServiceMode === 'tractor_driver';
   const [selectedDate, setSelectedDate] = useState(farmDateKey(new Date()));
@@ -307,8 +307,9 @@ function ScheduleContent({ profile, bookings, saving, error, onCancel, onSave }:
   const [travelBufferMinutes, setTravelBufferMinutes] = useState(profile.tractorTravelBufferMinutes);
   const [inRepair, setInRepair] = useState(profile.tractorInRepair);
   const [validationError, setValidationError] = useState('');
+  const [availableDates, setAvailableDates] = useState<string[]>(profile.tractorAvailableDates ?? []);
   const today = farmDateKey(new Date());
-  const dates = [today, addDaysToFarmDate(today, 1), addDaysToFarmDate(today, 2)];
+  const dates = Array.from({ length: 7 }, (_, index) => addDaysToFarmDate(today, index));
   const dayBookings = bookings
     .filter((item) => item.request.startAt && farmDateKey(new Date(item.request.startAt)) === selectedDate)
     .sort((left, right) => Date.parse(left.request.startAt ?? '') - Date.parse(right.request.startAt ?? ''));
@@ -329,24 +330,35 @@ function ScheduleContent({ profile, bookings, saving, error, onCancel, onSave }:
     onSave({
       tractorOnlineStartTime: startTime,
       tractorOnlineEndTime: endTime,
+      tractorAvailableDates: availableDates.filter((date) => date > today),
       tractorTravelBufferMinutes: travelBufferMinutes,
       tractorInRepair: inRepair,
     });
   }
 
   return <>
-    <View style={styles.dayTabs} accessibilityRole="tablist">
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.dayTabs} accessibilityRole="tablist">
       {dates.map((date, index) => <Pressable
         key={date}
-        style={[styles.dayTab, selectedDate === date && styles.dayTabSelected]}
-        onPress={() => setSelectedDate(date)}
-        accessibilityRole="tab"
-        accessibilityState={{ selected: selectedDate === date }}
+        style={[styles.dayTab, availableDates.includes(date) && styles.dayTabAvailable, selectedDate === date && styles.dayTabSelected]}
+        onPress={() => {
+          setSelectedDate(date);
+          if (date > today) {
+            setAvailableDates((current) => current.includes(date) ? current.filter((value) => value !== date) : [...current, date].sort());
+          }
+        }}
+        accessibilityRole="checkbox"
+        accessibilityState={{ checked: availableDates.includes(date) }}
       >
         <Text style={[styles.dayTabText, selectedDate === date && styles.dayTabTextSelected]}>
           {index === 0 ? 'Today' : index === 1 ? 'Tomorrow' : scheduleDayLabel(date)}
         </Text>
+        <Text style={[styles.dayTabStatus, availableDates.includes(date) && styles.dayTabStatusAvailable, selectedDate === date && styles.dayTabTextSelected]}>{date === today ? 'Live' : availableDates.includes(date) ? 'Available' : 'Off'}</Text>
       </Pressable>)}
+    </ScrollView>
+    <View style={styles.futureAvailabilityHint}>
+      <Ionicons name="calendar-outline" size={18} color={colors.primary} />
+      <Text style={styles.cardText}>Tap a future date to mark yourself available. Farmers can send requests for that date even when you are offline now.</Text>
     </View>
     <View style={styles.timelineCard}>
       <View style={styles.timelineHeading}>
@@ -656,8 +668,11 @@ const styles = StyleSheet.create({
   scheduleEmpty: { padding: 13, marginBottom: 12, borderRadius: 18, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
   dayTabs: { flexDirection: 'row', gap: 8, marginBottom: 12 },
   dayTab: { minHeight: 36, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 13, borderRadius: 18, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  dayTabAvailable: { borderColor: colors.success, backgroundColor: colors.successSoft },
   dayTabSelected: { borderColor: colors.primary, backgroundColor: colors.primary },
   dayTabText: { color: colors.text, fontSize: 12, fontWeight: '700' },
+  dayTabStatus: { color: colors.muted, fontSize: 9, marginTop: 2 },
+  dayTabStatusAvailable: { color: colors.success, fontWeight: '800' },
   dayTabTextSelected: { color: '#FFFFFF' },
   timelineCard: { padding: 15, marginBottom: 14, borderRadius: 22, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   timelineHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
@@ -672,6 +687,7 @@ const styles = StyleSheet.create({
   freeSlot: { padding: 13, marginTop: 5, borderRadius: 14, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.success, backgroundColor: colors.successSoft },
   freeSlotTitle: { color: colors.success, fontSize: 13, fontWeight: '800' },
   settingsCard: { padding: 16, marginBottom: 12, borderRadius: 22, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  futureAvailabilityHint: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, marginBottom: 12, borderRadius: 16, backgroundColor: colors.primarySoft },
   timeInputs: { flexDirection: 'row', gap: 12, marginTop: 12, marginBottom: 14 },
   timeInput: { flex: 1 },
   timeField: { minHeight: 44, paddingHorizontal: 12, borderRadius: 13, borderWidth: 1, borderColor: colors.border, color: colors.text, backgroundColor: colors.surface, fontSize: 14 },

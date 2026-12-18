@@ -121,6 +121,9 @@ export type BookingDetails = {
     trackingActive: boolean;
     driverLocation: { latitude: number; longitude: number; updatedAt: string } | null;
     farmLocation: { latitude: number; longitude: number } | null;
+    routePolyline: string | null;
+    routeDistanceKm: number | null;
+    routeDurationSeconds: number | null;
   } | null;
 };
 

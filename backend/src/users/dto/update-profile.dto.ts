@@ -235,6 +235,13 @@ export class UpdateProfileDto {
   @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
   tractorOnlineEndTime?: string;
 
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @ArrayMaxSize(366)
+  @IsDateString({}, { each: true })
+  tractorAvailableDates?: string[];
+
   @ValidateIf((_object, value) => value !== undefined)
   @Type(() => Number)
   @IsInt()

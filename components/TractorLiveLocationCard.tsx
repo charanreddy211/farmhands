@@ -42,21 +42,57 @@ function mapPoint(latitude: number, longitude: number, bounds: {
   };
 }
 
-function RoutePreview({ driver, farm }: {
+function decodePolyline(encoded: string): Array<{ latitude: number; longitude: number }> {
+  const points: Array<{ latitude: number; longitude: number }> = [];
+  let index = 0;
+  let latitude = 0;
+  let longitude = 0;
+  while (index < encoded.length) {
+    let shift = 0;
+    let result = 0;
+    let byte = 0;
+    do {
+      if (index >= encoded.length) return points;
+      byte = encoded.charCodeAt(index++) - 63;
+      result |= (byte & 0x1f) << shift;
+      shift += 5;
+    } while (byte >= 0x20);
+    latitude += (result & 1) ? ~(result >> 1) : result >> 1;
+
+    shift = 0;
+    result = 0;
+    do {
+      if (index >= encoded.length) return points;
+      byte = encoded.charCodeAt(index++) - 63;
+      result |= (byte & 0x1f) << shift;
+      shift += 5;
+    } while (byte >= 0x20);
+    longitude += (result & 1) ? ~(result >> 1) : result >> 1;
+    points.push({ latitude: latitude / 1e5, longitude: longitude / 1e5 });
+  }
+  return points;
+}
+
+function RoutePreview({ driver, farm, routePolyline }: {
   driver: { latitude: number; longitude: number };
   farm: { latitude: number; longitude: number };
+  routePolyline?: string | null;
 }) {
+  const routePoints = routePolyline ? decodePolyline(routePolyline) : [];
+  const allPoints = [driver, farm, ...routePoints];
   const bounds = {
-    minLatitude: Math.min(driver.latitude, farm.latitude),
-    maxLatitude: Math.max(driver.latitude, farm.latitude),
-    minLongitude: Math.min(driver.longitude, farm.longitude),
-    maxLongitude: Math.max(driver.longitude, farm.longitude),
+    minLatitude: Math.min(...allPoints.map((point) => point.latitude)),
+    maxLatitude: Math.max(...allPoints.map((point) => point.latitude)),
+    minLongitude: Math.min(...allPoints.map((point) => point.longitude)),
+    maxLongitude: Math.max(...allPoints.map((point) => point.longitude)),
   };
   const driverPoint = mapPoint(driver.latitude, driver.longitude, bounds);
   const farmPoint = mapPoint(farm.latitude, farm.longitude, bounds);
-  const controlX = (driverPoint.x + farmPoint.x) / 2 + 22;
-  const controlY = (driverPoint.y + farmPoint.y) / 2 - 26;
-  const path = `M ${driverPoint.x} ${driverPoint.y} Q ${controlX} ${controlY} ${farmPoint.x} ${farmPoint.y}`;
+  const pathPoints = routePoints.length > 1 ? routePoints : [driver, farm];
+  const path = pathPoints.map((point, index) => {
+    const mapped = mapPoint(point.latitude, point.longitude, bounds);
+    return `${index === 0 ? 'M' : 'L'} ${mapped.x} ${mapped.y}`;
+  }).join(' ');
 
   return <View style={styles.mapPreview} accessibilityLabel="Approximate live route from the tractor to the farm">
     <Svg width="100%" height="100%" viewBox="0 0 320 220">
@@ -154,16 +190,24 @@ export default function TractorLiveLocationCard({ requestId, workerId, userId }:
       </View>
       {liveLocation?.trackingActive && !completed && <View style={styles.liveBadge}><View style={styles.liveDot} /><Text style={styles.liveText}>LIVE</Text></View>}
     </View>
-    {!!liveLocation && <View style={styles.progressSteps} accessibilityLabel={`Tractor booking status: ${currentProgress.replace('_', ' ')}`}>
-      {progressSteps.map((step, index) => {
-        const reached = index <= activeProgressIndex || completed;
-        return <View key={step.value} style={styles.progressStep}>
-          <View style={[styles.progressRail, reached && styles.progressRailActive]} />
-          <Text style={[styles.progressLabel, reached && styles.progressLabelActive]}>{step.label}</Text>
-        </View>;
-      })}
+    {driverLocation && farmLocation && <Pressable
+      style={styles.mapTapArea}
+      onPress={() => { void openMap(); }}
+      disabled={!canOpenMap}
+      accessibilityRole="button"
+      accessibilityLabel="Open live tractor route on map"
+    >
+      <RoutePreview driver={driverLocation} farm={farmLocation} routePolyline={liveLocation?.routePolyline} />
+      <View style={styles.mapTapLabel}>
+        <Ionicons name="map-outline" size={16} color={colors.primary} />
+        <Text style={styles.mapTapText}>{canOpenMap ? 'Tap the map to see where the tractor is' : 'Live route will appear here'}</Text>
+      </View>
+    </Pressable>}
+    {!driverLocation && farmLocation && !completed && <View style={styles.waitingMap} accessibilityLabel="Waiting for the driver's live location">
+      <Ionicons name="map-outline" size={28} color={colors.primary} />
+      <Text style={styles.waitingMapTitle}>Live map is ready</Text>
+      <Text style={styles.waitingMapText}>The driver’s location will appear here when they start travelling.</Text>
     </View>}
-    {driverLocation && farmLocation && <RoutePreview driver={driverLocation} farm={farmLocation} />}
     {loading && !driverLocation
       ? <View style={styles.loading}><ActivityIndicator size="small" color={colors.primary} /><Text style={styles.info}>Getting the latest location…</Text></View>
       : liveLocation?.trackingActive
@@ -178,13 +222,24 @@ export default function TractorLiveLocationCard({ requestId, workerId, userId }:
             <Ionicons name="location-outline" size={18} color={colors.primary} />
             <Text style={styles.info}>{farmLocation ? 'Farmer’s selected farm pin is ready' : 'Add a farm map pin to show the destination'}</Text>
           </View>
-          <Text style={styles.mapCaption}>Route preview is approximate; open Maps for turn-by-turn directions.</Text>
+          <Text style={styles.mapCaption}>{liveLocation?.routePolyline
+            ? 'Google road route · tap the map for turn-by-turn directions.'
+            : 'Road route is loading · tap the map for turn-by-turn directions.'}</Text>
           <Pressable style={[styles.mapButton, !canOpenMap && styles.disabled]} onPress={() => { void openMap(); }} disabled={!canOpenMap} accessibilityRole="button">
             <Ionicons name="map-outline" size={18} color={canOpenMap ? '#FFFFFF' : colors.muted} />
             <Text style={[styles.mapButtonText, !canOpenMap && styles.disabledText]}>View both locations on map</Text>
           </Pressable>
         </>
         : <Text style={styles.info}>Live location is available after the driver accepts and while the booked hours are active.</Text>}
+    {!!liveLocation && <View style={styles.progressSteps} accessibilityLabel={`Tractor booking status: ${currentProgress.replace('_', ' ')}`}>
+      {progressSteps.map((step, index) => {
+        const reached = index <= activeProgressIndex || completed;
+        return <View key={step.value} style={styles.progressStep}>
+          <View style={[styles.progressRail, reached && styles.progressRailActive]} />
+          <Text style={[styles.progressLabel, reached && styles.progressLabelActive]}>{step.label}</Text>
+        </View>;
+      })}
+    </View>}
     {!!error && <Text style={styles.error} accessibilityRole="alert">{error}</Text>}
     {!!mapError && <Text style={styles.error} accessibilityRole="alert">{mapError}</Text>}
   </View>;
@@ -194,7 +249,13 @@ const styles = StyleSheet.create({
   card: { padding: 15, marginTop: 12, marginBottom: 12, borderRadius: 20, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   heading: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 },
   icon: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 13, backgroundColor: colors.primarySoft },
-  mapPreview: { width: '100%', height: 210, position: 'relative', overflow: 'hidden', borderRadius: 18, marginBottom: 8 },
+  mapTapArea: { padding: 3, marginBottom: 8, borderRadius: 20, borderWidth: 2, borderColor: colors.primary, backgroundColor: colors.primarySoft },
+  mapPreview: { width: '100%', height: 210, position: 'relative', overflow: 'hidden', borderRadius: 16, marginBottom: 0 },
+  mapTapLabel: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 36 },
+  mapTapText: { color: colors.primary, fontSize: 11, fontWeight: '800' },
+  waitingMap: { alignItems: 'center', justifyContent: 'center', minHeight: 150, padding: 18, marginBottom: 8, borderRadius: 18, borderWidth: 2, borderColor: colors.primary, backgroundColor: colors.primarySoft },
+  waitingMapTitle: { color: colors.text, fontSize: 15, fontWeight: '800', marginTop: 7 },
+  waitingMapText: { maxWidth: 260, color: colors.muted, fontSize: 12, lineHeight: 18, textAlign: 'center', marginTop: 4 },
   mapPinLabel: { position: 'absolute', width: 28, height: 28, alignItems: 'center', justifyContent: 'center', marginLeft: -14, marginTop: -14, borderRadius: 9, backgroundColor: '#FFF4D6', borderWidth: 1, borderColor: '#F6D48B' },
   farmPinLabel: { position: 'absolute', width: 28, height: 28, alignItems: 'center', justifyContent: 'center', marginLeft: -14, marginTop: -14, borderRadius: 14, backgroundColor: '#FFFFFF' },
   progressSteps: { flexDirection: 'row', gap: 5, marginTop: 3, marginBottom: 12 },
