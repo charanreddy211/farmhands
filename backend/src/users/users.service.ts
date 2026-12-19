@@ -95,8 +95,8 @@ export class UsersService {
   async updateTractorLocation(id: string, input: UpdateTractorLocationDto): Promise<void> {
     const user = await this.users.findOne({ where: { id } });
     if (!user) throw new NotFoundException('User profile not found.');
-    if (!user.tractorServiceMode || !user.tractorOnline || user.tractorInRepair) {
-      throw new BadRequestException('Go online before sharing your location.');
+    if (!user.tractorServiceMode || user.tractorInRepair) {
+      throw new BadRequestException('Complete your tractor service profile before sharing your location.');
     }
     user.tractorCurrentLatitude = input.latitude;
     user.tractorCurrentLongitude = input.longitude;

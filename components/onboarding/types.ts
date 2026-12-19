@@ -9,7 +9,5 @@ export type SetupStep =
   | 'driverMode'
   | 'tractor'
   | 'rates'
-  | 'documents'
-  | 'verification'
   | 'farmer';
 

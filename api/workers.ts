@@ -63,6 +63,10 @@ export type WorkerSearchResponse = {
   bookedWorkerIds: string[];
   suggestions: Array<{ date: string; workerCount: number; peopleCount: number }>;
   skills: string[];
+  distanceExclusions?: {
+    farmerRadius: number;
+    driverTravelRadius: number;
+  };
 };
 
 export type WorkerAttendanceStatus = 'all_attended' | 'fewer_attended' | 'nobody_showed' | 'came_late' | 'everything_fine';

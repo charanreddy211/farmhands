@@ -59,6 +59,7 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [logoutVisible, setLogoutVisible] = useState(false);
+  const [editFromHome, setEditFromHome] = useState(false);
   const rateLabel = profile.tractorRate && profile.tractorRateType
     ? `₹${profile.tractorRate.toLocaleString('en-IN')} per ${profile.tractorRateType}`
     : 'Rate not set';
@@ -189,7 +190,7 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
       : screen === 'earnings'
         ? 'Earnings'
         : screen === 'edit'
-          ? 'Edit profile'
+          ? (editFromHome ? 'Change service' : 'Edit profile')
           : null;
 
   return <View style={styles.page}>
@@ -199,9 +200,9 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
         <View style={styles.headerCopy}>
           <Text style={styles.eyebrow}>{profile.tractorServiceMode === 'driver_only' ? 'DRIVER' : 'TRACTOR DRIVER'}</Text>
           <Text style={styles.title}>{screenTitle ?? <>Ready to <Text style={styles.titleAccent}>work?</Text></>}</Text>
-          <Text style={styles.subtitle}>{screen === 'home' ? 'పని చేయడానికి సిద్ధమా?' : screen === 'schedule' ? 'Your bookings and availability.' : screen === 'earnings' ? 'Completed jobs.' : screen === 'edit' ? 'Keep your service details up to date.' : profile.tractorServiceMode === 'tractor_driver' ? 'Your tractor service details.' : 'Your driver service details.'}</Text>
+          <Text style={styles.subtitle}>{screen === 'home' ? 'పని చేయడానికి సిద్ధమా?' : screen === 'schedule' ? 'Your bookings and availability.' : screen === 'earnings' ? 'Completed jobs.' : screen === 'edit' ? (editFromHome ? 'Choose how to work and set your rate.' : 'Keep your service details up to date.') : profile.tractorServiceMode === 'tractor_driver' ? 'Your tractor service details.' : 'Your driver service details.'}</Text>
         </View>
-        {screen === 'profile' && <Pressable style={styles.profileEditButton} onPress={() => setScreen('edit')} accessibilityRole="button" accessibilityLabel="Edit profile">
+        {screen === 'profile' && <Pressable style={styles.profileEditButton} onPress={() => { setEditFromHome(false); setScreen('edit'); }} accessibilityRole="button" accessibilityLabel="Edit profile">
           <Ionicons name="pencil" size={18} color={colors.primary} />
         </Pressable>}
       </View>
@@ -215,6 +216,7 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
         saving={saving}
         error={error}
         onToggleOnline={() => { void toggleOnline(); }}
+        onChangeService={() => { setEditFromHome(true); setScreen('edit'); }}
       />}
       {screen === 'schedule' && <ScheduleContent
         profile={profile}
@@ -224,10 +226,10 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
         onCancel={() => { setError(''); setScreen('home'); }}
         onSave={(settings) => { void saveSchedule(settings); }}
       />}
-      {screen === 'profile' && <ProfileContent profile={profile} rateLabel={rateLabel} onEdit={() => setScreen('edit')} onOpenEarnings={() => setScreen('earnings')} onOpenHelpSupport={onOpenHelpSupport} onOpenLogout={() => setLogoutVisible(true)} />}
+      {screen === 'profile' && <ProfileContent profile={profile} rateLabel={rateLabel} onEdit={() => { setEditFromHome(false); setScreen('edit'); }} onOpenEarnings={() => setScreen('earnings')} onOpenHelpSupport={onOpenHelpSupport} onOpenLogout={() => setLogoutVisible(true)} />}
       {screen === 'earnings' && <EarningsContent bookings={earningsBookings} loading={earningsLoading} error={earningsError} onOpenBookings={onOpenBookings} />}
-      {screen === 'edit' && <EditProfileContent profile={profile} onCancel={() => setScreen('profile')} onSaved={(saved) => { onProfileChange(saved); setScreen('profile'); }} />}
-    </ScrollView>
+      {screen === 'edit' && <EditProfileContent profile={profile} serviceOnly={editFromHome} onCancel={() => { setScreen(editFromHome ? 'home' : 'profile'); setEditFromHome(false); }} onSaved={(saved) => { onProfileChange(saved); setScreen(editFromHome ? 'home' : 'profile'); setEditFromHome(false); }} />}
+            </ScrollView>
     <View style={styles.tabBar} accessibilityRole="tablist">
       <TabButton label="Home" icon="home-outline" selected={screen === 'home'} onPress={() => setScreen('home')} />
       <TabButton label="Requests" icon="notifications-outline" selected={false} onPress={onOpenRequests} />
@@ -238,7 +240,7 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
   </View>;
 }
 
-function HomeContent({ profile, todayBookings, bookingsError, onOpenSchedule, rateLabel, saving, error, onToggleOnline }: {
+function HomeContent({ profile, todayBookings, bookingsError, onOpenSchedule, rateLabel, saving, error, onToggleOnline, onChangeService }: {
   profile: UserProfile;
   todayBookings: BookingListItem[];
   bookingsError: string;
@@ -247,6 +249,7 @@ function HomeContent({ profile, todayBookings, bookingsError, onOpenSchedule, ra
   saving: boolean;
   error: string;
   onToggleOnline: () => void;
+  onChangeService: () => void;
 }) {
   const bringsTractor = profile.tractorServiceMode === 'tractor_driver';
   const bookedToday = todayBookings.reduce((total, item) => total + item.request.payPerDay, 0);
@@ -267,6 +270,7 @@ function HomeContent({ profile, todayBookings, bookingsError, onOpenSchedule, ra
       <View style={styles.serviceCopy}><Text style={styles.cardTitle}>{bringsTractor ? profile.tractorBrand || 'Your tractor' : 'Driver service'}</Text><Text style={styles.cardText}>{bringsTractor ? `${profile.tractorModel || 'Tractor service'} · ${profile.tractorHorsepower || 'HP not set'}` : 'Drive the farmer’s tractor'}</Text><Text style={styles.cardText}>{rateLabel}</Text></View>
       {profile.tractorLicenceStatus === 'approved' && <View style={styles.verifiedPill}><Text style={styles.verifiedText}>LICENCE VERIFIED</Text></View>}
     </View>
+    <Pressable style={styles.availabilityCard} onPress={onChangeService} disabled={profile.tractorOnline} accessibilityRole="button" accessibilityState={{ disabled: profile.tractorOnline }}><View style={styles.serviceCopy}><Text style={styles.sectionTitle}>{bringsTractor ? 'Tractor + driver' : 'Driver only'}</Text><Text style={styles.cardText}>{profile.tractorOnline ? 'Go offline to change service' : 'Change service before going online'}</Text></View><Ionicons name="chevron-forward" size={21} color={colors.muted} /></Pressable>
     <Pressable style={[styles.availabilityCard, profile.tractorOnline && styles.onlineCard, profile.tractorInRepair && styles.repairAvailabilityCard]} onPress={onToggleOnline} disabled={saving || profile.tractorInRepair} accessibilityRole="switch" accessibilityState={{ checked: profile.tractorOnline, disabled: saving || profile.tractorInRepair }}>
       <View style={styles.serviceCopy}><Text style={styles.sectionTitle}>{profile.tractorInRepair ? bringsTractor ? 'Tractor in repair' : 'Temporarily unavailable' : profile.tractorOnline ? 'You are online' : 'Go online for offers'}</Text><Text style={styles.cardText}>{profile.tractorInRepair ? 'You are hidden from farmer search until the service is ready.' : profile.tractorOnline ? `Farmers can find you for ${bringsTractor ? 'tractor jobs' : 'driver jobs'} during your online hours. Booked hours stay blocked.` : `Turn this on when you are ready to receive ${bringsTractor ? 'tractor jobs' : 'driver jobs'}.`}</Text></View>
       <View style={[styles.switch, profile.tractorOnline && styles.switchOn, profile.tractorInRepair && styles.switchDisabled]}><View style={[styles.switchThumb, profile.tractorOnline && styles.switchThumbOn]} /></View>
@@ -483,7 +487,7 @@ function ProfileContent({ profile, rateLabel, onEdit, onOpenEarnings, onOpenHelp
   </>;
 }
 
-function EditProfileContent({ profile, onCancel, onSaved }: { profile: UserProfile; onCancel: () => void; onSaved: (profile: UserProfile) => void }) {
+function EditProfileContent({ profile, serviceOnly, onCancel, onSaved }: { profile: UserProfile; serviceOnly: boolean; onCancel: () => void; onSaved: (profile: UserProfile) => void }) {
   const [firstName, setFirstName] = useState(profile.firstName);
   const [lastName, setLastName] = useState(profile.lastName);
   const [address, setAddress] = useState(profile.homeAddress);
@@ -499,10 +503,12 @@ function EditProfileContent({ profile, onCancel, onSaved }: { profile: UserProfi
   const [travelRadius, setTravelRadius] = useState(profile.tractorTravelRadius?.toString() ?? '10');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+const compactService = serviceOnly && !!profile.firstName.trim() && !!profile.homeAddress.trim() && profile.homeLatitude != null && profile.homeLongitude != null && !!profile.tractorTravelRadius;
+function chooseServiceMode(next: TractorServiceMode) { if (next !== serviceMode) { setRate(next === profile.tractorServiceMode ? profile.tractorRate?.toString() ?? '' : ''); setServiceMode(next); if (next === profile.tractorServiceMode) setRateType(profile.tractorRateType ?? 'day'); setError(''); } }
 
   async function save() {
     if (!firstName.trim() || !address.trim() || !coordinates || !Number(rate) || !Number(travelRadius)) {
-      setError('Enter your name, work location, rate, and travel distance.');
+      setError(compactService && !Number(rate) ? 'Enter a rate for this service.' : 'Enter your name, work location, rate, and travel distance.');
       return;
     }
     if (serviceMode === 'tractor_driver' && !tractorBrand.trim()) {
@@ -541,15 +547,16 @@ function EditProfileContent({ profile, onCancel, onSaved }: { profile: UserProfi
   }
 
   return <View style={styles.editCard}>
-    <EditField label="First name" value={firstName} onChangeText={setFirstName} placeholder="Enter your first name" />
-    <EditField label="Last name" value={lastName} onChangeText={setLastName} placeholder="Enter your last name" />
+    {!compactService && <EditField label="First name" value={firstName} onChangeText={setFirstName} placeholder="Enter your first name" />}
+    {!compactService && <EditField label="Last name" value={lastName} onChangeText={setLastName} placeholder="Enter your last name" />}
     <Text style={styles.fieldLabel}>SERVICE MODE</Text>
     <View style={styles.serviceModeOptions} accessibilityRole="radiogroup">
-      <ServiceModeOption selected={serviceMode === 'tractor_driver'} onPress={() => setServiceMode('tractor_driver')} title="Tractor + driver" description="I bring my tractor and drive it." icon="tractor-variant" />
-      <ServiceModeOption selected={serviceMode === 'driver_only'} onPress={() => setServiceMode('driver_only')} title="Driver only" description="I drive the farmer’s tractor." icon="account-outline" />
+      <ServiceModeOption selected={serviceMode === 'tractor_driver'} onPress={() => chooseServiceMode('tractor_driver')} title="Tractor + driver" description="I bring my tractor and drive it." icon="tractor-variant" />
+      <ServiceModeOption selected={serviceMode === 'driver_only'} onPress={() => chooseServiceMode('driver_only')} title="Driver only" description="I drive the farmer’s tractor." icon="account-outline" />
     </View>
+    {serviceMode !== profile.tractorServiceMode && <Text style={styles.modeWarning}>Enter the rate and check the unit for this service.</Text>}
     {profile.tractorOnline && serviceMode !== profile.tractorServiceMode && <Text style={styles.modeWarning}>Go offline from Home before saving a different service mode.</Text>}
-    <PlaceAutocompleteField
+    {!compactService && <PlaceAutocompleteField
       label="Work location"
       value={address}
       onChangeText={(value) => {
@@ -563,8 +570,8 @@ function EditProfileContent({ profile, onCancel, onSaved }: { profile: UserProfi
         setCoordinates({ latitude: place.latitude, longitude: place.longitude });
       }}
       hint={coordinates ? 'Location selected.' : 'Search and select your work location.'}
-    />
-    {serviceMode === 'tractor_driver' && <>
+    />}
+    {serviceMode === 'tractor_driver' && (!compactService || !tractorBrand.trim()) && <>
       <EditField label="Tractor brand" value={tractorBrand} onChangeText={setTractorBrand} placeholder="For example: Mahindra" />
       <EditField label="Tractor model" value={tractorModel} onChangeText={setTractorModel} placeholder="For example: 575 DI" />
       <EditField label="Horsepower" value={tractorHorsepower} onChangeText={setTractorHorsepower} placeholder="For example: 45 HP" />
@@ -577,13 +584,13 @@ function EditProfileContent({ profile, onCancel, onSaved }: { profile: UserProfi
       </Pressable>)}
     </View>
     <EditField label={`Rate (₹ / ${rateType})`} value={rate} onChangeText={setRate} placeholder="For example: 700" keyboardType="number-pad" />
-    <EditField
+    {!compactService && <EditField
       label="Travel distance (km)"
       value={travelRadius}
       onChangeText={setTravelRadius}
       placeholder="For example: 10"
       keyboardType="number-pad"
-    />
+    />}
     {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
     <View style={styles.editActions}>
       <Pressable style={styles.cancelButton} onPress={onCancel} disabled={saving}>

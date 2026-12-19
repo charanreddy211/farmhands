@@ -143,6 +143,7 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
 
   async create(input: CreateRequestDto): Promise<RequestEntity> {
     const serviceType = input.serviceType ?? 'labour';
+    if (serviceType === 'tractor' && input.tractorServiceMode !== 'tractor_driver' && input.tractorServiceMode !== 'driver_only') throw new BadRequestException('Choose a tractor service before sending the request.');
     const farmer = await this.users.findOne({ where: { id: input.farmerId } });
     if (!farmer) throw new NotFoundException('Farmer profile not found.');
     if (input.farmLocationId && !farmer.farms.some((farm) => farm.id === input.farmLocationId)) {
@@ -191,6 +192,7 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
         const requestedDate = startAt ? currentFarmDate(startAt) : '';
         if (!firstDriver
           || !firstDriver.tractorServiceMode
+          || (input.tractorServiceMode && firstDriver.tractorServiceMode !== input.tractorServiceMode)
           || firstDriver.tractorInRepair
           || !startAt
           || !input.durationHours
@@ -257,6 +259,7 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
         manager.getRepository(RequestEntity).create({
           ...input,
           serviceType,
+          tractorServiceMode: serviceType === 'tractor' ? input.tractorServiceMode ?? null : null,
           startAt,
           durationHours: serviceType === 'tractor' ? input.durationHours ?? null : null,
           expiresAt: serviceType === 'tractor'
@@ -352,20 +355,21 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
     const farmers = farmerIds.length ? await this.users.find({ where: { id: In(farmerIds) } }) : [];
     const farmerById = new Map(farmers.map((farmer) => [farmer.id, farmer]));
     const destinationByRequestId = new Map<string, Coordinates>();
+    const approximateAreaRequestIds = new Set<string>();
     for (const recipient of visible) {
       const booking = bookingByRequestId.get(recipient.requestId);
-      if (recipient.request.serviceType === 'tractor'
-        && !(recipient.status === 'accepted' && booking?.status === 'confirmed')) {
-        continue;
-      }
       const farmer = recipient.request.farmerId ? farmerById.get(recipient.request.farmerId) : undefined;
       const farm = recipient.request.farmLocationId
         ? farmer?.farms?.find((location) => location.id === recipient.request.farmLocationId)
         : undefined;
-      const latitude = typeof farm?.latitude === 'number' && Number.isFinite(farm.latitude)
+      const exactFarmLocationShared = recipient.request.serviceType !== 'tractor'
+        || (recipient.status === 'accepted' && booking?.status !== 'cancelled' && booking !== undefined);
+      // Before acceptance, calculate only from the farmer's saved home area;
+      // the selected farm pin remains private until the driver accepts.
+      const latitude = exactFarmLocationShared && typeof farm?.latitude === 'number' && Number.isFinite(farm.latitude)
         ? farm.latitude
         : farmer?.homeLatitude;
-      const longitude = typeof farm?.longitude === 'number' && Number.isFinite(farm.longitude)
+      const longitude = exactFarmLocationShared && typeof farm?.longitude === 'number' && Number.isFinite(farm.longitude)
         ? farm.longitude
         : farmer?.homeLongitude;
       if (typeof latitude === 'number' && Number.isFinite(latitude)
@@ -373,6 +377,7 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
         // Use the selected farm pin first; fall back to the farmer's saved home/farm location
         // when the request was created from the typed location field.
         destinationByRequestId.set(recipient.requestId, { latitude, longitude });
+        if (!exactFarmLocationShared) approximateAreaRequestIds.add(recipient.requestId);
       }
     }
     const uniqueDestinations = new Map<string, Coordinates>();
@@ -403,7 +408,9 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
           workType: recipient.request.workType,
           crop: recipient.request.crop,
           area: recipient.request.serviceType === 'tractor'
-            && !(recipient.status === 'accepted' && bookingByRequestId.get(recipient.requestId)?.status === 'confirmed')
+            && !(recipient.status === 'accepted'
+              && bookingByRequestId.get(recipient.requestId)?.status !== 'cancelled'
+              && bookingByRequestId.get(recipient.requestId) !== undefined)
             ? 'Area only'
             : recipient.request.area,
           startDate: recipient.request.startDate,
@@ -411,13 +418,15 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
           peopleNeeded: recipient.request.peopleNeeded,
           payPerDay: recipient.request.payPerDay,
           serviceType: recipient.request.serviceType,
+          tractorServiceMode: recipient.request.tractorServiceMode,
           startAt: recipient.request.startAt,
           durationHours: recipient.request.durationHours,
           status: recipient.request.status,
         },
         responseStatus: recipient.status,
         distanceKm: rawDistanceKm === null ? null : Math.round(rawDistanceKm * 10) / 10,
-        distanceIsApproximate: distanceResult?.isApproximate ?? false,
+        distanceIsApproximate: approximateAreaRequestIds.has(recipient.requestId)
+          || distanceResult?.isApproximate === true,
         declineReason: recipient.declineReason,
         maxAcceptingPeople: recipient.request.serviceType === 'tractor'
           ? Math.max(0, recipient.request.peopleNeeded - (confirmedCountByRequestId.get(recipient.requestId) ?? 0))
@@ -483,11 +492,13 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
       let nextWorkerId: string | null = null;
 
       if (status === RequestResponseAction.ACCEPT) {
-        const acceptingWorker = await manager.getRepository(User).findOne({ where: { id: workerId } });
+        const acceptingWorker = await manager.getRepository(User).findOne({ where: { id: workerId }, lock: { mode: 'pessimistic_write' } });
         const scheduledForLater = Boolean(request.startAt && request.startAt.getTime() > Date.now() + 15 * 60 * 1000);
         const requestedDate = request.startAt ? currentFarmDate(request.startAt) : request.startDate;
+        if (request.serviceType === 'tractor' && !request.tractorServiceMode) throw new BadRequestException('This older offer did not record the service. Ask the farmer to send a new request.');
         if (request.serviceType === 'tractor'
           && (!acceptingWorker?.tractorServiceMode
+            || (!request.tractorServiceMode || acceptingWorker.tractorServiceMode !== request.tractorServiceMode)
             || acceptingWorker.tractorInRepair
             || !request.durationHours
             || !isWithinTractorOnlineHours(
@@ -598,7 +609,7 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
     if (result.nextWorkerId) {
       void this.notifications.sendToUsers([result.nextWorkerId], {
         title: 'New tractor offer',
-        body: `${worker.firstName} ${worker.lastName} passed on "${result.requestTitle}". You have 60 seconds to respond.`.trim(),
+        body: `${worker.firstName} ${worker.lastName} passed on "${result.requestTitle}". You have a limited time to respond.`.trim(),
         data: { type: 'request_created', requestId },
         priority: 'high',
         channelId: 'tractor-offers',
@@ -628,11 +639,12 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
         return null;
       }
 
-      const driver = await manager.getRepository(User).findOne({ where: { id: nextRecipient.workerId } });
+      const driver = await manager.getRepository(User).findOne({ where: { id: nextRecipient.workerId }, lock: { mode: 'pessimistic_write' } });
       const scheduledForLater = Boolean(request.startAt && request.startAt.getTime() > now.getTime() + 15 * 60 * 1000);
       const requestedDate = request.startAt ? currentFarmDate(request.startAt) : request.startDate;
       const canAccept = Boolean(
         driver?.tractorServiceMode
+        && request.tractorServiceMode && driver.tractorServiceMode === request.tractorServiceMode
         && !driver.tractorInRepair
         && request.durationHours
         && isWithinTractorOnlineHours(
@@ -724,6 +736,7 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
     }
     const recipient = await this.recipients.findOne({ where: { requestId, workerId } });
     if (!recipient) throw new BadRequestException('This worker was not part of the original request.');
+    if (request.serviceType === 'tractor' && !request.tractorServiceMode) throw new BadRequestException('This older request did not record the service. Please create a new request and choose a service.');
     const repeatedStartAt = request.serviceType === 'tractor' ? new Date() : null;
     const repeatedDurationHours = request.serviceType === 'tractor' ? request.durationHours : null;
     if (request.serviceType === 'tractor' && !repeatedDurationHours) {
@@ -734,6 +747,7 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
       : null;
     const repeated = await this.create({
       serviceType: request.serviceType,
+      tractorServiceMode: request.tractorServiceMode ?? undefined,
       title: request.title,
       workType: request.workType,
       crop: request.crop,
@@ -988,6 +1002,12 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
         throw new BadRequestException('Only an active tractor booking can be updated.');
       }
 
+      // Do not let a driver start travelling from the previous day.
+      if (progress === 'on_the_way' && request.startAt
+        && currentFarmDate(request.startAt) > currentFarmDate()) {
+        throw new BadRequestException('You can start this tractor trip on the booking date.');
+      }
+
       const progressSteps: TractorBookingProgress[] = ['accepted', 'on_the_way', 'arrived', 'working', 'done'];
       const currentIndex = progressSteps.indexOf(booking.tractorProgress ?? 'accepted');
       if (progressSteps[currentIndex + 1] !== progress) {
@@ -1086,7 +1106,7 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
     if (result.nextWorkerId) {
       void this.notifications.sendToUsers([result.nextWorkerId], {
         title: 'New tractor offer',
-        body: `A tractor booking was cancelled. You have 60 seconds to respond to "${result.requestTitle}".`,
+        body: `A tractor booking was cancelled. You have a limited time to respond to "${result.requestTitle}".`,
         data: { type: 'request_created', requestId },
         channelId: 'tractor-offers',
       });
@@ -1145,7 +1165,7 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
         if (request) {
           void this.notifications.sendToUsers([nextWorkerId], {
             title: 'New tractor offer',
-            body: `A nearby driver did not respond to "${request.title}". You have 60 seconds to respond.`,
+            body: `A nearby driver did not respond to "${request.title}". You have a limited time to respond.`,
             data: { type: 'request_created', requestId: id },
             channelId: 'tractor-offers',
           });
@@ -1192,6 +1212,7 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
       peopleNeeded: request.peopleNeeded,
       payPerDay: request.payPerDay,
       serviceType: request.serviceType,
+      tractorServiceMode: request.tractorServiceMode,
       startAt: request.startAt,
       durationHours: request.durationHours,
       status: request.status,

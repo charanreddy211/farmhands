@@ -40,7 +40,7 @@ The farmer tractor-search screen shows a privacy-preserving schematic map: drive
 
 Tractor drivers can set daily online hours, travel time between jobs, and a repair mode from My schedule. These settings are saved on the profile; search and offer creation honor the online hours and travel buffer, and repair mode hides the driver from farmer search and turns online status off.
 
-Tractor requests are dispatched one driver at a time in nearest-first search order. Each driver gets 60 seconds; a decline or timeout advances the offer to the next queued driver, and the farmer can cancel the queue while it is open. The driver updates the accepted booking through accepted, on-the-way, arrived, working, and done stages. Exact farm coordinates and the live driver pin are available only to the two parties after acceptance. Cancellation reasons and timestamps are stored; a reliability-score penalty is not calculated by the current backend.
+Tractor requests are dispatched one driver at a time in nearest-first search order. Each driver gets a limited time; a decline or timeout advances the offer to the next queued driver, and the farmer can cancel the queue while it is open. The driver updates the accepted booking through accepted, on-the-way, arrived, working, and done stages. Exact farm coordinates and the live driver pin are available only to the two parties after acceptance. Cancellation reasons and timestamps are stored; a reliability-score penalty is not calculated by the current backend.
 
 Profile and request photos can be selected from the device and are uploaded to `backend/uploads/`. Keep this directory on persistent storage when deploying the backend; uploads are limited to 5 MB per image.
 
@@ -87,3 +87,16 @@ API routes:
 Worker search and worker-request distances use the Google Routes API route matrix with the same backend key. If a route-matrix request fails, the backend logs the failure and returns a cached-for-five-minutes straight-line estimate, marked as approximate in the API and UI. Distance filters use that estimate until driving distances are available again.
 
 The backend currently uses PostgreSQL through TypeORM. Request recipients have per-worker response state in `request_recipients`; migrations backfill recipients from existing request worker IDs and create booking records, request expiry, cancellation metadata, booking-linked rating fields, saved workers, onboarding fields, labour groups, group booking counts, farmer reviews, and Expo push tokens. Application management, messaging, and background push/SMS delivery for saved-search matches are not implemented. Feedback reminders are in-app only and appear when the app refreshes after their due time. The current development OTP token is not production authentication; worker/farmer endpoints use profile IDs supplied by the app and require proper authorization before deployment.
+
+## Mobile tractor map
+
+The mobile booking view uses Google Maps with tractor and farmland markers and the road route from the backend. The farmer can pan, zoom, or tap Show route to fit both locations.
+
+The displayed driving time is a Google driving estimate, not a tractor-specific ETA; the tractor may take longer. The route and estimate are unavailable when a fresh location or route is unavailable.
+
+Driver location updates use foreground tracking: the driver must keep Farmhands open while travelling. Updates may stop when the app is backgrounded, including when opening external navigation.
+
+Expo Go includes react-native-maps for testing. For a standalone or development build, enable the Maps SDK for each platform, configure app-restricted keys in the build configuration, and rebuild.
+In Expo SDK 51 the fields are expo.android.config.googleMaps.apiKey and expo.ios.config.googleMapsApiKey. Restrict Android keys to the package and signing certificate, and iOS keys to the bundle identifier. Do not reuse the backend Routes key.
+
+See https://docs.expo.dev/versions/latest/sdk/map-view/ for platform setup. The backend Routes API remains separately configured and billed.
