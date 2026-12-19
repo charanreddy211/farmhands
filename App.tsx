@@ -240,6 +240,10 @@ export default function App() {
   }
 
   function openFarmerProfile() {
+    setSupportScreen(null);
+    setRatingTarget(null);
+    setTractorFlowOpen(false);
+    setAccountSettingsOpen(false);
     resetNetworkTab('find');
     setProfileOpen(true);
   }
@@ -508,29 +512,25 @@ export default function App() {
       .then((userProfile) => { if (active) setProfile(userProfile); })
       .catch(async (error: unknown) => {
         if (!active) return;
-        if (error instanceof Error && error.message === 'User profile not found') {
-          try {
-            await AsyncStorage.removeItem(SESSION_STORAGE_KEY);
-          } catch (storageError) {
-            if (active) {
-              setProfile(null);
-              setProfileError(storageError instanceof Error
-                ? `Could not clear the saved sign-in: ${storageError.message}`
-                : 'Could not clear the saved sign-in.');
-            }
-            return;
-          }
-          if (!active) return;
-          setOtp('');
-          setOtpRequested(false);
-          setUserId(null);
-          setUserPhone(null);
-          setProfile(null);
-          setProfileError('');
-          return;
+        // A saved session is only useful when its profile can be restored. If
+        // the profile is gone (or the saved session belongs to another local
+        // database), do not strand the user on a profile-error screen. Clear
+        // the session and let the normal signed-out screen render.
+        try {
+          await AsyncStorage.removeItem(SESSION_STORAGE_KEY);
+        } catch (storageError) {
+          if (__DEV__) console.warn('[Farmhands] Could not clear the saved sign-in.', storageError);
         }
+        if (!active) return;
+        setOtp('');
+        setOtpRequested(false);
+        setUserId(null);
+        setUserPhone(null);
         setProfile(null);
-        setProfileError('Could not load your profile. Check your connection and try again.');
+        setProfileError('');
+        setAuthError(error instanceof Error && error.message === 'User profile not found'
+          ? 'Your saved sign-in is no longer available. Please sign in again.'
+          : 'Your saved sign-in could not be restored. Please sign in again.');
       })
       .finally(() => { if (active) setProfileLoading(false); });
     return () => { active = false; };
@@ -676,7 +676,7 @@ export default function App() {
         statusLabel="Farmhands is getting things ready"
         slowTitle="Waking up the server, one moment…"
         slowSubtitle="The first connection can take up to a minute."
-      /> : profileError ? <View style={authStyles.restoringSession}><Text style={styles.authError}>{profileError}</Text><Pressable style={authStyles.publishButton} onPress={() => setProfileLoadAttempt((attempt) => attempt + 1)} accessibilityRole="button"><Text style={authStyles.publishText}>Retry</Text></Pressable><Pressable style={authStyles.publishButton} onPress={() => { void signOut(); }} accessibilityRole="button"><Text style={authStyles.publishText}>Sign in again</Text></Pressable></View> : profile && (returningToWorkSelection || profile.roles.length === 0 || (profile.roles.includes('farmer') && !profile.onboardingComplete)) && userId ? <OnboardingScreen
+      /> : profileError ? <View style={authStyles.restoringSession}><Text style={styles.authError}>{profileError}</Text><Pressable style={authStyles.publishButton} onPress={() => setProfileLoadAttempt((attempt) => attempt + 1)} accessibilityRole="button"><Text style={authStyles.publishText}>Retry</Text></Pressable><Pressable style={authStyles.publishButton} onPress={() => { void signOut(); }} accessibilityRole="button"><Text style={authStyles.publishText}>Sign in again</Text></Pressable></View> : profile && (returningToWorkSelection || (!profileOpen && (profile.roles.length === 0 || (profile.roles.includes('farmer') && !profile.onboardingComplete)))) && userId ? <OnboardingScreen
         key={`onboarding-${userId}`}
         userId={userId}
         profile={profile}

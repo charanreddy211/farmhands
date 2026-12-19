@@ -31,6 +31,7 @@ type TractorMode = 'with_tractor' | 'driver_only' | 'all';
 type BookingTiming = 'now' | 'later';
 type SentRequestStatus = 'waiting' | 'booked' | 'expired' | 'cancelled';
 const WORK_OPTIONS = ['Ploughing', 'Rotavator', 'Harrowing', 'Trailer', 'Sowing', 'Other'];
+const TRACTOR_SEARCH_DISTANCE_RANGES = [3, 5, 7, 10, 15, 20] as const;
 
 function dateKey(date: Date): string { return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(date); }
 function addFarmDays(value: string, days: number): string {
@@ -78,6 +79,7 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
   const [requestCancelling, setRequestCancelling] = useState(false);
   const [clock, setClock] = useState(Date.now());
   const [selectedFarmId, setSelectedFarmId] = useState(farms[0]?.id ?? '');
+  const [searchRadiusKm, setSearchRadiusKm] = useState<typeof TRACTOR_SEARCH_DISTANCE_RANGES[number]>(tractorBookingConfig.searchRadiusKm);
 
   useEffect(() => {
     if (!farms.length) {
@@ -144,7 +146,7 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
         ...(searchCoordinates ? {
           latitude: searchCoordinates.latitude,
           longitude: searchCoordinates.longitude,
-          maxDistanceKm: tractorBookingConfig.searchRadiusKm,
+          maxDistanceKm: searchRadiusKm,
         } : {}),
         farmerId,
         serviceType: 'tractor',
@@ -341,6 +343,29 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
         <DropdownField label="START TIME" value={scheduledTime} options={tractorBookingConfig.startTimes.map((value) => ({ label: value, value }))} onSelect={(value) => { setScheduledTime(value); setOpenDropdown(null); }} open={openDropdown === 'schedule-time'} onToggle={() => setOpenDropdown(openDropdown === 'schedule-time' ? null : 'schedule-time')} />
         <View style={styles.infoRow}><Ionicons name="calendar-outline" size={18} color={colors.primary} /><Text style={styles.cardText}>Drivers can accept this future job now.</Text></View>
       </View>}
+      <View style={styles.radiusPanel}>
+        <View style={styles.radiusHeading}>
+          <View>
+            <Text style={styles.label}>SEARCH RADIUS</Text>
+            <Text style={styles.radiusHint}>Show available tractors and drivers within this driving distance.</Text>
+          </View>
+          <Text style={styles.radiusSelected}>{searchRadiusKm} km</Text>
+        </View>
+        <View style={styles.radiusChips}>
+          {TRACTOR_SEARCH_DISTANCE_RANGES.map((range) => (
+            <Pressable
+              key={range}
+              style={[styles.radiusChip, searchRadiusKm === range && styles.radiusChipSelected]}
+              onPress={() => setSearchRadiusKm(range)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: searchRadiusKm === range }}
+              accessibilityLabel={`${range} kilometres search radius`}
+            >
+              <Text style={[styles.radiusChipText, searchRadiusKm === range && styles.radiusChipTextSelected]}>{range} km</Text>
+            </Pressable>
+          ))}
+        </View>
+      </View>
     </>}
     {detailStep === 'job' && <>
       <Text style={styles.question}>What work should the tractor do?</Text>
@@ -453,6 +478,7 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
       <View style={styles.summaryCopy}><Text style={styles.label}>YOUR OFFER</Text><Text style={styles.cardTitle}>{unknownAcres ? 'Field size unknown' : `${acres} acres`} · {durationHours}h</Text><Text style={styles.cardText}>₹{offerAmount.toLocaleString('en-IN')} total</Text></View>
       <Pressable onPress={openDetails} accessibilityRole="button"><Text style={styles.linkText}>Edit details</Text></Pressable>
     </View>
+    <Text style={styles.cardText}>Search radius · {searchRadiusKm} km · Available providers only</Text>
     <Text style={styles.resultLabel}>{matchingDrivers.length} {tractorMode === 'with_tractor' ? (matchingDrivers.length === 1 ? 'tractor' : 'tractors') : (matchingDrivers.length === 1 ? 'driver' : 'drivers')} available{matchingDrivers.length > 0 ? ' · Drivers are asked one by one' : ''}</Text>
     <Text style={styles.cardText}>Approximate areas. Search uses driving distance (or an estimate) and driver travel limits.</Text>
     {distanceExclusionMessages.map((message) => <Text key={message} style={styles.cardText}>{message}</Text>)}
@@ -560,6 +586,15 @@ const styles = StyleSheet.create({
   choiceRadioSelected: { borderColor: colors.primary },
   choiceRadioDot: { width: 11, height: 11, borderRadius: 6, backgroundColor: colors.primary },
   scheduleFields: { marginTop: 14 },
+  radiusPanel: { padding: 14, marginTop: 16, borderRadius: 18, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  radiusHeading: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 },
+  radiusHint: { maxWidth: 260, color: colors.muted, fontSize: 12, lineHeight: 17 },
+  radiusSelected: { color: colors.primary, fontSize: 14, fontWeight: '800', marginTop: 16 },
+  radiusChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
+  radiusChip: { minWidth: 58, minHeight: 38, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, borderRadius: 19, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceMuted },
+  radiusChipSelected: { borderColor: colors.primary, backgroundColor: colors.primary },
+  radiusChipText: { color: colors.text, fontSize: 12, fontWeight: '800' },
+  radiusChipTextSelected: { color: '#FFFFFF' },
   summaryCard: { gap: 10, padding: 14, marginBottom: 6, borderRadius: 18, backgroundColor: colors.primarySoft },
   summaryRow: { flexDirection: 'row', alignItems: 'center', gap: 9 },
   errorText: { color: colors.danger, fontSize: 13, lineHeight: 18, marginTop: 12 },

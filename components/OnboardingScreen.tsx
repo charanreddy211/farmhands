@@ -15,7 +15,7 @@ const RATE_OPTIONS: Array<{ key: TractorRateType; label: string }> = [
   { key: 'day', label: 'Per day' },
 ];
 
-const REAL_TRACTOR_ATTACHMENT_OPTIONS = TRACTOR_ATTACHMENT_OPTIONS.filter((option) => option !== 'All');
+const REAL_TRACTOR_ATTACHMENT_OPTIONS = TRACTOR_ATTACHMENT_OPTIONS.filter((option) => option !== 'All' && option !== 'Other');
 
 type Props = {
   userId: string;
@@ -44,12 +44,9 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
   const [horsepower, setHorsepower] = useState(profile.tractorHorsepower ?? '');
   const [attachments, setAttachments] = useState<string[]>(profile.tractorAttachments ?? []);
   const [otherAttachment, setOtherAttachment] = useState('');
-  const [rateType, setRateType] = useState<TractorRateType>(profile.tractorRateType ?? 'day');
+  const [rateType, setRateType] = useState<TractorRateType | null>(profile.tractorRateType ?? null);
   const [rate, setRate] = useState(profile.tractorRate ? String(profile.tractorRate) : '');
   const [travelRadius, setTravelRadius] = useState(profile.tractorTravelRadius ? String(profile.tractorTravelRadius) : '10');
-  const [licenceAdded, setLicenceAdded] = useState(profile.tractorLicenceStatus !== 'not_added');
-  const [idAdded, setIdAdded] = useState(profile.tractorIdStatus !== 'not_added');
-  const [verificationProfile, setVerificationProfile] = useState<UserProfile | null>(null);
   const [firstName, setFirstName] = useState(profile.firstName);
   const [lastName, setLastName] = useState(profile.lastName);
   const [address, setAddress] = useState(profile.homeAddress);
@@ -60,6 +57,56 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
       : null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [fieldError, setFieldError] = useState<{ field: string; message: string } | null>(null);
+
+  function clearFieldError(field: string) {
+    if (fieldError?.field === field) setFieldError(null);
+  }
+
+  function showFieldError(field: string, message: string) {
+    setError('');
+    setFieldError({ field, message });
+  }
+
+  function validateTractorDetails(): boolean {
+    if (!tractorBrand.trim()) {
+      showFieldError('tractorBrand', 'Choose your tractor company.');
+      return false;
+    }
+    if (tractorBrand === 'Other company' && !customTractorBrand.trim()) {
+      showFieldError('customTractorBrand', 'Enter your tractor company.');
+      return false;
+    }
+    if (tractorModel === 'Other model' && !customTractorModel.trim()) {
+      showFieldError('customTractorModel', 'Enter your tractor model.');
+      return false;
+    }
+    if (attachments.includes('Other') && !otherAttachment.trim()) {
+      showFieldError('otherAttachment', 'Enter the attachment name.');
+      return false;
+    }
+    return true;
+  }
+
+  function validateWorkLocation(): boolean {
+    if (!address.trim() || !homeCoordinates) {
+      showFieldError('address', 'Select your work location from the suggestions.');
+      return false;
+    }
+    return true;
+  }
+
+  function validateRateDetails(): boolean {
+    if (!rateType) {
+      showFieldError('rateType', 'Choose how you charge.');
+      return false;
+    }
+    if (!rate.trim()) {
+      showFieldError('rate', 'Enter your rate amount.');
+      return false;
+    }
+    return true;
+  }
 
   useEffect(() => {
     if (step !== 'tractor') return;
@@ -90,32 +137,21 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
 
   async function save(selectedService: LabourService | null = service) {
     if (!role) {
-      setError('Choose how you want to use Farmhands.');
+      showFieldError('role', 'Choose how you want to use Farmhands.');
       return;
     }
     if (role === 'farmer' && (!firstName.trim() || !address.trim() || !homeCoordinates)) {
-      setError(homeCoordinates
-        ? 'Enter your name and farm location to continue.'
-        : 'Select your farm location from the suggestions to continue.');
+      showFieldError(!firstName.trim() ? 'firstName' : 'address', !firstName.trim()
+        ? 'Enter your first name.'
+        : 'Select your farm location from the suggestions.');
       return;
     }
     const isTractorSetup = role === 'tractor' || (role === 'labour' && selectedService === 'tractor');
     if (role === 'labour' && !selectedService) {
-      setError('Choose the work you want to offer.');
+      showFieldError('service', 'Choose the work you want to offer.');
       return;
     }
-    if (isTractorSetup && (!address.trim() || !homeCoordinates)) {
-      setError('Search and select your work location to continue.');
-      return;
-    }
-    if (isTractorSetup && (!tractorBrand.trim()
-      || (tractorBrand === 'Other company' && !customTractorBrand.trim())
-      || (tractorModel === 'Other model' && !customTractorModel.trim())
-      || (attachments.includes('Other') && !otherAttachment.trim())
-      || !rate.trim() || !licenceAdded || !idAdded)) {
-      setError('Complete the tractor details and add both documents to continue.');
-      return;
-    }
+    if (isTractorSetup && (!validateTractorDetails() || !validateWorkLocation() || !validateRateDetails())) return;
     setLoading(true);
     setError('');
     try {
@@ -147,20 +183,13 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
               ? [...selectedAttachments.filter((item) => item !== 'Other'), otherAttachment.trim()]
               : selectedAttachments;
           })(),
-          tractorRateType: rateType,
+          tractorRateType: rateType!,
           tractorRate: Number(rate),
           tractorTravelRadius: Number(travelRadius),
-          tractorLicenceStatus: 'pending',
-          tractorIdStatus: 'pending',
         } : {}),
       };
       const saved = await updateProfile(userId, input);
-      if (isTractorSetup) {
-        setVerificationProfile(saved);
-        setStep('verification');
-      } else {
-        onProfileChange(saved);
-      }
+      onProfileChange(saved);
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : 'Could not save your profile. Please try again.');
     } finally {
@@ -171,7 +200,7 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
   function continueSetup() {
     if (step === 'role') {
       if (!role) {
-        setError('Choose how you want to use Farmhands.');
+        showFieldError('role', 'Choose how you want to use Farmhands.');
         return;
       }
       setError('');
@@ -199,7 +228,7 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
     }
     if (step === 'service') {
       if (!service) {
-        setError('Choose the work you want to offer.');
+        showFieldError('service', 'Choose the work you want to offer.');
         return;
       }
       setError('');
@@ -212,15 +241,12 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
       return;
     }
     if (step === 'tractor') {
+      if (!validateTractorDetails()) return;
       setStep('rates');
       return;
     }
     if (step === 'rates') {
-      setStep('documents');
-      return;
-    }
-    if (step === 'verification') {
-      if (verificationProfile) onProfileChange(verificationProfile);
+      void save();
       return;
     }
     void save();
@@ -232,8 +258,6 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
     else if (step === 'driverMode') setStep(role === 'tractor' ? (showLanguageStep ? 'language' : 'role') : 'service');
     else if (step === 'tractor') setStep('driverMode');
     else if (step === 'rates') setStep(driverMode === 'tractor_driver' ? 'tractor' : 'driverMode');
-    else if (step === 'documents') setStep('rates');
-    else if (step === 'verification') setStep('documents');
     else if (step === 'farmer') setStep(showLanguageStep ? 'language' : 'role');
   }
 
@@ -266,13 +290,9 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
                 ? <>How do you <Text style={styles.titleAccent}>work?</Text></>
                 : step === 'tractor'
                   ? <>Your <Text style={styles.titleAccent}>tractor</Text></>
-                  : step === 'rates'
-                    ? <>Rates and <Text style={styles.titleAccent}>area</Text></>
-                    : step === 'documents'
-                      ? <>Show us you can <Text style={styles.titleAccent}>drive</Text></>
-                      : step === 'verification'
-                        ? <>We are checking your <Text style={styles.titleAccent}>licence</Text></>
-                        : <>Tell us about <Text style={styles.titleAccent}>your farm</Text></>}</Text>
+                    : step === 'rates'
+                      ? <>Rates and <Text style={styles.titleAccent}>area</Text></>
+                      : <>Tell us about <Text style={styles.titleAccent}>your farm</Text></>}</Text>
         <Text style={styles.subtitle}>{step === 'role'
           ? 'మీరు తర్వాత మీ ప్రొఫైల్‌లో మార్చుకోవచ్చు.'
           : step === 'language'
@@ -283,32 +303,29 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
               ? 'Tell farmers what you can bring to the job.'
               : step === 'tractor'
                 ? 'Farmers will see these details on your service card.'
-                : step === 'rates'
-                  ? 'Set a clear price and how far you can travel.'
-                  : step === 'documents'
-                    ? 'A verified badge helps farmers choose with confidence.'
-                    : step === 'verification'
-                      ? 'Usually completed within 1–2 days. We will message you when you are approved.'
+                  : step === 'rates'
+                    ? 'Set a clear price and how far you can travel.'
                     : 'మీ వ్యవసాయ పనికి దగ్గరలో ఉన్న కూలీలను కనుగొనండి.'}</Text>
       </View>
     </View>
 
     {step === 'role' ? <>
-      <Pressable style={[styles.roleCard, role === 'farmer' && styles.selectedCard]} onPress={() => setRole('farmer')} accessibilityRole="radio" accessibilityState={{ selected: role === 'farmer' }}>
+      <Pressable style={[styles.roleCard, role === 'farmer' && styles.selectedCard]} onPress={() => { clearFieldError('role'); setRole('farmer'); }} accessibilityRole="radio" accessibilityState={{ selected: role === 'farmer' }}>
         <View style={styles.roleIcon}><Ionicons name="people-outline" size={24} color="#0F172A" /></View>
         <View style={styles.roleCopy}><Text style={styles.roleTitle}>I need workers</Text><Text style={styles.roleDescription}>నా వ్యవసాయ పనికి కూలీలు కావాలి</Text></View>
         <View style={[styles.roleCheck, role === 'farmer' && styles.roleCheckSelected]}>{role === 'farmer' && <Ionicons name="checkmark" size={20} color="#FFFFFF" />}</View>
       </Pressable>
-      <Pressable style={[styles.roleCard, role === 'labour' && styles.selectedCard]} onPress={() => setRole('labour')} accessibilityRole="radio" accessibilityState={{ selected: role === 'labour' }}>
+      <Pressable style={[styles.roleCard, role === 'labour' && styles.selectedCard]} onPress={() => { clearFieldError('role'); setRole('labour'); }} accessibilityRole="radio" accessibilityState={{ selected: role === 'labour' }}>
         <View style={styles.roleIcon}><Ionicons name="hand-left-outline" size={24} color="#0F172A" /></View>
         <View style={styles.roleCopy}><Text style={styles.roleTitle}>I want work</Text><Text style={styles.roleDescription}>నాకు వ్యవసాయ పని కావాలి</Text></View>
         <View style={[styles.roleCheck, role === 'labour' && styles.roleCheckSelected]}>{role === 'labour' && <Ionicons name="checkmark" size={20} color="#FFFFFF" />}</View>
       </Pressable>
-      <Pressable style={[styles.roleCard, role === 'tractor' && styles.selectedCard]} onPress={() => setRole('tractor')} accessibilityRole="radio" accessibilityState={{ selected: role === 'tractor' }}>
+      <Pressable style={[styles.roleCard, role === 'tractor' && styles.selectedCard]} onPress={() => { clearFieldError('role'); setRole('tractor'); }} accessibilityRole="radio" accessibilityState={{ selected: role === 'tractor' }}>
         <View style={styles.roleIcon}><ServiceIcon icon="tractor-variant" color="#0F172A" /></View>
         <View style={styles.roleCopy}><Text style={styles.roleTitle}>Tractor work</Text><Text style={styles.roleDescription}>నేను ట్రాక్టర్ పని చేస్తాను</Text></View>
         <View style={[styles.roleCheck, role === 'tractor' && styles.roleCheckSelected]}>{role === 'tractor' && <Ionicons name="checkmark" size={20} color="#FFFFFF" />}</View>
       </Pressable>
+      <FieldError message={fieldError?.field === 'role' ? fieldError.message : undefined} />
     </> : step === 'language' ? <>
       <Text style={styles.fieldLabel}>APP LANGUAGE</Text>
       <View style={styles.languageRow}>
@@ -329,21 +346,25 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
       </View>
     </> : step === 'service' ? <>
       <Text style={styles.fieldLabel}>CHOOSE YOUR SERVICE</Text>
-      <SetupChoice selected={service === 'labour'} icon="account-group-outline" title="Farm labour" description="Sowing, weeding, fertilizer, and harvesting." onPress={() => setService('labour')} />
-      <SetupChoice selected={service === 'tractor'} icon="tractor-variant" title="Tractor driver" description="Bring your tractor or drive the farmer’s tractor." onPress={() => setService('tractor')} />
+      <SetupChoice selected={service === 'labour'} icon="account-group-outline" title="Farm labour" description="Sowing, weeding, fertilizer, and harvesting." onPress={() => { clearFieldError('service'); setService('labour'); }} />
+      <SetupChoice selected={service === 'tractor'} icon="tractor-variant" title="Tractor driver" description="Bring your tractor or drive the farmer’s tractor." onPress={() => { clearFieldError('service'); setService('tractor'); }} />
+      <FieldError message={fieldError?.field === 'service' ? fieldError.message : undefined} />
     </> : step === 'driverMode' ? <>
       <Text style={styles.fieldLabel}>HOW DO YOU WORK?</Text>
-      <SetupChoice selected={driverMode === 'tractor_driver'} icon="tractor-variant" title="Tractor + driver" description="I bring my tractor and drive it." onPress={() => setDriverMode('tractor_driver')} />
-      <SetupChoice selected={driverMode === 'driver_only'} icon="account-outline" title="Driver for farmer’s tractor" description="Farmers provide the tractor. I provide the driving." onPress={() => setDriverMode('driver_only')} />
+      <SetupChoice selected={driverMode === 'tractor_driver'} icon="tractor-variant" title="Tractor + driver" description="I bring my tractor and drive it." onPress={() => { clearFieldError('driverMode'); setDriverMode('tractor_driver'); }} />
+      <SetupChoice selected={driverMode === 'driver_only'} icon="account-outline" title="Driver for farmer’s tractor" description="Farmers provide the tractor. I provide the driving." onPress={() => { clearFieldError('driverMode'); setDriverMode('driver_only'); }} />
+      <FieldError message={fieldError?.field === 'driverMode' ? fieldError.message : undefined} />
     </> : step === 'tractor' ? <>
       <Text style={styles.fieldLabel}>TRACTOR COMPANY</Text>
-      <Pressable style={styles.modelPicker} onPress={() => setBrandPickerOpen((open) => !open)} accessibilityRole="button" accessibilityLabel="Choose tractor company"><Text style={[styles.modelPickerText, !tractorBrand && styles.placeholderText]}>{tractorBrand || 'Choose tractor company'}</Text><Ionicons name={brandPickerOpen ? 'chevron-up' : 'chevron-down'} size={20} color="#2563EB" /></Pressable>
-      {brandPickerOpen && <View style={styles.modelOptions}>{tractorBrands.map((brand) => <Pressable key={brand} style={[styles.modelOption, tractorBrand === brand && styles.modelOptionSelected]} onPress={() => { setTractorBrand(brand); setBrandPickerOpen(false); }}><Text style={[styles.modelOptionText, tractorBrand === brand && styles.modelOptionTextSelected]}>{brand}</Text>{tractorBrand === brand && <Ionicons name="checkmark-circle" size={19} color="#047857" />}</Pressable>)}</View>}
-      {tractorBrand === 'Other company' && <AppTextInput style={styles.input} value={customTractorBrand} onChangeText={setCustomTractorBrand} placeholder="Enter tractor company" />}
+      <Pressable style={styles.modelPicker} onPress={() => { clearFieldError('tractorBrand'); setBrandPickerOpen((open) => !open); }} accessibilityRole="button" accessibilityLabel="Choose tractor company"><Text style={[styles.modelPickerText, !tractorBrand && styles.placeholderText]}>{tractorBrand || 'Choose tractor company'}</Text><Ionicons name={brandPickerOpen ? 'chevron-up' : 'chevron-down'} size={20} color="#2563EB" /></Pressable>
+      {brandPickerOpen && <View style={styles.modelOptions}>{tractorBrands.map((brand) => <Pressable key={brand} style={[styles.modelOption, tractorBrand === brand && styles.modelOptionSelected]} onPress={() => { clearFieldError('tractorBrand'); setTractorBrand(brand); setBrandPickerOpen(false); }}><Text style={[styles.modelOptionText, tractorBrand === brand && styles.modelOptionTextSelected]}>{brand}</Text>{tractorBrand === brand && <Ionicons name="checkmark-circle" size={19} color="#047857" />}</Pressable>)}</View>}
+      <FieldError message={fieldError?.field === 'tractorBrand' ? fieldError.message : undefined} />
+      {tractorBrand === 'Other company' && <><AppTextInput style={styles.input} value={customTractorBrand} onChangeText={(value) => { clearFieldError('customTractorBrand'); setCustomTractorBrand(value); }} placeholder="Enter tractor company" /><FieldError message={fieldError?.field === 'customTractorBrand' ? fieldError.message : undefined} /></>}
       <Text style={styles.fieldLabel}>TRACTOR MODEL <Text style={styles.optionalLabel}>(optional)</Text></Text>
-      <Pressable style={[styles.modelPicker, !tractorBrand && styles.modelPickerDisabled]} onPress={() => { if (tractorBrand) setModelPickerOpen((open) => !open); }} accessibilityRole="button" accessibilityLabel="Choose tractor model"><Text style={[styles.modelPickerText, !tractorModel && styles.placeholderText]}>{tractorModel || (tractorBrand ? 'Choose your tractor model' : 'Choose company first')}</Text><Ionicons name={modelPickerOpen ? 'chevron-up' : 'chevron-down'} size={20} color={tractorBrand ? '#2563EB' : '#94A3B8'} /></Pressable>
-      {modelPickerOpen && <View style={styles.modelOptions}>{tractorModels.map((model) => <Pressable key={model.name} style={[styles.modelOption, tractorModel === model.name && styles.modelOptionSelected]} onPress={() => { setTractorModel(model.name); setHorsepower(model.horsepower); setModelPickerOpen(false); }}><View style={styles.modelOptionCopy}><Text style={[styles.modelOptionText, tractorModel === model.name && styles.modelOptionTextSelected]}>{model.name}</Text>{model.horsepower ? <Text style={styles.modelHorsepower}>{model.horsepower}</Text> : null}</View>{tractorModel === model.name && <Ionicons name="checkmark-circle" size={19} color="#047857" />}</Pressable>)}</View>}
-      {tractorModel === 'Other model' && <AppTextInput style={styles.input} value={customTractorModel} onChangeText={setCustomTractorModel} placeholder="Enter tractor model name" />}
+      <Pressable style={[styles.modelPicker, !tractorBrand && styles.modelPickerDisabled]} onPress={() => { if (tractorBrand) { clearFieldError('tractorModel'); setModelPickerOpen((open) => !open); } }} accessibilityRole="button" accessibilityLabel="Choose tractor model"><Text style={[styles.modelPickerText, !tractorModel && styles.placeholderText]}>{tractorModel || (tractorBrand ? 'Choose your tractor model' : 'Choose company first')}</Text><Ionicons name={modelPickerOpen ? 'chevron-up' : 'chevron-down'} size={20} color={tractorBrand ? '#2563EB' : '#94A3B8'} /></Pressable>
+      {modelPickerOpen && <View style={styles.modelOptions}>{tractorModels.map((model) => <Pressable key={model.name} style={[styles.modelOption, tractorModel === model.name && styles.modelOptionSelected]} onPress={() => { clearFieldError('tractorModel'); setTractorModel(model.name); setHorsepower(model.horsepower); setModelPickerOpen(false); }}><View style={styles.modelOptionCopy}><Text style={[styles.modelOptionText, tractorModel === model.name && styles.modelOptionTextSelected]}>{model.name}</Text>{model.horsepower ? <Text style={styles.modelHorsepower}>{model.horsepower}</Text> : null}</View>{tractorModel === model.name && <Ionicons name="checkmark-circle" size={19} color="#047857" />}</Pressable>)}</View>}
+      <FieldError message={fieldError?.field === 'tractorModel' ? fieldError.message : undefined} />
+      {tractorModel === 'Other model' && <><AppTextInput style={styles.input} value={customTractorModel} onChangeText={(value) => { clearFieldError('customTractorModel'); setCustomTractorModel(value); }} placeholder="Enter tractor model name" /><FieldError message={fieldError?.field === 'customTractorModel' ? fieldError.message : undefined} /></>}
       <Text style={styles.helperText}>Horsepower is shown automatically from the selected model.</Text>
       <Text style={styles.fieldLabel}>ATTACHMENTS YOU HAVE</Text>
       <View style={styles.chipRow}>
@@ -358,49 +379,49 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
           />
         ))}
       </View>
-      {attachments.includes('Other') && <AppTextInput style={styles.input} value={otherAttachment} onChangeText={setOtherAttachment} placeholder="Enter attachment name" />}
+      {attachments.includes('Other') && <><AppTextInput style={styles.input} value={otherAttachment} onChangeText={(value) => { clearFieldError('otherAttachment'); setOtherAttachment(value); }} placeholder="Enter attachment name" /><FieldError message={fieldError?.field === 'otherAttachment' ? fieldError.message : undefined} /></>}
     </> : step === 'rates' ? <>
       <Text style={styles.fieldLabel}>HOW DO YOU CHARGE?</Text>
-      <View style={styles.rateTabs} accessibilityRole="tablist">{RATE_OPTIONS.map((item) => <Pressable key={item.key} style={[styles.rateTab, rateType === item.key && styles.rateTabSelected]} onPress={() => setRateType(item.key)} accessibilityRole="tab" accessibilityState={{ selected: rateType === item.key }}><Text style={[styles.rateTabText, rateType === item.key && styles.rateTabTextSelected]}>{item.label}</Text></Pressable>)}</View>
-      <Text style={styles.fieldLabel}>YOUR RATE (₹ / {rateType})</Text>
-      <AppTextInput style={styles.input} value={rate} onChangeText={setRate} placeholder="Example: 700" keyboardType="number-pad" />
+      <View style={styles.rateTabs} accessibilityRole="tablist">{RATE_OPTIONS.map((item) => <Pressable key={item.key} style={[styles.rateTab, rateType === item.key && styles.rateTabSelected]} onPress={() => { clearFieldError('rateType'); setRateType(item.key); }} accessibilityRole="tab" accessibilityState={{ selected: rateType === item.key }}><Text style={[styles.rateTabText, rateType === item.key && styles.rateTabTextSelected]}>{item.label}</Text></Pressable>)}</View>
+      <FieldError message={fieldError?.field === 'rateType' ? fieldError.message : undefined} />
+      <Text style={styles.fieldLabel}>RATE AMOUNT</Text>
+      <Text style={styles.rateUnit}>{rateType ? `Currency: ₹ · Per ${rateType}` : 'Choose a rate type above'}</Text>
+      <AppTextInput style={styles.input} value={rate} onChangeText={(value) => { clearFieldError('rate'); setRate(value); }} placeholder="Enter amount" placeholderTextColor="#94A3B8" keyboardType="number-pad" editable={Boolean(rateType)} />
+      <FieldError message={fieldError?.field === 'rate' ? fieldError.message : undefined} />
       <Text style={styles.fieldLabel}>HOW FAR CAN YOU TRAVEL?</Text>
       <View style={styles.chipRow}>{['10', '15', '25'].map((value) => <OptionChip key={value} label={`${value} km`} selected={travelRadius === value} onPress={() => setTravelRadius(value)} />)}</View>
       <PlaceAutocompleteField
         label="WORK LOCATION"
         value={address}
-        onChangeText={(value) => { setAddress(value); setMapLink(null); setHomeCoordinates(null); }}
+        onChangeText={(value) => { clearFieldError('address'); setAddress(value); setMapLink(null); setHomeCoordinates(null); }}
         onSelect={(place) => {
+          clearFieldError('address');
           setAddress(place.address);
           setMapLink(place.mapLink);
           setHomeCoordinates({ latitude: place.latitude, longitude: place.longitude });
         }}
         hint={homeCoordinates ? 'Location selected.' : 'Search and select where you start work.'}
       />
+      <FieldError message={fieldError?.field === 'address' ? fieldError.message : undefined} />
       <View style={styles.infoBox}><Ionicons name="information-circle-outline" size={18} color="#2563EB" /><Text style={styles.infoText}>Farmers see your rate and travel distance before sending a request.</Text></View>
-    </> : step === 'documents' ? <>
-      <DocumentRow title="Driving licence" subtitle="Add a clear photo of the front and back." added={licenceAdded} onPress={() => setLicenceAdded((value) => !value)} />
-      <DocumentRow title="ID proof" subtitle="Aadhaar or voter ID. Your number stays hidden." added={idAdded} onPress={() => setIdAdded((value) => !value)} />
-      <View style={styles.infoBox}><Ionicons name="lock-closed-outline" size={18} color="#047857" /><Text style={styles.infoText}>Documents are private. Farmers see only your verified badge.</Text></View>
-    </> : step === 'verification' ? <>
-      <View style={styles.verificationIcon}><Ionicons name="time-outline" size={30} color="#2563EB" /></View>
-      <View style={styles.verificationCard}><Text style={styles.verificationTitle}>Documents submitted</Text><Text style={styles.verificationMeta}>We are checking your licence and ID.</Text><View style={styles.statusLine}><Ionicons name="checkmark-circle" size={20} color="#047857" /><Text style={styles.statusText}>Documents submitted</Text></View><View style={styles.statusLine}><Ionicons name="time-outline" size={20} color="#2563EB" /><Text style={styles.statusText}>Checking your licence</Text></View><View style={styles.statusLine}><Ionicons name="ellipse-outline" size={20} color="#CBD5E1" /><Text style={styles.statusTextMuted}>Approved · Farmers can find you</Text></View></View>
-      <View style={styles.waitingCard}><Text style={styles.waitingTitle}>While you wait</Text><Text style={styles.waitingText}>You can update your free days from the driver home screen.</Text></View>
     </> : <>
       <Text style={styles.fieldLabel}>YOUR NAME</Text>
-      <AppTextInput style={styles.input} value={firstName} onChangeText={setFirstName} placeholder="First name" autoComplete="given-name" />
+      <AppTextInput style={styles.input} value={firstName} onChangeText={(value) => { clearFieldError('firstName'); setFirstName(value); }} placeholder="First name" autoComplete="given-name" />
+      <FieldError message={fieldError?.field === 'firstName' ? fieldError.message : undefined} />
       <AppTextInput style={styles.input} value={lastName} onChangeText={setLastName} placeholder="Last name" autoComplete="family-name" />
       <PlaceAutocompleteField
         label="FARM LOCATION"
         value={address}
-        onChangeText={(value) => { setAddress(value); setMapLink(null); setHomeCoordinates(null); }}
+        onChangeText={(value) => { clearFieldError('address'); setAddress(value); setMapLink(null); setHomeCoordinates(null); }}
         onSelect={(place) => {
+          clearFieldError('address');
           setAddress(place.address);
           setMapLink(place.mapLink);
           setHomeCoordinates({ latitude: place.latitude, longitude: place.longitude });
         }}
         hint={homeCoordinates ? 'Location selected.' : 'Search and select your location.'}
       />
+      <FieldError message={fieldError?.field === 'address' ? fieldError.message : undefined} />
     </>}
 
     {!!error && <Text style={styles.error} accessibilityRole="alert">{error}</Text>}
@@ -408,7 +429,7 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
       <Pressable style={[styles.continueButton, loading && styles.disabled]} onPress={() => {
         continueSetup();
       }} disabled={loading}>
-        {loading ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.continueText}>{step === 'farmer' ? 'Finish setup' : step === 'documents' ? 'Submit for checking' : step === 'verification' ? 'Go to home' : 'Continue'}</Text>}
+        {loading ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.continueText}>{step === 'farmer' ? 'Finish setup' : 'Continue'}</Text>}
       </Pressable>
     </View>
   </ScrollView>;
@@ -433,8 +454,8 @@ function OptionChip({ label, selected, onPress }: { label: string; selected: boo
   return <Pressable style={[styles.optionChip, selected && styles.optionChipSelected]} onPress={onPress}><Text style={[styles.optionChipText, selected && styles.optionChipTextSelected]}>{label}</Text></Pressable>;
 }
 
-function DocumentRow({ title, subtitle, added, onPress }: { title: string; subtitle: string; added: boolean; onPress: () => void }) {
-  return <Pressable style={styles.documentRow} onPress={onPress}><View style={styles.documentIcon}><Ionicons name="document-text-outline" size={21} color="#2563EB" /></View><View style={styles.documentCopy}><Text style={styles.documentTitle}>{title}</Text><Text style={styles.documentSubtitle}>{subtitle}</Text></View><View style={[styles.addButton, added && styles.addButtonAdded]}><Text style={[styles.addButtonText, added && styles.addButtonTextAdded]}>{added ? 'Added' : 'Add'}</Text></View></Pressable>;
+function FieldError({ message }: { message?: string }) {
+  return message ? <Text style={styles.fieldError} accessibilityRole="alert">{message}</Text> : null;
 }
 
 const styles = StyleSheet.create({
@@ -493,33 +514,16 @@ const styles = StyleSheet.create({
   rateTabSelected: { backgroundColor: '#2563EB', shadowColor: '#2563EB', shadowOpacity: 0.18, shadowRadius: 5, shadowOffset: { width: 0, height: 2 }, elevation: 2 },
   rateTabText: { color: '#475569', fontSize: 12, fontWeight: '700' },
   rateTabTextSelected: { color: '#FFFFFF' },
+  rateUnit: { color: '#64748B', fontSize: 12, marginTop: -4, marginBottom: 8 },
   optionChip: { borderRadius: 18, borderWidth: 1, borderColor: '#D7E3F4', backgroundColor: '#FFFFFF', paddingHorizontal: 13, paddingVertical: 10 },
   optionChipSelected: { borderColor: '#2563EB', backgroundColor: '#2563EB' },
   optionChipText: { color: '#334155', fontSize: 12, fontWeight: '700' },
   optionChipTextSelected: { color: '#FFFFFF' },
   infoBox: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#E0F2FE', borderRadius: 14, padding: 13, marginTop: 8 },
   infoText: { flex: 1, color: '#475569', fontSize: 12, lineHeight: 17 },
-  documentRow: { minHeight: 78, borderRadius: 18, borderWidth: 1, borderColor: '#E2E8F0', backgroundColor: '#FFFFFF', padding: 12, flexDirection: 'row', alignItems: 'center', gap: 11, marginBottom: 12 },
-  documentIcon: { width: 44, height: 44, borderRadius: 14, backgroundColor: '#EFF6FF', alignItems: 'center', justifyContent: 'center' },
-  documentCopy: { flex: 1 },
-  documentTitle: { color: '#0F172A', fontSize: 15, fontWeight: '700' },
-  documentSubtitle: { color: '#64748B', fontSize: 11, lineHeight: 16, marginTop: 3 },
-  addButton: { borderRadius: 13, backgroundColor: '#DBEAFE', paddingHorizontal: 12, paddingVertical: 9 },
-  addButtonAdded: { backgroundColor: '#DCFCE7' },
-  addButtonText: { color: '#2563EB', fontSize: 12, fontWeight: '800' },
-  addButtonTextAdded: { color: '#047857' },
-  verificationIcon: { width: 76, height: 76, borderRadius: 38, backgroundColor: '#DBEAFE', alignItems: 'center', justifyContent: 'center', alignSelf: 'center', marginBottom: 18 },
-  verificationCard: { backgroundColor: '#FFFFFF', borderRadius: 20, borderWidth: 1, borderColor: '#DBEAFE', padding: 18, marginBottom: 14 },
-  verificationTitle: { color: '#0F172A', fontSize: 17, fontWeight: '800' },
-  verificationMeta: { color: '#64748B', fontSize: 12, marginTop: 5, marginBottom: 14 },
-  statusLine: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingVertical: 8 },
-  statusText: { color: '#334155', fontSize: 13, fontWeight: '700' },
-  statusTextMuted: { color: '#94A3B8', fontSize: 13 },
-  waitingCard: { backgroundColor: '#F8FAFC', borderRadius: 16, padding: 16, marginBottom: 18 },
-  waitingTitle: { color: '#0F172A', fontSize: 14, fontWeight: '800' },
-  waitingText: { color: '#64748B', fontSize: 12, lineHeight: 17, marginTop: 5 },
   hint: { color: '#64748B', fontSize: 13, lineHeight: 18, marginTop: 8 },
   error: { color: '#A0443D', fontSize: 13, marginTop: 14 },
+  fieldError: { color: '#B42318', fontSize: 12, lineHeight: 17, marginTop: -4, marginBottom: 8 },
   actions: { flexDirection: 'row', marginTop: 'auto', paddingTop: 30 },
   backButton: { minHeight: 56, borderRadius: 28, paddingHorizontal: 20, justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: '#E2E8F0', backgroundColor: '#FFFFFF' },
   backText: { color: '#0F172A', fontWeight: '700' },
