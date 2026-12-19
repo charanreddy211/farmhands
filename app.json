@@ -5,9 +5,11 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
+    "icon": "./assets/images/app_icon_screen_v2.png",
     "splash": {
+      "image": "./assets/images/splash_screen.png",
       "resizeMode": "contain",
-      "backgroundColor": "#F6F1E8"
+      "backgroundColor": "#1B52BC"
     },
     "assetBundlePatterns": [
       "**/*"
@@ -15,16 +17,32 @@
     "ios": {
       "supportsTablet": true
     },
+    "androidStatusBar": {
+      "barStyle": "dark-content",
+      "backgroundColor": "#FFFFFF",
+      "translucent": false
+    },
     "android": {
+      "package": "com.farmhands.app",
       "adaptiveIcon": {
-        "backgroundColor": "#F6F1E8"
-      }
+        "foregroundImage": "./assets/images/app_icon_screen_v2.png",
+        "backgroundColor": "#1B52BC"
+      },
+      "googleServicesFile": "./google-services.json"
     },
     "web": {
       "bundler": "metro"
     },
     "plugins": [
-      "expo-font"
-    ]
+      "expo-font",
+      "expo-notifications",
+      "expo-location"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "d2b676d7-d01c-4312-a612-26e50c6c530f"
+      }
+    },
+    "owner": "charan211"
   }
 }

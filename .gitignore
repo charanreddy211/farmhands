@@ -5,3 +5,9 @@ web-build/
 *.log
 .env
 .env.*
+!backend/.env.example
+/backend/uploads/
+/myproj.zip
+designs/
+ux-project-v02/
+design/

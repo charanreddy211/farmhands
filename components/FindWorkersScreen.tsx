@@ -1,0 +1,1531 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { ActivityIndicator, Animated, Easing, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import Text from './AppText';
+import AppTextInput from './AppTextInput';
+import FullScreenLoader from './FullScreenLoader';
+import { Ionicons } from '@expo/vector-icons';
+import PlaceAutocompleteField from './PlaceAutocompleteField';
+import { FarmLocation, updateProfile } from '../api/profile';
+import WorkRequestForm from './WorkRequestForm';
+import { autocompletePlaces, fetchPlaceDetails, PlaceDetails } from '../api/places';
+import { fetchWorkers, saveWorkerSearchAlert, FarmerAlert, WorkerProfile, WorkerSearchParams, WorkerSearchResponse } from '../api/workers';
+import { colors } from '../theme';
+import { PrimaryButton as SharedPrimaryButton } from './ui';
+
+type Props = {
+  farmerId: string;
+  farms: FarmLocation[];
+  homeLocation: { address: string; latitude: number | null; longitude: number | null };
+  onFarmsChange: (farms: FarmLocation[]) => void;
+  alertCount: number;
+  alertCountError: string;
+  onOpenProfile: () => void;
+  onOpenBookings: (bucket?: 'upcoming' | 'pending' | 'past') => void;
+  onOpenAlerts: () => void;
+  onOpenTractorFlow: () => void;
+  latestAlert?: FarmerAlert | null;
+  initialSearchDates?: { from: string; to: string } | null;
+};
+
+const DISTANCE_RANGES = [3, 5, 7, 10, 15, 20] as const;
+const QUICK_DISTANCE_RANGES = [3, 5] as const;
+const DEFAULT_DISTANCE = 10;
+const DISTANCE_PREFERENCE_KEY = 'farmhands.worker-distance';
+const REQUESTED_WORKER_PERIODS_KEY = 'farmhands.requested-worker-periods.v1';
+
+type LocatedFarm = FarmLocation & { latitude: number; longitude: number };
+type RequestedWorkerPeriod = { workerId: string; from: string; to: string };
+
+function isRequestedWorkerPeriod(value: unknown): value is RequestedWorkerPeriod {
+  if (typeof value !== 'object' || value === null
+    || !('workerId' in value) || !('from' in value) || !('to' in value)) return false;
+  return typeof value.workerId === 'string'
+    && typeof value.from === 'string'
+    && typeof value.to === 'string'
+    && /^\d{4}-\d{2}-\d{2}$/.test(value.from)
+    && /^\d{4}-\d{2}-\d{2}$/.test(value.to)
+    && value.from <= value.to;
+}
+
+function hasFarmCoordinates(farm: FarmLocation): farm is LocatedFarm {
+  return typeof farm.latitude === 'number' && typeof farm.longitude === 'number';
+}
+
+function Icon({ name, size = 20, color = colors.text }: { name: keyof typeof Ionicons.glyphMap; size?: number; color?: string }) {
+  return <Ionicons name={name} size={size} color={color} />;
+}
+
+function dateKey(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function canSearchSameDay(now: Date): boolean {
+  const hour = Number(new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    hourCycle: 'h23',
+  }).format(now));
+  return hour < 7;
+}
+
+function normalizeAddress(value: string): string {
+  return value.trim().toLocaleLowerCase().replace(/[.,]/g, '').replace(/\s+/g, ' ');
+}
+
+function dateFromKey(value: string): Date {
+  const [year, month, day] = value.split('-').map(Number);
+  return new Date(year, month - 1, day);
+}
+
+function dateLabel(value: string, includeYear = false): string {
+  return dateFromKey(value).toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    ...(includeYear ? { year: 'numeric' } : {}),
+  });
+}
+
+function dateChipLabel(value: string, relativeTo?: string): string {
+  if (value === relativeTo) return 'Today';
+  if (relativeTo && dateFromKey(value).getTime() === dateFromKey(relativeTo).getTime() + 86400000) return 'Tomorrow';
+  return dateFromKey(value).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric' });
+}
+
+function rangeLabel(from: string, to: string): string {
+  return from === to ? dateLabel(from) : `${dateLabel(from)} – ${dateLabel(to)}`;
+}
+
+function initials(name: string): string {
+  return name.trim().charAt(0).toUpperCase() || '?';
+}
+
+function daysBetween(from: string, to: string): number {
+  return Math.round((dateFromKey(to).getTime() - dateFromKey(from).getTime()) / 86400000) + 1;
+}
+
+function workerSearchCacheKey(params: WorkerSearchParams): string {
+  return `farmhands.worker-search.${params.farmerId ?? 'anonymous'}`;
+}
+
+function makeSearchParams(input: {
+  from: string;
+  to: string;
+  location: { latitude: number; longitude: number } | null;
+  distance: number | null;
+  rating: number | null;
+  skill: string | null;
+  query: string;
+  farmerId: string;
+  workedWithMe: boolean;
+}): WorkerSearchParams {
+  return {
+    from: input.from,
+    to: input.to,
+    ...(input.location ? { latitude: input.location.latitude, longitude: input.location.longitude } : {}),
+    maxDistanceKm: input.distance,
+    minRating: input.rating,
+    skill: input.skill,
+    query: input.query,
+    farmerId: input.farmerId,
+    workedWithMe: input.workedWithMe,
+  };
+}
+
+export default function FindWorkersScreen({
+  farmerId,
+  farms,
+  homeLocation,
+  onFarmsChange,
+  alertCount,
+  alertCountError,
+  onOpenProfile,
+  onOpenBookings,
+  onOpenAlerts,
+  onOpenTractorFlow,
+  latestAlert,
+  initialSearchDates,
+}: Props) {
+  const now = new Date();
+  const today = dateKey(now);
+  const sameDaySearchAvailable = canSearchSameDay(now);
+  const tomorrowDate = dateFromKey(today);
+  tomorrowDate.setDate(tomorrowDate.getDate() + 1);
+  const tomorrow = dateKey(tomorrowDate);
+  const defaultDate = initialSearchDates?.from ?? (sameDaySearchAvailable ? today : tomorrow);
+  const firstLocatedFarm = farms.find(hasFarmCoordinates);
+  const homeLocationCoordinates = typeof homeLocation.latitude === 'number' && typeof homeLocation.longitude === 'number'
+    ? { latitude: homeLocation.latitude, longitude: homeLocation.longitude }
+    : null;
+  const initialLocation = homeLocationCoordinates
+    ?? (firstLocatedFarm
+      ? { latitude: firstLocatedFarm.latitude, longitude: firstLocatedFarm.longitude }
+      : null);
+  const [from, setFrom] = useState(defaultDate);
+  const [to, setTo] = useState(initialSearchDates?.to ?? defaultDate);
+  const isCustomDateRange = !(from === today && to === today) && !(from === tomorrow && to === tomorrow);
+  const [calendarMonth, setCalendarMonth] = useState(() => {
+    const date = dateFromKey(defaultDate);
+    return new Date(date.getFullYear(), date.getMonth(), 1);
+  });
+  const [pickingDates, setPickingDates] = useState(false);
+  const [selectingEndDate, setSelectingEndDate] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [moreDistancesOpen, setMoreDistancesOpen] = useState(false);
+  const [distance, setDistance] = useState<typeof DISTANCE_RANGES[number]>(DEFAULT_DISTANCE);
+  const [distanceReady, setDistanceReady] = useState(false);
+  const [rating, setRating] = useState<number | null>(null);
+  const [skill, setSkill] = useState<string | null>(null);
+  const [workedWithMe, setWorkedWithMe] = useState(false);
+  const [query, setQuery] = useState('');
+  const [location, setLocation] = useState<{ latitude: number; longitude: number } | null>(() => initialLocation);
+  const [originLabel, setOriginLabel] = useState(homeLocation.address || firstLocatedFarm?.name || '');
+  const [originQuery, setOriginQuery] = useState('');
+  const [editingFarmId, setEditingFarmId] = useState<string | null>(null);
+  const [originPickerOpen, setOriginPickerOpen] = useState(false);
+  const [originError, setOriginError] = useState('');
+  const [locationResolving, setLocationResolving] = useState(() => !initialLocation && !!homeLocation.address.trim());
+  const [locationError, setLocationError] = useState('');
+  const [distanceStorageWarning, setDistanceStorageWarning] = useState('');
+  const [result, setResult] = useState<WorkerSearchResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [slowNetwork, setSlowNetwork] = useState(false);
+  const [slowWarningDismissed, setSlowWarningDismissed] = useState(false);
+  const [error, setError] = useState('');
+  const [offlineResults, setOfflineResults] = useState(false);
+  const [cacheWarning, setCacheWarning] = useState('');
+  const [retryAttempt, setRetryAttempt] = useState(0);
+  const [selectedWorkersById, setSelectedWorkersById] = useState<Record<string, WorkerProfile>>({});
+  const [requestedWorkerPeriods, setRequestedWorkerPeriods] = useState<RequestedWorkerPeriod[]>([]);
+  const [requestedWorkersLoaded, setRequestedWorkersLoaded] = useState(false);
+  const [requestedWorkersStorageWarning, setRequestedWorkersStorageWarning] = useState('');
+  const [selectedWorkerId, setSelectedWorkerId] = useState<string | null>(null);
+  const [workRequestOpen, setWorkRequestOpen] = useState(false);
+  const [savingAlert, setSavingAlert] = useState(false);
+  const [alertSaved, setAlertSaved] = useState(false);
+  const [alertError, setAlertError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    setRequestedWorkersLoaded(false);
+    setRequestedWorkerPeriods([]);
+    setRequestedWorkersStorageWarning('');
+    AsyncStorage.getItem(`${REQUESTED_WORKER_PERIODS_KEY}.${farmerId}`)
+      .then((saved) => {
+        if (saved === null) return;
+        const periods: unknown = JSON.parse(saved);
+        if (!Array.isArray(periods) || !periods.every(isRequestedWorkerPeriod)) {
+          throw new Error('Saved request history is invalid.');
+        }
+        if (active) setRequestedWorkerPeriods(periods);
+      })
+      .catch((storageError) => {
+        if (active) setRequestedWorkersStorageWarning(storageError instanceof Error
+          ? `Could not load sent-worker history: ${storageError.message}`
+          : 'Could not load sent-worker history.');
+      })
+      .finally(() => {
+        if (active) setRequestedWorkersLoaded(true);
+      });
+    return () => { active = false; };
+  }, [farmerId]);
+
+  useEffect(() => {
+    if (!sameDaySearchAvailable && from <= today && to >= today) {
+      setFrom(tomorrow);
+      setTo(tomorrow);
+      const nextDate = dateFromKey(tomorrow);
+      setCalendarMonth(new Date(nextDate.getFullYear(), nextDate.getMonth(), 1));
+    }
+  }, [from, sameDaySearchAvailable, to, today, tomorrow]);
+
+  useEffect(() => {
+    if (initialLocation || !homeLocation.address.trim()) return;
+    let active = true;
+    const controller = new AbortController();
+    const cacheKey = `farmhands.profile-location.${farmerId}`;
+    setLocationResolving(true);
+    setLocationError('');
+
+    async function resolveProfileLocation() {
+      const cachedValue = await AsyncStorage.getItem(cacheKey);
+      if (cachedValue) {
+        const cached = JSON.parse(cachedValue) as {
+          address?: string;
+          latitude?: number;
+          longitude?: number;
+        };
+        if (cached.address === homeLocation.address
+          && typeof cached.latitude === 'number'
+          && typeof cached.longitude === 'number'
+          && Number.isFinite(cached.latitude)
+          && Number.isFinite(cached.longitude)
+          && Math.abs(cached.latitude) <= 90
+          && Math.abs(cached.longitude) <= 180) {
+          if (active) {
+            setLocation({ latitude: cached.latitude, longitude: cached.longitude });
+            setOriginLabel(homeLocation.address);
+            setOriginQuery(homeLocation.address);
+          }
+          return;
+        }
+      }
+
+      const addressKey = normalizeAddress(homeLocation.address);
+      if (!addressKey) {
+        throw new Error('The saved profile location does not contain a searchable address.');
+      }
+      const predictions = await autocompletePlaces(homeLocation.address, controller.signal);
+      const prediction = predictions.find((item) => normalizeAddress(item.text) === addressKey)
+        ?? predictions.find((item) => normalizeAddress(item.text).includes(addressKey));
+      if (!prediction) {
+        throw new Error('Could not resolve the saved profile location. Select the location once to continue.');
+      }
+
+      const place = await fetchPlaceDetails(prediction.placeId);
+      if (!Number.isFinite(place.latitude) || Math.abs(place.latitude) > 90
+        || !Number.isFinite(place.longitude) || Math.abs(place.longitude) > 180) {
+        throw new Error('The saved profile location did not return valid coordinates.');
+      }
+      const coordinates = { latitude: place.latitude, longitude: place.longitude };
+      if (active) {
+        setLocation(coordinates);
+        setOriginLabel(homeLocation.address);
+        setOriginQuery(homeLocation.address);
+      }
+      const warnings: string[] = [];
+      try {
+        await AsyncStorage.setItem(cacheKey, JSON.stringify({
+          address: homeLocation.address,
+          ...coordinates,
+        }));
+      } catch (storageError) {
+        warnings.push(storageError instanceof Error
+          ? `The location was found, but could not be saved on this phone: ${storageError.message}`
+          : 'The location was found, but could not be saved on this phone.');
+      }
+      try {
+        await updateProfile(farmerId, {
+          homeLatitude: place.latitude,
+          homeLongitude: place.longitude,
+        });
+      } catch (syncError) {
+        warnings.push(syncError instanceof Error
+          ? `The coordinates could not be synced to your profile: ${syncError.message}`
+          : 'The coordinates could not be synced to your profile.');
+      }
+
+      if (active) setLocationError(warnings.join(' '));
+    }
+
+    void resolveProfileLocation()
+      .catch((resolveError: unknown) => {
+        if (active) setLocationError(resolveError instanceof Error
+          ? resolveError.message
+          : 'Could not resolve the saved profile location.');
+      })
+      .finally(() => {
+        if (active) setLocationResolving(false);
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [farmerId, homeLocation.address, initialLocation]);
+
+  useEffect(() => {
+    let active = true;
+    AsyncStorage.getItem(`${DISTANCE_PREFERENCE_KEY}.${farmerId}`)
+      .then((saved) => {
+        if (saved === null) return;
+        const preferred = DISTANCE_RANGES.find((range) => range === Number(saved));
+        if (preferred === undefined) {
+          throw new Error('Saved distance range is invalid.');
+        }
+        if (active) setDistance(preferred);
+      })
+      .catch((storageError) => {
+        if (active) setDistanceStorageWarning(storageError instanceof Error
+          ? `Could not load your saved distance range: ${storageError.message}`
+          : 'Could not load your saved distance range.');
+      })
+      .finally(() => { if (active) setDistanceReady(true); });
+    return () => { active = false; };
+  }, [farmerId]);
+
+  const searchParams = useMemo(() => makeSearchParams({
+    from, to, location, distance, rating, skill, query, farmerId, workedWithMe,
+  }), [from, to, location, distance, rating, skill, query, farmerId, workedWithMe]);
+
+  useEffect(() => {
+    let active = true;
+    let slowTimer: ReturnType<typeof setTimeout> | null = null;
+    const controller = new AbortController();
+    if (!distanceReady || !location || !requestedWorkersLoaded) {
+      setLoading(false);
+      setSlowNetwork(false);
+      setResult(null);
+      setError('');
+      return () => { active = false; };
+    }
+    setLoading(true);
+    setSlowNetwork(false);
+    setSlowWarningDismissed(false);
+    setError('');
+    setOfflineResults(false);
+    setCacheWarning('');
+    setAlertSaved(false);
+    const timer = setTimeout(() => {
+      slowTimer = setTimeout(() => {
+        if (active) setSlowNetwork(true);
+      }, 10000);
+      fetchWorkers(searchParams, controller.signal)
+        .then(async (response) => {
+          if (slowTimer) clearTimeout(slowTimer);
+          if (active) setResult(response);
+          try {
+            await AsyncStorage.setItem(workerSearchCacheKey(searchParams), JSON.stringify({ params: searchParams, result: response }));
+          } catch (cacheError) {
+            if (active) setCacheWarning(cacheError instanceof Error
+              ? `Search loaded, but offline results could not be saved: ${cacheError.message}`
+              : 'Search loaded, but offline results could not be saved.');
+          }
+        })
+        .catch(async (loadError) => {
+          if (!active) return;
+          try {
+            const cached = await AsyncStorage.getItem(workerSearchCacheKey(searchParams));
+            if (cached) {
+              const saved = JSON.parse(cached) as { params?: WorkerSearchParams; result?: WorkerSearchResponse };
+              if (JSON.stringify(saved.params) === JSON.stringify(searchParams)
+                && Array.isArray(saved.result?.workers) && typeof saved.result.availableCount === 'number') {
+                if (!active) return;
+                setResult(saved.result);
+                setOfflineResults(true);
+                return;
+              }
+            }
+          } catch (cacheError) {
+            if (active) setError(cacheError instanceof Error
+              ? `Could not read saved worker results: ${cacheError.message}`
+              : 'Could not read saved worker results.');
+            return;
+          }
+          if (active) setError(loadError instanceof Error ? loadError.message : 'Could not load worker profiles.');
+        })
+        .finally(() => {
+          if (slowTimer) clearTimeout(slowTimer);
+          if (active) {
+            setLoading(false);
+            setSlowNetwork(false);
+          }
+        });
+    }, 250);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      if (slowTimer) clearTimeout(slowTimer);
+      controller.abort();
+    };
+  }, [searchParams, retryAttempt, distanceReady, location, requestedWorkersLoaded]);
+
+  const calendarDays = useMemo(() => {
+    const first = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth(), 1);
+    const count = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 0).getDate();
+    const mondayOffset = (first.getDay() + 6) % 7;
+    return [
+      ...Array.from({ length: mondayOffset }, () => null),
+      ...Array.from({ length: count }, (_, index) => new Date(calendarMonth.getFullYear(), calendarMonth.getMonth(), index + 1)),
+    ];
+  }, [calendarMonth]);
+
+  const visibleWorkers = useMemo(
+    () => result?.workers.filter((worker) => !requestedWorkerPeriods.some((period) =>
+      period.workerId === worker.id && period.from <= to && period.to >= from)) ?? [],
+    [from, requestedWorkerPeriods, result, to],
+  );
+  const selectedWorker = visibleWorkers.find((worker) => worker.id === selectedWorkerId) ?? null;
+  const selectedWorkerIds = Object.keys(selectedWorkersById);
+  const selectedPeopleCount = Object.values(selectedWorkersById)
+    .reduce((total, worker) => total + (worker.groupSize ?? 1), 0);
+  const availableWorkers = visibleWorkers.filter((worker) => worker.available);
+  const allAvailableWorkersSelected = availableWorkers.length > 0
+    && availableWorkers.every((worker) => Boolean(selectedWorkersById[worker.id]));
+  const isRangeAvailable = availableWorkers.length > 0;
+  const availabilityByDate = useMemo(() => {
+    if (result?.availabilityByDate) {
+      return new Map(result.availabilityByDate.map((availability) => [availability.date, availability]));
+    }
+    const derived = new Map<string, { date: string; workerCount: number; peopleCount: number }>();
+    for (const worker of visibleWorkers) {
+      for (const date of worker.availableDates) {
+        const availability = derived.get(date) ?? { date, workerCount: 0, peopleCount: 0 };
+        availability.workerCount += 1;
+        availability.peopleCount += worker.groupSize ?? 1;
+        derived.set(date, availability);
+      }
+    }
+    return derived;
+  }, [result, visibleWorkers]);
+  const availablePeopleCount = availableWorkers
+    .reduce((total, worker) => total + (worker.groupSize ?? 1), 0);
+  const countForRange = (range: typeof DISTANCE_RANGES[number]) => result?.rangeCounts?.[range] ?? 0;
+  const selectedRangeCount = countForRange(distance);
+  const widerRange = DISTANCE_RANGES.find((range) => range > distance && countForRange(range) > selectedRangeCount);
+
+  useEffect(() => {
+    if (!result) return;
+    const visibleWorkers = new Map(result.workers.map((worker) => [worker.id, worker]));
+    const bookedWorkerIds = new Set(result.bookedWorkerIds);
+    setSelectedWorkersById((current) => Object.fromEntries(
+      Object.entries(current)
+        .filter(([id]) => !bookedWorkerIds.has(id) && (!visibleWorkers.has(id) || visibleWorkers.get(id)?.available))
+        .map(([id, worker]) => [id, visibleWorkers.get(id) ?? worker]),
+    ));
+  }, [result]);
+
+  function toggleWorker(worker: WorkerProfile) {
+    if (!worker.available || offlineResults || loading) return;
+    setSelectedWorkersById((current) => {
+      if (current[worker.id]) {
+        const next = { ...current };
+        delete next[worker.id];
+        return next;
+      }
+      return { ...current, [worker.id]: worker };
+    });
+  }
+
+  function toggleAllAvailableWorkers() {
+    if (offlineResults || loading || !availableWorkers.length) return;
+    setSelectedWorkersById((current) => {
+      const next = { ...current };
+      if (allAvailableWorkersSelected) {
+        availableWorkers.forEach((worker) => { delete next[worker.id]; });
+      } else {
+        availableWorkers.forEach((worker) => { next[worker.id] = worker; });
+      }
+      return next;
+    });
+  }
+
+  async function selectDistance(value: typeof DISTANCE_RANGES[number]) {
+    setDistance(value);
+    setAlertSaved(false);
+    try {
+      await AsyncStorage.setItem(`${DISTANCE_PREFERENCE_KEY}.${farmerId}`, String(value));
+      setDistanceStorageWarning('');
+    } catch (storageError) {
+      setDistanceStorageWarning(storageError instanceof Error
+        ? `Distance changed, but could not be saved on this phone: ${storageError.message}`
+        : 'Distance changed, but could not be saved on this phone.');
+    }
+    if (!location) {
+      setOriginPickerOpen(true);
+      setOriginQuery(homeLocation.address);
+      setEditingFarmId(null);
+      setOriginError('');
+    }
+  }
+
+  function chooseFarm(farm: FarmLocation) {
+    setOriginError('');
+    if (hasFarmCoordinates(farm)) {
+      setLocation({ latitude: farm.latitude, longitude: farm.longitude });
+      setOriginLabel(farm.name);
+      setOriginQuery(farm.name);
+      setLocationError('');
+      setEditingFarmId(null);
+      setOriginPickerOpen(false);
+      return;
+    }
+    setEditingFarmId(farm.id);
+    setOriginQuery(farm.address || farm.name);
+    setLocation(null);
+    setOriginError('Search and select this farm’s location to save it.');
+  }
+
+  async function chooseSearchedLocation(place: PlaceDetails) {
+    const coordinates = { latitude: place.latitude, longitude: place.longitude };
+    const selectedLabel = place.address;
+    if (editingFarmId) {
+      const selectedFarm = farms.find((farm) => farm.id === editingFarmId);
+      if (!selectedFarm) {
+        setOriginError('The selected farm is no longer available. Choose it again.');
+        setEditingFarmId(null);
+        return;
+      }
+      setOriginError('');
+      try {
+        const updatedFarms = farms.map((farm) => farm.id === editingFarmId
+          ? { ...farm, address: place.address, mapLink: place.mapLink, ...coordinates }
+          : farm);
+        const savedProfile = await updateProfile(farmerId, { farms: updatedFarms });
+        onFarmsChange(savedProfile.farms);
+      } catch (saveError) {
+        setOriginError(saveError instanceof Error ? saveError.message : 'Could not save this farm location.');
+        throw saveError;
+      }
+    }
+    setLocation(coordinates);
+    setOriginLabel(selectedLabel);
+    setOriginQuery(selectedLabel);
+    setLocationError('');
+    setEditingFarmId(null);
+    setOriginPickerOpen(false);
+    setOriginError('');
+  }
+
+  function chooseCalendarDate(date: Date) {
+    const key = dateKey(date);
+    if (key < today || (key === today && !sameDaySearchAvailable)) return;
+    if (!selectingEndDate || key < from) {
+      setFrom(key);
+      setTo(key);
+      setSelectingEndDate(true);
+    } else {
+      if (daysBetween(from, key) > 31) {
+        setError('Choose a date range of 31 days or fewer.');
+        return;
+      }
+      setTo(key);
+      setSelectingEndDate(false);
+    }
+    setError('');
+    setAlertSaved(false);
+  }
+
+  function setQuickDateRange(kind: 'tomorrow' | 'weekend') {
+    const start = new Date();
+    start.setDate(start.getDate() + 1);
+    if (kind === 'weekend') {
+      const daysUntilSaturday = (6 - start.getDay() + 7) % 7;
+      start.setDate(start.getDate() + daysUntilSaturday);
+    }
+    const end = new Date(start);
+    if (kind === 'weekend') end.setDate(end.getDate() + 1);
+    setFrom(dateKey(start));
+    setTo(dateKey(end));
+    setCalendarMonth(new Date(start.getFullYear(), start.getMonth(), 1));
+    setSelectingEndDate(false);
+    setAlertSaved(false);
+  }
+
+  function resetFilters() {
+    void selectDistance(DEFAULT_DISTANCE);
+    setRating(null);
+    setSkill(null);
+    setWorkedWithMe(false);
+    setQuery('');
+    setAlertSaved(false);
+  }
+
+  async function saveAlert() {
+    setSavingAlert(true);
+    setAlertError('');
+    try {
+      await saveWorkerSearchAlert({ ...searchParams, farmerId });
+      setAlertSaved(true);
+    } catch (saveError) {
+      setAlertError(saveError instanceof Error ? saveError.message : 'Could not save your search alert.');
+    } finally {
+      setSavingAlert(false);
+    }
+  }
+
+  function openSuggestedDate(value: string) {
+    setFrom(value);
+    setTo(value);
+    setCalendarMonth(new Date(dateFromKey(value).getFullYear(), dateFromKey(value).getMonth(), 1));
+  }
+
+  function chooseQuickDate(value: string) {
+    if (value === today && !sameDaySearchAvailable) return;
+    setFrom(value);
+    setTo(value);
+    const date = dateFromKey(value);
+    setCalendarMonth(new Date(date.getFullYear(), date.getMonth(), 1));
+    setSelectingEndDate(false);
+    setAlertSaved(false);
+  }
+
+  const monthTitle = calendarMonth.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+  if (!location && locationResolving) {
+    return <FullScreenLoader
+      title="Using your saved farm location…"
+      subtitle="Preparing nearby labourers around the address in your profile."
+      statusLabel="Profile location"
+      slowTitle="Still checking your saved address"
+      slowSubtitle="The first location lookup can take a moment."
+    />;
+  }
+  if (pickingDates) {
+    return <View style={styles.page}>
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <View style={styles.pageTitleRow}>
+          <Pressable style={styles.backButton} onPress={() => setPickingDates(false)} accessibilityRole="button" accessibilityLabel="Back to worker search">
+            <Icon name="chevron-back" size={22} />
+          </Pressable>
+          <Text style={styles.pageTitle}>Pick dates</Text>
+        </View>
+        <View style={styles.monthHeader}>
+          <Text style={styles.monthTitle}>{monthTitle}</Text>
+          <View style={styles.monthControls}>
+            <MonthButton label="Previous month" icon="chevron-back" onPress={() => setCalendarMonth((month) => new Date(month.getFullYear(), month.getMonth() - 1, 1))} />
+            <MonthButton label="Next month" icon="chevron-forward" onPress={() => setCalendarMonth((month) => new Date(month.getFullYear(), month.getMonth() + 1, 1))} />
+          </View>
+        </View>
+        <View style={styles.calendarGrid}>
+          {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((day, index) => <Text key={`${day}-${index}`} style={styles.weekday}>{day}</Text>)}
+          {calendarDays.map((date, index) => {
+            if (!date) return <View key={`empty-${index}`} style={styles.calendarCell} />;
+            const key = dateKey(date);
+            const disabled = key < today || (key === today && !sameDaySearchAvailable);
+            const selected = key >= from && key <= to;
+            const availability = availabilityByDate.get(key);
+            return <Pressable
+              key={key}
+              style={[styles.calendarCell, selected && styles.calendarDaySelected, disabled && styles.calendarDayPast]}
+              onPress={() => chooseCalendarDate(date)}
+              disabled={disabled}
+              accessibilityRole="button"
+              accessibilityLabel={`${date.toLocaleDateString('en-IN', { dateStyle: 'full' })}${availability ? `, ${availability.peopleCount} people free` : ', no available workers'}`}
+              accessibilityState={{ selected, disabled }}
+            >
+              <Text style={[styles.calendarDayText, selected && styles.calendarDayTextSelected, disabled && styles.calendarDayTextPast]}>{date.getDate()}</Text>
+              {!!availability && <Text style={[styles.calendarDayCapacity, selected && styles.calendarDayCapacitySelected]}>
+                {availability.peopleCount} {availability.peopleCount === 1 ? 'person' : 'people'}
+              </Text>}
+            </Pressable>;
+          })}
+        </View>
+        <View style={styles.quickActions}>
+          <Pill label="Tomorrow" onPress={() => setQuickDateRange('tomorrow')} />
+          <Pill label="This weekend" onPress={() => setQuickDateRange('weekend')} />
+        </View>
+        <View style={styles.summaryCard}>
+          <Text style={styles.summaryTitle}>{rangeLabel(from, to)} · {daysBetween(from, to)} {daysBetween(from, to) === 1 ? 'day' : 'days'}</Text>
+          <Text style={styles.summaryText}>{loading ? 'Checking availability…' : `${result?.availableCount ?? 0} ${result?.availableCount === 1 ? 'worker group' : 'worker groups'} · ${availablePeopleCount} ${availablePeopleCount === 1 ? 'person' : 'people'} free for all selected days`}</Text>
+        </View>
+        {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
+      </ScrollView>
+      <View style={styles.stickyFooter}>
+        <PrimaryButton label={loading ? 'Checking availability…' : `Show ${result?.availableCount ?? 0} ${result?.availableCount === 1 ? 'group' : 'groups'} · ${availablePeopleCount} ${availablePeopleCount === 1 ? 'person' : 'people'}`} onPress={() => setPickingDates(false)} disabled={loading} />
+      </View>
+
+      {latestAlert?.type === 'accepted' && <Pressable style={styles.acceptedBanner} onPress={() => onOpenBookings('upcoming')} accessibilityRole="button">
+        <View style={styles.acceptedIcon}><Icon name="checkmark" size={19} color={colors.success} /></View>
+        <View style={styles.acceptedCopy}>
+          <Text style={styles.acceptedTitle}>{latestAlert.title}</Text>
+          <Text style={styles.acceptedMessage} numberOfLines={1}>{latestAlert.message}</Text>
+        </View>
+        <Text style={styles.acceptedAction}>Booking</Text>
+        <Icon name="chevron-forward" size={17} color={colors.primary} />
+      </Pressable>}
+    </View>;
+  }
+
+  if (selectedWorker) {
+    return <View style={styles.page}>
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <View style={styles.pageTitleRow}>
+          <Pressable style={styles.backButton} onPress={() => setSelectedWorkerId(null)} accessibilityRole="button" accessibilityLabel="Back to search results">
+            <Icon name="chevron-back" size={22} />
+          </Pressable>
+          <Text style={styles.pageTitle}>{selectedWorker.name}</Text>
+        </View>
+        <View style={styles.profileHero}>
+          <View style={styles.profileAvatar}><Text style={styles.profileAvatarText}>{initials(selectedWorker.name)}</Text></View>
+          <View style={styles.profileHeaderCopy}>
+            <Text style={styles.profileName}>{selectedWorker.name}</Text>
+            <Text style={styles.profileMeta}><Icon name="location-outline" size={17} color={colors.muted} /> {selectedWorker.distanceKm === null ? selectedWorker.area || 'Location not set' : `About ${selectedWorker.distanceKm.toFixed(1)} km away${selectedWorker.distanceIsApproximate ? ' (straight-line estimate)' : ''} · ${selectedWorker.area}`}</Text>
+          </View>
+        </View>
+        <View style={styles.statsRow}>
+          <Stat value={selectedWorker.reviewCount ? String(selectedWorker.reviewCount) : '—'} label="reviews" />
+          <Stat value={selectedWorker.rating === null ? '—' : selectedWorker.rating.toFixed(1)} label="average rating" />
+          <Stat value={selectedWorker.travelRadius === null ? '—' : `${selectedWorker.travelRadius} km`} label="travel radius" />
+        </View>
+        <View style={styles.chipRow}>
+          {selectedWorker.skills.map((item) => <View key={item} style={styles.outlineChip}><Text style={styles.outlineChipText}>{item}</Text></View>)}
+          {!selectedWorker.skills.length && <Text style={styles.mutedText}>No skills added yet.</Text>}
+        </View>
+        <View style={styles.infoCard}>
+          <ProfileRow label="Daily rate" value={selectedWorker.dailyRate === null ? 'Not set' : `₹${selectedWorker.dailyRate}`} />
+          {(selectedWorker.groupSize ?? 1) > 1 && <>
+            <View style={styles.divider} />
+            <ProfileRow label={selectedWorker.groupName || 'Work group'} value={`${selectedWorker.groupSize} people free`} />
+          </>}
+          <View style={styles.divider} />
+          <ProfileRow label="Your reviews" value={selectedWorker.myReviewCount ? `${selectedWorker.myReviewCount} submitted` : 'None yet'} />
+        </View>
+        <Text style={styles.sectionTitle}>Availability</Text>
+        <View style={styles.weekStrip}>
+          {Array.from({ length: 7 }, (_, index) => {
+            const date = dateFromKey(from);
+            date.setDate(date.getDate() + index);
+            const key = dateKey(date);
+            const available = selectedWorker.availableDates.includes(key);
+            return <View key={key} style={[styles.weekDay, available && styles.weekDayAvailable]}>
+              <Text style={[styles.weekDayName, available && styles.weekDayTextAvailable]}>{date.toLocaleDateString('en-IN', { weekday: 'short' }).charAt(0)}</Text>
+              <Text style={[styles.weekDayNumber, available && styles.weekDayTextAvailable]}>{date.getDate()}</Text>
+            </View>;
+          })}
+        </View>
+        <View style={styles.reviewCard}>
+          {selectedWorker.latestReview
+            ? <>
+              <Text style={styles.reviewHeading}>★ {selectedWorker.latestReview.rating.toFixed(1)}  {selectedWorker.latestReview.farmerName || 'Farmer'}</Text>
+              <Text style={styles.reviewText}>{selectedWorker.latestReview.comment || 'No written comment.'}</Text>
+              <Text style={styles.reviewMeta}>{selectedWorker.reviewCount} reviews on record</Text>
+            </>
+            : <>
+              <Text style={styles.reviewHeading}>No ratings yet</Text>
+              <Text style={styles.reviewText}>Worker reviews will appear here after farmers submit them.</Text>
+            </>}
+        </View>
+        {!selectedWorker.available && <Text style={styles.lockHint}>This worker is not free for {rangeLabel(from, to)}.</Text>}
+      </ScrollView>
+    </View>;
+  }
+
+  if (loading && !result && !!location && !slowNetwork) {
+    return <FullScreenLoader
+      slowTitle="Waking up the server, one moment…"
+      slowSubtitle="The first connection can take up to a minute."
+    />;
+  }
+
+  const noWorkers = !!location && !loading && !error && result !== null && visibleWorkers.length === 0;
+  const noOneFree = !loading && !error && result !== null && visibleWorkers.length > 0 && !isRangeAvailable;
+
+  if (workRequestOpen) {
+    return <WorkRequestForm
+      farmerId={farmerId}
+      farms={farms}
+      homeLocation={homeLocation}
+      selectedWorkers={Object.values(selectedWorkersById)}
+      initialDates={{ from, to }}
+      onBackToSearch={() => setWorkRequestOpen(false)}
+      onRequestCreated={async () => {
+        const periods = [
+          ...requestedWorkerPeriods,
+          ...selectedWorkerIds.map((workerId) => ({ workerId, from, to })),
+        ];
+        setRequestedWorkerPeriods(periods);
+        setSelectedWorkersById({});
+        setRetryAttempt((attempt) => attempt + 1);
+        setRequestedWorkersStorageWarning('');
+        try {
+          await AsyncStorage.setItem(`${REQUESTED_WORKER_PERIODS_KEY}.${farmerId}`, JSON.stringify(periods));
+        } catch (storageError) {
+          setRequestedWorkersStorageWarning(storageError instanceof Error
+            ? `Request sent, but sent-worker history could not be saved: ${storageError.message}`
+            : 'Request sent, but sent-worker history could not be saved.');
+        }
+      }}
+      onViewRequests={() => onOpenBookings('pending')}
+    />;
+  }
+
+  return <View style={styles.page}>
+    <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+      <View style={styles.headingRow}>
+        <View style={styles.headingCopy}>
+          <Text style={styles.heading}>Find <Text style={styles.headingAccent}>workers</Text></Text>
+          <Text style={styles.subtitle}>పనివారిని వెతకండి</Text>
+        </View>
+        <View style={styles.headingActions}>
+          <Pressable style={styles.filterButton} onPress={() => setFiltersOpen(true)} accessibilityRole="button" accessibilityLabel="Open filters">
+            <Icon name="options-outline" size={20} />
+            <Text style={styles.filterButtonText}>Filters</Text>
+          </Pressable>
+        </View>
+      </View>
+
+      <View style={styles.filterGroup}>
+        <Text style={styles.filterGroupLabel}>Who do you need?</Text>
+        <View style={styles.serviceOptions} accessibilityRole="tablist">
+          <View style={[styles.serviceOption, styles.serviceOptionSelected]} accessibilityRole="tab" accessibilityState={{ selected: true }}>
+            <Icon name="people-outline" size={18} color="#FFFFFF" />
+            <Text style={[styles.serviceOptionText, styles.serviceOptionTextSelected]}>Farm workers</Text>
+          </View>
+          <Pressable style={styles.serviceOption} onPress={onOpenTractorFlow} accessibilityRole="button" accessibilityLabel="Find tractor services">
+            <Icon name="construct-outline" size={18} />
+            <Text style={styles.serviceOptionText}>Tractor</Text>
+          </Pressable>
+        </View>
+      </View>
+
+      <View style={styles.filterGroup}>
+        <Text style={styles.filterGroupLabel}>When do you need them?</Text>
+        <View style={styles.dateOptions}>
+          <Pressable
+            style={[styles.pill, styles.dateOption, from === today && to === today && styles.pillActive, !sameDaySearchAvailable && styles.pillDisabled]}
+            onPress={() => chooseQuickDate(today)}
+            disabled={!sameDaySearchAvailable}
+            accessibilityRole="button"
+            accessibilityState={{ selected: from === today && to === today, disabled: !sameDaySearchAvailable }}
+          >
+            <Text style={[styles.pillText, from === today && to === today && styles.pillActiveText]}>Today</Text>
+          </Pressable>
+          <Pressable
+            style={[styles.pill, styles.dateOption, from === tomorrow && to === tomorrow && styles.pillActive]}
+            onPress={() => chooseQuickDate(tomorrow)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: from === tomorrow && to === tomorrow }}
+          >
+            <Text style={[styles.pillText, from === tomorrow && to === tomorrow && styles.pillActiveText]}>Tomorrow</Text>
+          </Pressable>
+          <Pressable
+            style={[styles.pill, styles.dateOption, isCustomDateRange && styles.pillActive]}
+            onPress={() => { setSelectingEndDate(false); setPickingDates(true); }}
+            accessibilityRole="button"
+            accessibilityState={{ selected: isCustomDateRange }}
+          >
+            <Icon name="calendar-outline" size={17} color={isCustomDateRange ? '#FFFFFF' : colors.text} />
+            <Text style={[styles.pillText, isCustomDateRange && styles.pillActiveText]}>Dates</Text>
+          </Pressable>
+        </View>
+      </View>
+
+      <View style={styles.distancePanel}>
+        <View style={styles.distancePanelHeading}>
+          <View>
+            <Text style={styles.distancePanelTitle}>How far should we look?</Text>
+            <Pressable style={styles.originButton} onPress={() => {
+              setOriginQuery(originLabel);
+              setEditingFarmId(null);
+              setOriginPickerOpen(true);
+              setOriginError('');
+            }} accessibilityRole="button">
+              <Icon name="location-outline" size={16} color={colors.primary} />
+              <Text style={styles.originButtonText} numberOfLines={1}>{location ? `From ${originLabel || 'selected location'}` : 'Choose a farm or location'}</Text>
+              <Icon name="chevron-down" size={15} color={colors.muted} />
+            </Pressable>
+          </View>
+          <Text style={styles.distanceHint}>Driving distance</Text>
+        </View>
+        <View style={styles.distanceChips}>
+          {QUICK_DISTANCE_RANGES.map((range) => (
+            <Pressable
+              key={range}
+              style={[styles.distanceChip, distance === range && styles.distanceChipSelected]}
+              onPress={() => { void selectDistance(range); }}
+              accessibilityRole="button"
+              accessibilityState={{ selected: distance === range }}
+              accessibilityLabel={`${range} kilometres, ${countForRange(range)} workers available`}
+            >
+              <Text style={[styles.distanceChipTitle, distance === range && styles.distanceChipTextSelected]}>{range} km</Text>
+              <Text style={[styles.distanceChipCount, distance === range && styles.distanceChipTextSelected]}>{countForRange(range)} free</Text>
+            </Pressable>
+          ))}
+          <Pressable
+            style={[styles.distanceChip, distance > 5 && styles.distanceChipSelected]}
+            onPress={() => setMoreDistancesOpen(true)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: distance > 5, expanded: moreDistancesOpen }}
+            accessibilityLabel={distance > 5 ? `More distances, ${distance} kilometres selected` : 'More distance options'}
+          >
+            <Text style={[styles.distanceChipTitle, distance > 5 && styles.distanceChipTextSelected]}>More ▾</Text>
+            <Text style={[styles.distanceChipCount, distance > 5 && styles.distanceChipTextSelected]}>{distance > 5 ? `${distance} km selected` : '7–20 km'}</Text>
+          </Pressable>
+        </View>
+        <View style={styles.distanceSummary}>
+          <Icon name="radio-button-on" size={15} color={colors.primary} />
+          <Text style={styles.distanceSummaryText}>
+            {location
+              ? `${selectedRangeCount} ${selectedRangeCount === 1 ? 'worker group' : 'worker groups'} within ${distance} km free on ${rangeLabel(from, to)}`
+              : 'Set a search location to find nearby workers.'}
+          </Text>
+        </View>
+      </View>
+
+      {!loading && !error && result && <Text style={styles.availabilitySummary}>
+        <Text style={styles.summaryEmphasis}>{availablePeopleCount} {availablePeopleCount === 1 ? 'worker' : 'workers'} available</Text>
+        {' '}across {availableWorkers.length} {availableWorkers.length === 1 ? 'group' : 'groups'} on {rangeLabel(from, to)}
+      </Text>}
+      {offlineResults && !loading && <View style={styles.offlineBanner} accessibilityRole="alert">
+        <Icon name="cloud-offline-outline" size={18} color={colors.text} />
+        <Text style={styles.offlineText}>You’re offline. Showing saved results for these exact filters; availability may have changed.</Text>
+      </View>}
+      {!!cacheWarning && <Text style={styles.errorText} accessibilityRole="alert">{cacheWarning}</Text>}
+      {!!distanceStorageWarning && <Text style={styles.errorText} accessibilityRole="alert">{distanceStorageWarning}</Text>}
+      {!!requestedWorkersStorageWarning && <Text style={styles.errorText} accessibilityRole="alert">{requestedWorkersStorageWarning}</Text>}
+      {!!locationError && <Text style={styles.errorText} accessibilityRole="alert">{locationError}</Text>}
+      {!loading && !!location && !!result?.unlocatedCount && <Text style={styles.unlocatedNote}>
+        {result.unlocatedCount} workers don’t have a saved location, so they can’t be measured for this search.
+      </Text>}
+
+      {slowNetwork && !slowWarningDismissed && <View style={styles.slowNetworkCard} accessibilityRole="alert">
+        <View style={styles.slowNetworkHeading}>
+          <ActivityIndicator size="small" color={colors.primary} />
+          <Text style={styles.slowNetworkTitle}>{result ? 'This is taking longer than usual' : 'Waking up the server, one moment…'}</Text>
+        </View>
+        <Text style={styles.slowNetworkText}>The connection may be slow. You can try again or keep waiting.</Text>
+        <View style={styles.slowNetworkActions}>
+          <Pressable onPress={() => setRetryAttempt((attempt) => attempt + 1)} accessibilityRole="button">
+            <Text style={styles.retryText}>Try again</Text>
+          </Pressable>
+          <Pressable onPress={() => setSlowWarningDismissed(true)} accessibilityRole="button">
+            <Text style={styles.retryText}>Keep waiting</Text>
+          </Pressable>
+        </View>
+      </View>}
+      {loading && !result && !!location && <WorkerSearchSkeleton />}
+      {loading && !!result && <View style={styles.updatingIndicator} accessibilityLiveRegion="polite">
+        <ActivityIndicator size="small" color={colors.primary} />
+        <Text style={styles.updatingText}>Updating results for {distance} km…</Text>
+      </View>}
+      {!location && !loading && <View style={styles.locationRequiredCard}>
+        <View style={styles.emptyIcon}><Icon name="navigate-outline" size={30} color={colors.primary} /></View>
+        <Text style={styles.emptyTitle}>Choose where to search from</Text>
+        <Text style={styles.emptyText}>{homeLocation.address
+          ? 'Your saved profile location could not be matched. Choose a farm or search for the location once.'
+          : 'Choose a farm or search for a location. Driving distances are estimates; exact worker locations stay private.'}</Text>
+        <Pressable style={styles.notifyButton} onPress={() => {
+          setOriginQuery(homeLocation.address);
+          setOriginPickerOpen(true);
+          setOriginError('');
+        }} accessibilityRole="button">
+          <Icon name="location-outline" color="#FFFFFF" size={20} />
+          <Text style={styles.notifyButtonText}>Choose search location</Text>
+        </Pressable>
+      </View>}
+      {!!error && !loading && <View style={styles.messageCard}>
+        <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>
+        <Pressable onPress={() => setRetryAttempt((attempt) => attempt + 1)} accessibilityRole="button"><Text style={styles.retryText}>Try again</Text></Pressable>
+      </View>}
+
+      {noWorkers && <View style={styles.emptyState}>
+        <View style={styles.emptyIcon}><Icon name="people-outline" size={32} color={colors.primary} /></View>
+        <Text style={styles.emptyTitle}>No one free within {distance} km</Text>
+        <Text style={styles.emptyText}>{widerRange
+          ? `${countForRange(widerRange) - selectedRangeCount} more within ${widerRange} km. Widen your search.`
+          : 'Try different dates or filters.'}</Text>
+        {widerRange && <Pressable style={styles.widenButton} onPress={() => { void selectDistance(widerRange); }} accessibilityRole="button">
+          <Text style={styles.widenButtonText}>Widen to {widerRange} km</Text>
+          <Icon name="arrow-forward" size={17} color={colors.primary} />
+        </Pressable>}
+        <Pressable onPress={resetFilters} accessibilityRole="button"><Text style={styles.retryText}>Clear filters</Text></Pressable>
+      </View>}
+
+      {noOneFree && <View style={styles.noFreeState}>
+        <View style={styles.emptyIcon}><Icon name="calendar-outline" size={32} color={colors.primary} /></View>
+        <Text style={styles.emptyTitle}>No one free within {distance} km on {rangeLabel(from, to)}</Text>
+        <Text style={styles.emptyText}>{widerRange
+          ? `${countForRange(widerRange) - selectedRangeCount} more available within ${widerRange} km. Widen your search or save this search for later.`
+          : 'Try nearby dates or save this search for later.'}</Text>
+        {widerRange && <Pressable style={styles.widenButton} onPress={() => { void selectDistance(widerRange); }} accessibilityRole="button">
+          <Text style={styles.widenButtonText}>Widen to {widerRange} km</Text>
+          <Icon name="arrow-forward" size={17} color={colors.primary} />
+        </Pressable>}
+        <Pressable style={styles.notifyButton} onPress={() => { void saveAlert(); }} disabled={savingAlert || offlineResults} accessibilityRole="button">
+          {savingAlert ? <ActivityIndicator color="#FFFFFF" /> : <Icon name={alertSaved ? 'checkmark-circle-outline' : 'notifications-outline'} color="#FFFFFF" size={21} />}
+          <Text style={styles.notifyButtonText}>{savingAlert ? 'Saving alert…' : alertSaved ? 'Search saved' : 'Save search alert'}</Text>
+        </Pressable>
+        {!!alertError && <Text style={styles.errorText} accessibilityRole="alert">{alertError}</Text>}
+        {offlineResults && <Text style={styles.errorText}>Reconnect to save this search alert.</Text>}
+        {alertSaved && <Text style={styles.savedAlertText}>Search saved. Push and SMS alert delivery is not configured yet.</Text>}
+        {!!result?.suggestions.length && <View style={styles.suggestionsCard}>
+          <Text style={styles.sectionTitle}>Nearby dates</Text>
+          {result.suggestions.map((suggestion) => <Pressable key={suggestion.date} style={styles.suggestionRow} onPress={() => openSuggestedDate(suggestion.date)} accessibilityRole="button">
+            <View><Text style={styles.suggestionTitle}>{dateLabel(suggestion.date, true)}</Text><Text style={styles.mutedText}>{suggestion.workerCount} {suggestion.workerCount === 1 ? 'group' : 'groups'} · {suggestion.peopleCount} {suggestion.peopleCount === 1 ? 'person' : 'people'} free</Text></View>
+            <Icon name="chevron-forward" size={21} color={colors.text} />
+          </Pressable>)}
+        </View>}
+      </View>}
+
+      {!!result && !error && !noWorkers && !noOneFree && <View style={[styles.workerList, loading && styles.workerListUpdating]}>
+        {!!availableWorkers.length && <Pressable
+          style={styles.selectAllRow}
+          onPress={toggleAllAvailableWorkers}
+          disabled={offlineResults || loading}
+          accessibilityRole="checkbox"
+          accessibilityLabel="Select all available groups"
+          accessibilityState={{ checked: allAvailableWorkersSelected, disabled: offlineResults || loading }}
+        >
+          <Text style={styles.selectAllText}>Select all available groups</Text>
+          <View style={[styles.selectionBox, allAvailableWorkersSelected && styles.selectionBoxSelected, (offlineResults || loading) && styles.selectionBoxDisabled]}>
+            {allAvailableWorkersSelected && <Icon name="checkmark" size={20} color="#FFFFFF" />}
+          </View>
+        </Pressable>}
+        {selectedWorkerIds.length > 0 && <View style={styles.selectionSummary}>
+          <Text style={styles.selectionSummaryText}>{selectedWorkerIds.length} {selectedWorkerIds.length === 1 ? 'group' : 'groups'} selected · {selectedPeopleCount} {selectedPeopleCount === 1 ? 'person' : 'people'}</Text>
+          <Pressable onPress={() => setSelectedWorkersById({})} accessibilityRole="button" accessibilityLabel="Clear selected workers">
+            <Text style={styles.clearSelectionText}>Clear</Text>
+          </Pressable>
+        </View>}
+        {availableWorkers.map((worker) => {
+          const selected = Boolean(selectedWorkersById[worker.id]);
+          const selectionDisabled = offlineResults || loading;
+          return <View key={worker.id} style={[styles.workerCard, selected && styles.workerCardSelected]}>
+            <Pressable
+              style={styles.workerInfo}
+              onPress={() => setSelectedWorkerId(worker.id)}
+              accessibilityRole="button"
+              accessibilityLabel={`View ${worker.name}'s profile`}
+            >
+              <View style={styles.avatar}><Text style={styles.avatarText}>{initials(worker.name)}</Text></View>
+              <View style={styles.workerCopy}>
+              <View style={styles.nameAndBadge}>
+                <Text style={styles.workerName}>{worker.name}</Text>
+                <View style={styles.availableBadge}><Text style={styles.availableBadgeText}>{`${worker.groupSize ?? 1} ${(worker.groupSize ?? 1) === 1 ? 'PERSON' : 'PEOPLE'} FREE`}</Text></View>
+              </View>
+              <Text style={styles.workerMeta}>
+                {worker.rating === null ? 'No ratings yet' : `★ ${worker.rating.toFixed(1)} · ${worker.reviewCount} reviews`}
+                {worker.distanceKm === null ? '' : ` · About ${worker.distanceKm.toFixed(1)} km away${worker.distanceIsApproximate ? ' (straight-line estimate)' : ''}`}
+              </Text>
+              <Text style={styles.workerRate}>
+                {worker.dailyRate === null ? 'Daily rate not set' : `₹${worker.dailyRate}/day`}
+                {worker.area ? ` · ${worker.area}` : ''}
+              </Text>
+                <View style={styles.workerProfileHintRow}>
+                  <Text style={styles.workerProfileHint}>View profile</Text>
+                  <Icon name="arrow-forward" size={12} color={colors.primary} />
+                </View>
+              </View>
+            </Pressable>
+            <Pressable
+              style={[styles.selectionBox, selected && styles.selectionBoxSelected, selectionDisabled && styles.selectionBoxDisabled]}
+              onPress={() => toggleWorker(worker)}
+              disabled={selectionDisabled}
+              accessibilityRole="checkbox"
+              accessibilityLabel={`Select ${worker.name}`}
+              accessibilityState={{ checked: selected, disabled: selectionDisabled }}
+            >
+              {selected && <Icon name="checkmark" size={20} color="#FFFFFF" />}
+            </Pressable>
+          </View>;
+        })}
+      </View>}
+
+    </ScrollView>
+
+    {selectedWorkerIds.length > 0 && <View style={styles.selectionFooter}>
+      <PrimaryButton
+        label={`Send request · ${selectedWorkerIds.length} selected · ${selectedPeopleCount} ${selectedPeopleCount === 1 ? 'person' : 'people'}`}
+        onPress={() => setWorkRequestOpen(true)}
+        disabled={loading || offlineResults}
+      />
+    </View>}
+    {!!alertCountError && <Text style={styles.alertCountError} accessibilityRole="alert">{alertCountError}</Text>}
+    <View style={styles.bottomTabs} accessibilityRole="tablist">
+      <BottomTab label="Find" icon="search-outline" selected onPress={() => undefined} />
+      <BottomTab label="Bookings" icon="reader-outline" onPress={onOpenBookings} />
+      <BottomTab label="Updates" icon="notifications-outline" badgeCount={alertCount} onPress={onOpenAlerts} />
+      <BottomTab label="Profile" icon="person-outline" onPress={onOpenProfile} />
+    </View>
+
+    <Modal visible={filtersOpen} transparent animationType="slide" onRequestClose={() => setFiltersOpen(false)}>
+      <View style={styles.modalBackdrop}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={() => setFiltersOpen(false)} accessibilityRole="button" accessibilityLabel="Close filters" />
+        <View style={styles.filterSheet}>
+          <View style={styles.filterHeading}>
+            <Text style={styles.filterTitle}>Filters</Text>
+            <Pressable onPress={resetFilters} accessibilityRole="button"><Text style={styles.resetText}>Reset</Text></Pressable>
+          </View>
+          <ScrollView showsVerticalScrollIndicator={false}>
+            <FilterSection title="Search">
+              <View style={styles.searchBox}>
+                <Icon name="search-outline" size={20} color={colors.muted} />
+                <AppTextInput
+                  style={styles.searchInput}
+                  value={query}
+                  onChangeText={setQuery}
+                  placeholder="Worker, skill, or location"
+                  placeholderTextColor={colors.muted}
+                  accessibilityLabel="Search workers, skills, or locations"
+                  returnKeyType="search"
+                />
+                {!!query && <Pressable onPress={() => setQuery('')} accessibilityRole="button" accessibilityLabel="Clear search">
+                  <Icon name="close-circle" size={19} color={colors.muted} />
+                </Pressable>}
+              </View>
+            </FilterSection>
+            <FilterSection title="Rating">
+              <FilterPill label="Any" selected={rating === null} onPress={() => setRating(null)} />
+              {[4, 4.5].map((value) => <FilterPill key={value} label={`${value.toFixed(1)}+`} selected={rating === value} onPress={() => setRating(value)} />)}
+            </FilterSection>
+            <FilterSection title="Skills">
+              <FilterPill label="All skills" selected={skill === null} onPress={() => setSkill(null)} />
+              {(result?.skills ?? []).map((value) => <FilterPill key={value} label={value} selected={skill === value} onPress={() => setSkill(skill === value ? null : value)} />)}
+            </FilterSection>
+            <Pressable
+              style={styles.workedWithRow}
+              onPress={() => setWorkedWithMe((current) => !current)}
+              accessibilityRole="switch"
+              accessibilityLabel="Only workers I have reviewed"
+              accessibilityState={{ checked: workedWithMe }}
+            >
+              <Text style={styles.workedWithText}>Only workers I have reviewed</Text>
+              <View style={[styles.switchTrack, workedWithMe && styles.switchTrackOn]}>
+                <View style={[styles.switchThumb, workedWithMe && styles.switchThumbOn]} />
+              </View>
+            </Pressable>
+          </ScrollView>
+          <PrimaryButton label={`Show ${result?.total ?? 0} workers`} onPress={() => setFiltersOpen(false)} disabled={loading} />
+        </View>
+      </View>
+    </Modal>
+    <Modal visible={moreDistancesOpen} transparent animationType="slide" onRequestClose={() => setMoreDistancesOpen(false)}>
+      <View style={styles.modalBackdrop}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={() => setMoreDistancesOpen(false)} accessibilityRole="button" accessibilityLabel="Close distance options" />
+        <View style={styles.filterSheet}>
+          <View style={styles.filterHeading}>
+            <Text style={styles.filterTitle}>More distance options</Text>
+            <Pressable onPress={() => setMoreDistancesOpen(false)} accessibilityRole="button" accessibilityLabel="Close">
+              <Icon name="close" size={23} color={colors.muted} />
+            </Pressable>
+          </View>
+          <Text style={styles.originHelp}>Choose the maximum driving distance from your search location.</Text>
+          <View style={styles.moreDistanceOptions}>
+            {DISTANCE_RANGES.filter((range) => range > 5).map((range) => (
+              <Pressable
+                key={range}
+                style={[styles.moreDistanceOption, distance === range && styles.distanceChipSelected]}
+                onPress={() => {
+                  setMoreDistancesOpen(false);
+                  void selectDistance(range);
+                }}
+                accessibilityRole="button"
+                accessibilityState={{ selected: distance === range }}
+              >
+                <Text style={[styles.distanceChipTitle, distance === range && styles.distanceChipTextSelected]}>{range} km</Text>
+                <Text style={[styles.distanceChipCount, distance === range && styles.distanceChipTextSelected]}>{countForRange(range)} free</Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      </View>
+    </Modal>
+    <Modal visible={originPickerOpen} transparent animationType="slide" onRequestClose={() => setOriginPickerOpen(false)}>
+      <View style={styles.modalBackdrop}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={() => setOriginPickerOpen(false)} accessibilityRole="button" accessibilityLabel="Close location picker" />
+        <View style={styles.filterSheet}>
+          <View style={styles.filterHeading}>
+            <Text style={styles.filterTitle}>Choose location</Text>
+            <Pressable onPress={() => setOriginPickerOpen(false)} accessibilityRole="button" accessibilityLabel="Close">
+              <Icon name="close" size={23} color={colors.muted} />
+            </Pressable>
+          </View>
+          <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+            <PlaceAutocompleteField
+              label={editingFarmId ? 'Set farm location' : 'Search location'}
+              value={originQuery}
+              onChangeText={(value) => { setOriginQuery(value); setOriginError(''); }}
+              onSelect={chooseSearchedLocation}
+              hint={editingFarmId ? 'Choose this farm’s location to save it.' : 'Search and select a location.'}
+            />
+            {!!farms.length && <>
+              <Text style={styles.filterSectionTitle}>Your farms</Text>
+              {farms.map((farm) => (
+                <Pressable key={farm.id} style={styles.originFarmOption} onPress={() => chooseFarm(farm)} accessibilityRole="button">
+                  <View style={styles.originFarmCopy}>
+                    <Text style={styles.originFarmName}>{farm.name}</Text>
+                    <Text style={styles.originHelp}>{farm.address}</Text>
+                    <Text style={styles.originFarmStatus}>{hasFarmCoordinates(farm) ? 'Saved location' : 'Search to set location'}</Text>
+                  </View>
+                  <Icon name={hasFarmCoordinates(farm) ? 'checkmark-circle' : 'chevron-forward'} size={20} color={colors.primary} />
+                </Pressable>
+              ))}
+            </>}
+            <Text style={styles.originHelp}>Select a saved farm or search for a location.</Text>
+            {!!originError && <Text style={styles.errorText} accessibilityRole="alert">{originError}</Text>}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  </View>;
+}
+
+function WorkerSearchSkeleton() {
+  const usesNativeDriver = Platform.OS !== 'web';
+  const opacity = useRef(new Animated.Value(0.72)).current;
+
+  useEffect(() => {
+    const pulse = Animated.loop(Animated.sequence([
+      Animated.timing(opacity, { toValue: 0.38, duration: 650, easing: Easing.inOut(Easing.ease), useNativeDriver: usesNativeDriver }),
+      Animated.timing(opacity, { toValue: 0.72, duration: 650, easing: Easing.inOut(Easing.ease), useNativeDriver: usesNativeDriver }),
+    ]));
+    pulse.start();
+    return () => pulse.stop();
+  }, [opacity, usesNativeDriver]);
+
+  return <View style={styles.workerList} accessibilityRole="progressbar" accessibilityLabel="Loading workers">
+    {[0, 1, 2].map((item) => <Animated.View key={item} style={[styles.skeletonCard, { opacity }]}>
+      <View style={styles.skeletonAvatar} />
+      <View style={styles.skeletonCopy}>
+        <View style={styles.skeletonHeading}>
+          <View style={[styles.skeletonLine, styles.skeletonName]} />
+          <View style={[styles.skeletonLine, styles.skeletonBadge]} />
+        </View>
+        <View style={[styles.skeletonLine, styles.skeletonMeta]} />
+        <View style={[styles.skeletonLine, styles.skeletonRate]} />
+      </View>
+      <View style={styles.skeletonCheckbox} />
+    </Animated.View>)}
+  </View>;
+}
+
+function MonthButton({ label, icon, onPress }: { label: string; icon: keyof typeof Ionicons.glyphMap; onPress: () => void }) {
+  return <Pressable style={styles.monthButton} onPress={onPress} accessibilityRole="button" accessibilityLabel={label}><Icon name={icon} size={21} /></Pressable>;
+}
+
+function Pill({ label, onPress }: { label: string; onPress: () => void }) {
+  return <Pressable style={styles.pill} onPress={onPress} accessibilityRole="button"><Text style={styles.pillText}>{label}</Text></Pressable>;
+}
+
+function PrimaryButton({ label, onPress, disabled }: { label: string; onPress: () => void; disabled: boolean }) {
+  return <SharedPrimaryButton label={label} onPress={onPress} disabled={disabled} loading={disabled} />;
+}
+
+function FilterSection({ title, children }: { title: string; children: React.ReactNode }) {
+  return <View style={styles.filterSection}><Text style={styles.filterSectionTitle}>{title}</Text><View style={styles.filterPills}>{children}</View></View>;
+}
+
+function FilterPill({ label, selected, disabled, onPress }: { label: string; selected: boolean; disabled?: boolean; onPress: () => void }) {
+  return <Pressable style={[styles.filterPill, selected && styles.filterPillSelected, disabled && styles.filterPillDisabled]} onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityState={{ selected, disabled }}>
+    <Text style={[styles.filterPillText, selected && styles.filterPillTextSelected, disabled && styles.filterPillTextDisabled]}>{label}</Text>
+  </Pressable>;
+}
+
+function Stat({ value, label }: { value: string; label: string }) {
+  return <View style={styles.stat}><Text style={styles.statValue}>{value}</Text><Text style={styles.statLabel}>{label}</Text></View>;
+}
+
+function ProfileRow({ label, value }: { label: string; value: string }) {
+  return <View style={styles.profileRow}><Text style={styles.profileRowLabel}>{label}</Text><Text style={styles.profileRowValue}>{value}</Text></View>;
+}
+
+function BottomTab({ label, icon, selected, disabled, badgeCount = 0, onPress }: {
+  label: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  selected?: boolean;
+  disabled?: boolean;
+  badgeCount?: number;
+  onPress?: () => void;
+}) {
+  return <Pressable
+    style={styles.bottomTab}
+    onPress={onPress}
+    disabled={disabled}
+    accessibilityRole="tab"
+    accessibilityLabel={disabled ? `${label}, coming later` : badgeCount > 0 ? `${label}, ${badgeCount} alerts` : label}
+    accessibilityState={{ selected: Boolean(selected), disabled: Boolean(disabled) }}
+  >
+    <View style={styles.bottomTabIcon}>
+      <Icon name={icon} size={22} color={selected ? colors.primary : colors.muted} />
+      {badgeCount > 0 && <View style={styles.alertBadge}><Text style={styles.alertBadgeText}>{badgeCount > 99 ? '99+' : badgeCount}</Text></View>}
+    </View>
+    <Text style={[styles.bottomTabLabel, selected && styles.bottomTabLabelSelected]}>{label}</Text>
+  </Pressable>;
+}
+
+const styles = StyleSheet.create({
+  page: { flex: 1, backgroundColor: 'transparent' },
+  content: { width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: 20, paddingTop: 22, paddingBottom: 26 },
+  headingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 },
+  headingActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  headingCopy: { flex: 1 },
+  heading: { color: colors.text, fontSize: 32, lineHeight: 39, fontWeight: '800', letterSpacing: -0.8 },
+  headingAccent: { color: colors.primary },
+  subtitle: { color: colors.muted, fontSize: 15, marginTop: 3 },
+  acceptedBanner: { minHeight: 68, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, marginBottom: 14, borderWidth: 1, borderColor: '#A7F3D0', borderRadius: 18, backgroundColor: colors.successSoft },
+  acceptedIcon: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 19, backgroundColor: '#FFFFFF' },
+  acceptedCopy: { flex: 1, gap: 2 },
+  acceptedTitle: { color: colors.text, fontSize: 14, fontWeight: '800' },
+  acceptedMessage: { color: colors.muted, fontSize: 12 },
+  acceptedAction: { color: colors.primary, fontSize: 12, fontWeight: '800' },
+  avatarButton: { width: 52, height: 52, alignItems: 'center', justifyContent: 'center', borderRadius: 26, backgroundColor: colors.surfaceMuted },
+  filterGroup: { marginBottom: 14 },
+  filterGroupLabel: { color: colors.muted, fontSize: 13, fontWeight: '700', marginBottom: 8 },
+  serviceOptions: { flexDirection: 'row', gap: 8 },
+  serviceOption: { flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 12, borderRadius: 23, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  serviceOptionSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
+  serviceOptionText: { color: colors.text, fontSize: 13, fontWeight: '700' },
+  serviceOptionTextSelected: { color: '#FFFFFF' },
+  dateOptions: { flexDirection: 'row', gap: 8 },
+  dateOption: { flex: 1, paddingHorizontal: 8 },
+  distancePanel: { padding: 16, marginBottom: 15, borderRadius: 22, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+  distancePanelHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 12 },
+  distancePanelTitle: { color: colors.text, fontSize: 15, fontWeight: '800' },
+  originButton: { maxWidth: 260, minHeight: 34, flexDirection: 'row', alignItems: 'center', gap: 5 },
+  originButtonText: { flexShrink: 1, color: colors.muted, fontSize: 13, fontWeight: '600' },
+  distanceHint: { color: colors.muted, fontSize: 11 },
+  distanceChips: { flexDirection: 'row', gap: 8 },
+  distanceChip: { flex: 1, minHeight: 60, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6, borderRadius: 17, backgroundColor: colors.surfaceMuted, borderWidth: 1, borderColor: colors.border },
+  distanceChipSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
+  distanceChipTitle: { color: colors.text, fontSize: 14, fontWeight: '800' },
+  distanceChipCount: { color: colors.muted, fontSize: 10, marginTop: 3 },
+  distanceChipTextSelected: { color: '#FFFFFF' },
+  distanceSummary: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 11, marginTop: 11, borderRadius: 18, backgroundColor: colors.surfaceMuted },
+  distanceSummaryText: { flex: 1, color: colors.text, fontSize: 12, fontWeight: '600' },
+  iconFilterButton: { width: 46, height: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 25, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  filterButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 13, borderRadius: 23, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  filterButtonText: { color: colors.text, fontSize: 13, fontWeight: '700' },
+  pill: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 14, borderRadius: 25, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  pillActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+  pillDisabled: { opacity: 0.45 },
+  pillText: { color: colors.text, fontSize: 15, fontWeight: '600' },
+  pillActiveText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
+  searchBox: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderColor: colors.border, borderRadius: 17, backgroundColor: colors.surface, paddingHorizontal: 15, marginBottom: 17 },
+  searchInput: { flex: 1, minHeight: 49, color: colors.text, fontSize: 15 },
+  availabilitySummary: { color: colors.muted, fontSize: 15, marginBottom: 12 },
+  unlocatedNote: { color: colors.muted, fontSize: 12, lineHeight: 18, marginBottom: 10 },
+  offlineBanner: { backgroundColor: '#FFF1D6', borderColor: '#E6C98B', borderWidth: 1, borderRadius: 12, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 },
+  offlineText: { color: '#4D4434', fontSize: 12, lineHeight: 17, flex: 1 },
+  summaryEmphasis: { color: colors.text, fontWeight: '800' },
+  workerList: { gap: 10 },
+  workerListUpdating: { opacity: 0.48 },
+  selectAllRow: { minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 13, borderRadius: 13, backgroundColor: colors.surface },
+  selectAllText: { color: colors.text, fontSize: 13, fontWeight: '700' },
+  selectionSummary: { minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 13, borderRadius: 13, backgroundColor: colors.primarySoft },
+  selectionSummaryText: { color: colors.primary, fontSize: 13, fontWeight: '700' },
+  clearSelectionText: { color: colors.primary, fontSize: 13, fontWeight: '700' },
+  skeletonCard: { minHeight: 96, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 13, borderRadius: 21, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  skeletonAvatar: { width: 46, height: 46, borderRadius: 28, backgroundColor: colors.border },
+  skeletonCopy: { flex: 1, gap: 8 },
+  skeletonHeading: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  skeletonLine: { height: 11, borderRadius: 6, backgroundColor: colors.border },
+  skeletonName: { width: '43%', height: 15 },
+  skeletonBadge: { width: 66, height: 17 },
+  skeletonMeta: { width: '72%' },
+  skeletonRate: { width: '54%' },
+  skeletonCheckbox: { width: 27, height: 27, borderRadius: 7, backgroundColor: colors.surfaceMuted },
+  slowNetworkCard: { padding: 15, marginBottom: 12, borderWidth: 1, borderColor: colors.border, borderRadius: 18, backgroundColor: colors.surface },
+  slowNetworkHeading: { flexDirection: 'row', alignItems: 'center', gap: 9 },
+  slowNetworkTitle: { flex: 1, color: colors.text, fontSize: 15, fontWeight: '700' },
+  slowNetworkText: { color: colors.muted, fontSize: 13, lineHeight: 19, marginTop: 8 },
+  slowNetworkActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 14, marginTop: 4 },
+  updatingIndicator: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 9, marginBottom: 10 },
+  updatingText: { color: colors.muted, fontSize: 13, fontWeight: '600' },
+  workerCard: { minHeight: 112, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 13, borderRadius: 21, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  workerCardSelected: { borderWidth: 1.5, borderColor: colors.primary },
+  workerInfo: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  avatar: { width: 46, height: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 28, backgroundColor: colors.surfaceMuted },
+  avatarText: { color: colors.text, fontSize: 19, fontWeight: '700' },
+  workerCopy: { flex: 1, minWidth: 0, gap: 2 },
+  nameAndBadge: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
+  workerName: { color: colors.text, fontSize: 17, fontWeight: '700' },
+  availableBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, backgroundColor: colors.successSoft },
+  availableBadgeText: { color: colors.success, fontSize: 10, fontWeight: '800' },
+  workerMeta: { color: colors.muted, fontSize: 13, lineHeight: 19 },
+  workerRate: { color: colors.text, fontSize: 14, fontWeight: '600' },
+  workerProfileHintRow: { flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 3 },
+  workerProfileHint: { color: colors.primary, fontSize: 11, fontWeight: '700' },
+  selectionBox: { width: 27, height: 27, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: '#B9C7D9', borderRadius: 7 },
+  selectionBoxSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
+  selectionBoxDisabled: { backgroundColor: colors.surfaceMuted, opacity: 0.6 },
+  stickyFooter: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 12, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface },
+  selectionFooter: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 12, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface },
+  bottomTabs: { minHeight: 72, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', paddingHorizontal: 10, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface },
+  bottomTab: { minWidth: 62, minHeight: 58, alignItems: 'center', justifyContent: 'center', gap: 3 },
+  bottomTabIcon: { position: 'relative' },
+  alertBadge: { position: 'absolute', top: -7, right: -13, minWidth: 18, height: 18, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, borderRadius: 9, backgroundColor: colors.danger },
+  alertBadgeText: { color: '#FFFFFF', fontSize: 10, lineHeight: 13, fontWeight: '800' },
+  bottomTabLabel: { color: colors.muted, fontSize: 12, fontWeight: '600' },
+  bottomTabLabelSelected: { color: colors.primary },
+  alertCountError: { color: colors.danger, fontSize: 12, textAlign: 'center', paddingHorizontal: 12, paddingVertical: 5 },
+  primaryButton: { minHeight: 58, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, paddingHorizontal: 18, borderRadius: 30, backgroundColor: colors.primary },
+  primaryButtonText: { color: '#FFFFFF', fontSize: 16, fontWeight: '800', textAlign: 'center', flexShrink: 1 },
+  buttonDisabled: { opacity: 0.62 },
+  messageCard: { minHeight: 120, alignItems: 'center', justifyContent: 'center', gap: 10, padding: 22, borderWidth: 1, borderColor: colors.border, borderRadius: 20, backgroundColor: colors.surface },
+  messageText: { color: colors.muted, fontSize: 15, textAlign: 'center' },
+  errorText: { color: colors.danger, fontSize: 14, lineHeight: 20, textAlign: 'center', marginVertical: 8 },
+  savedAlertText: { color: colors.muted, fontSize: 13, lineHeight: 19, textAlign: 'center' },
+  retryText: { color: colors.primary, fontSize: 15, fontWeight: '700', padding: 8 },
+  locationRequiredCard: { alignItems: 'center', padding: 22, gap: 9, borderRadius: 22, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  emptyState: { alignItems: 'center', padding: 24, gap: 10 },
+  noFreeState: { alignItems: 'center', paddingTop: 23, gap: 11 },
+  emptyIcon: { width: 78, height: 78, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: colors.primary, borderRadius: 40, marginBottom: 9 },
+  emptyTitle: { color: colors.text, fontSize: 23, lineHeight: 30, fontWeight: '800', textAlign: 'center' },
+  emptyText: { color: colors.muted, fontSize: 15, lineHeight: 22, textAlign: 'center', marginBottom: 9 },
+  notifyButton: { minHeight: 56, width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, borderRadius: 30, backgroundColor: colors.primary, marginVertical: 5 },
+  notifyButtonText: { color: '#FFFFFF', fontSize: 17, fontWeight: '800' },
+  widenButton: { minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 16, borderRadius: 23, backgroundColor: colors.surfaceMuted },
+  widenButtonText: { color: colors.primary, fontSize: 14, fontWeight: '800' },
+  suggestionsCard: { width: '100%', padding: 16, marginTop: 6, borderWidth: 1, borderColor: colors.border, borderRadius: 20, backgroundColor: colors.surface },
+  suggestionRow: { minHeight: 61, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: 1, borderBottomColor: colors.border },
+  suggestionTitle: { color: colors.text, fontSize: 16, fontWeight: '700' },
+  mutedText: { color: colors.muted, fontSize: 14, lineHeight: 20 },
+  pageTitleRow: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 24 },
+  backButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border, borderRadius: 24, backgroundColor: colors.surface },
+  pageTitle: { color: colors.text, fontSize: 22, fontWeight: '700' },
+  monthHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 },
+  monthTitle: { color: colors.text, fontSize: 23, fontWeight: '800' },
+  monthControls: { flexDirection: 'row', gap: 10 },
+  monthButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22, backgroundColor: colors.surface },
+  calendarGrid: { flexDirection: 'row', flexWrap: 'wrap', marginBottom: 20 },
+  weekday: { width: `${100 / 7}%`, height: 40, color: colors.muted, fontSize: 14, fontWeight: '700', textAlign: 'center', textAlignVertical: 'center' },
+  calendarCell: { width: `${100 / 7}%`, minHeight: 58, alignItems: 'center', justifyContent: 'center', borderRadius: 25 },
+  calendarDaySelected: { backgroundColor: colors.primary },
+  calendarDayPast: { opacity: 0.42 },
+  calendarDayText: { color: colors.text, fontSize: 16, fontWeight: '600' },
+  calendarDayTextSelected: { color: '#FFFFFF' },
+  calendarDayTextPast: { color: colors.muted },
+  calendarDayCapacity: { color: colors.success, fontSize: 8, lineHeight: 10, fontWeight: '700', textAlign: 'center' },
+  calendarDayCapacitySelected: { color: '#FFFFFF' },
+  quickActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 16 },
+  summaryCard: { padding: 18, borderWidth: 1, borderColor: colors.border, borderRadius: 20, backgroundColor: colors.surface },
+  summaryTitle: { color: colors.text, fontSize: 19, fontWeight: '800' },
+  summaryText: { color: colors.muted, fontSize: 15, marginTop: 5 },
+  profileHero: { flexDirection: 'row', alignItems: 'center', gap: 15, marginBottom: 19 },
+  profileAvatar: { width: 94, height: 94, alignItems: 'center', justifyContent: 'center', borderRadius: 47, backgroundColor: colors.surfaceMuted },
+  profileAvatarText: { color: colors.text, fontSize: 38, fontWeight: '800' },
+  profileHeaderCopy: { flex: 1 },
+  profileName: { color: colors.text, fontSize: 25, fontWeight: '800' },
+  profileMeta: { color: colors.muted, fontSize: 15, marginTop: 6 },
+  statsRow: { flexDirection: 'row', marginBottom: 17 },
+  stat: { flex: 1, alignItems: 'center', gap: 4 },
+  statValue: { color: colors.text, fontSize: 21, fontWeight: '800' },
+  statLabel: { color: colors.muted, fontSize: 13, textAlign: 'center' },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 17 },
+  outlineChip: { minHeight: 41, justifyContent: 'center', paddingHorizontal: 14, borderWidth: 1, borderColor: colors.border, borderRadius: 23, backgroundColor: colors.surface },
+  outlineChipText: { color: colors.text, fontSize: 14, fontWeight: '600' },
+  infoCard: { paddingHorizontal: 16, paddingVertical: 8, borderWidth: 1, borderColor: colors.border, borderRadius: 20, backgroundColor: colors.surface, marginBottom: 22 },
+  profileRow: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  profileRowLabel: { color: colors.muted, fontSize: 15 },
+  profileRowValue: { color: colors.text, fontSize: 16, fontWeight: '700', textAlign: 'right', flexShrink: 1 },
+  divider: { height: 1, backgroundColor: colors.border },
+  sectionTitle: { color: colors.text, fontSize: 19, fontWeight: '800', marginBottom: 11 },
+  weekStrip: { flexDirection: 'row', justifyContent: 'space-between', gap: 6, marginBottom: 20 },
+  weekDay: { flex: 1, minHeight: 58, alignItems: 'center', justifyContent: 'center', gap: 3, borderWidth: 1, borderColor: colors.border, borderRadius: 14, backgroundColor: colors.surface },
+  weekDayAvailable: { backgroundColor: colors.primary, borderColor: colors.primary },
+  weekDayName: { color: colors.muted, fontSize: 12, fontWeight: '600' },
+  weekDayNumber: { color: colors.text, fontSize: 16, fontWeight: '800' },
+  weekDayTextAvailable: { color: '#FFFFFF' },
+  reviewCard: { padding: 17, marginBottom: 18, borderWidth: 1, borderColor: colors.border, borderRadius: 20, backgroundColor: colors.surface },
+  reviewHeading: { color: colors.text, fontSize: 17, fontWeight: '800' },
+  reviewText: { color: colors.muted, fontSize: 15, lineHeight: 22, marginTop: 8 },
+  reviewMeta: { color: colors.primary, fontSize: 14, fontWeight: '700', marginTop: 11 },
+  lockHint: { color: colors.muted, fontSize: 14, textAlign: 'center', paddingBottom: 12 },
+  modalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(17, 26, 46, 0.5)' },
+  filterSheet: { maxHeight: '88%', paddingHorizontal: 20, paddingTop: 22, paddingBottom: 26, borderTopLeftRadius: 30, borderTopRightRadius: 30, backgroundColor: colors.background },
+  filterHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 },
+  filterTitle: { color: colors.text, fontSize: 24, fontWeight: '800' },
+  originHelp: { color: colors.muted, fontSize: 13, lineHeight: 19, marginBottom: 12 },
+  moreDistanceOptions: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  moreDistanceOption: { width: '48%', minHeight: 70, alignItems: 'center', justifyContent: 'center', borderRadius: 18, backgroundColor: colors.surfaceMuted, borderWidth: 1, borderColor: colors.border },
+  originFarmOption: { minHeight: 72, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: 13, marginBottom: 8, borderRadius: 16, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  originFarmCopy: { flex: 1 },
+  originFarmName: { color: colors.text, fontSize: 15, fontWeight: '700' },
+  originFarmStatus: { color: colors.primary, fontSize: 11, fontWeight: '700', marginTop: 4 },
+  resetText: { color: colors.muted, fontSize: 16, fontWeight: '600' },
+  filterSection: { marginBottom: 19 },
+  filterSectionTitle: { color: colors.muted, fontSize: 16, fontWeight: '700', marginBottom: 10 },
+  filterPills: { flexDirection: 'row', flexWrap: 'wrap', gap: 9 },
+  filterPill: { minHeight: 43, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 15, borderWidth: 1, borderColor: colors.border, borderRadius: 23, backgroundColor: colors.surface },
+  filterPillSelected: { borderColor: colors.primary, backgroundColor: colors.primary },
+  filterPillDisabled: { opacity: 0.55 },
+  filterPillText: { color: colors.text, fontSize: 14, fontWeight: '600' },
+  filterPillTextSelected: { color: '#FFFFFF' },
+  filterPillTextDisabled: { color: colors.muted },
+  workedWithRow: { minHeight: 72, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingHorizontal: 16, marginBottom: 20, borderWidth: 1, borderColor: colors.border, borderRadius: 19, backgroundColor: colors.surface },
+  workedWithText: { flex: 1, color: colors.text, fontSize: 15, fontWeight: '700' },
+  switchTrack: { width: 51, height: 30, justifyContent: 'center', padding: 3, borderRadius: 16, backgroundColor: '#CAD4E1' },
+  switchTrackOn: { backgroundColor: colors.primary },
+  switchThumb: { width: 24, height: 24, borderRadius: 12, backgroundColor: '#FFFFFF' },
+  switchThumbOn: { alignSelf: 'flex-end' },
+});

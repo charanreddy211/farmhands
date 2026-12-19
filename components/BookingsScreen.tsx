@@ -1,0 +1,668 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, AppState, Image, Linking, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import Text from './AppText';
+import { Ionicons } from '@expo/vector-icons';
+import {
+  BookingBucket,
+  BookingCancellationReason,
+  BookingDetails,
+  BookingListItem,
+  cancelBooking,
+  cancelRequest,
+  fetchBookingDetails,
+  fetchBookings,
+} from '../api/requests';
+import { BookingWorkerReview, fetchBookingWorkerReview } from '../api/workers';
+import RateWorkerScreen from './RateWorkerScreen';
+import { colors } from '../theme';
+import BookingChat from './BookingChat';
+import TractorLiveLocationCard from './TractorLiveLocationCard';
+import type { ReportTarget } from './supportTypes';
+import { PrimaryButton as SharedPrimaryButton, SecondaryButton as SharedSecondaryButton } from './ui';
+
+type Props = {
+  farmerId: string;
+  alertCount: number;
+  alertCountError: string;
+  initialBucket?: BookingBucket;
+  onFindWorkers: () => void;
+  onBack: () => void;
+  onOpenAlerts: () => void;
+  onOpenProfile: () => void;
+  onReportUser: (target: ReportTarget) => void;
+};
+
+const buckets: BookingBucket[] = ['upcoming', 'pending', 'past'];
+function isBookingBucket(value: unknown): value is BookingBucket {
+  return value === 'upcoming' || value === 'pending' || value === 'past';
+}
+
+const farmerLabourCancellationReasons: Array<{ value: BookingCancellationReason; label: string }> = [
+  { value: 'plans_changed', label: 'Plans changed' },
+  { value: 'found_another_worker', label: 'Found another worker' },
+  { value: 'dates_changed', label: 'Dates changed' },
+  { value: 'other', label: 'Other' },
+];
+const farmerTractorCancellationReasons: Array<{ value: BookingCancellationReason; label: string }> = [
+  { value: 'plans_changed', label: 'Plans changed' },
+  { value: 'found_another_worker', label: 'Found another driver' },
+  { value: 'field_not_ready', label: 'Field is not ready' },
+];
+
+function Icon({ name, size = 20, color = colors.text }: {
+  name: keyof typeof Ionicons.glyphMap;
+  size?: number;
+  color?: string;
+}) {
+  return <Ionicons name={name} size={size} color={color} />;
+}
+
+function formatDate(value: string, includeYear = false): string {
+  return new Date(`${value.slice(0, 10)}T00:00:00`).toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    ...(includeYear ? { year: 'numeric' } : {}),
+  });
+}
+
+function formatDateRange(start: string, end: string): string {
+  return start === end
+    ? formatDate(start, true)
+    : `${formatDate(start)} – ${formatDate(end, true)}`;
+}
+
+function formatTractorStart(value: string | null | undefined): string {
+  return value
+    ? new Date(value).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })
+    : 'Start time unavailable';
+}
+
+function countdown(expiresAt: string): string {
+  const remaining = new Date(expiresAt).getTime() - Date.now();
+  if (remaining <= 0) return 'Reply deadline passed';
+  if (remaining < 60_000) {
+    const seconds = Math.ceil(remaining / 1000);
+    return `Reply due in 0:${String(seconds).padStart(2, '0')}`;
+  }
+  const hours = Math.floor(remaining / 3600000);
+  const minutes = Math.floor((remaining % 3600000) / 60000);
+  return hours ? `Reply due in ${hours}h` : `Reply due in ${minutes}m`;
+}
+
+export default function BookingsScreen({
+  farmerId,
+  alertCount,
+  alertCountError,
+  initialBucket = 'upcoming',
+  onFindWorkers,
+  onBack,
+  onOpenAlerts,
+  onOpenProfile,
+  onReportUser,
+}: Props) {
+  const [bucket, setBucket] = useState<BookingBucket>(initialBucket);
+  const [items, setItems] = useState<Record<BookingBucket, BookingListItem[]>>({
+    upcoming: [],
+    pending: [],
+    past: [],
+  });
+  const [selectedItem, setSelectedItem] = useState<BookingListItem | null>(null);
+  const [detail, setDetail] = useState<BookingDetails | null>(null);
+  const [workerReview, setWorkerReview] = useState<BookingWorkerReview | null>(null);
+  const [ratingOpen, setRatingOpen] = useState(false);
+  const [ratingSubmitted, setRatingSubmitted] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelReason, setCancelReason] = useState<BookingCancellationReason | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const refreshInProgress = useRef(false);
+  const activeBucket = isBookingBucket(bucket) ? bucket : 'upcoming';
+  const activeItems = items[activeBucket];
+  const visibleItems = Array.isArray(activeItems) ? activeItems : [];
+
+  const loadBookings = useCallback(async (showLoading = true) => {
+    if (refreshInProgress.current) return;
+    refreshInProgress.current = true;
+    if (showLoading) setLoading(true);
+    setError('');
+    try {
+      const [upcoming, pending, past] = await Promise.all(
+        buckets.map((view) => fetchBookings(farmerId, 'farmer', view)),
+      );
+      setItems({ upcoming, pending, past });
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : 'Could not load bookings. Please try again.');
+    } finally {
+      if (showLoading) setLoading(false);
+      refreshInProgress.current = false;
+    }
+  }, [farmerId]);
+
+  useEffect(() => {
+    void loadBookings();
+    const refreshInterval = setInterval(() => {
+      if (AppState.currentState === 'active') void loadBookings(false);
+    }, 10000);
+    return () => clearInterval(refreshInterval);
+  }, [loadBookings]);
+
+  useEffect(() => {
+    if (!selectedItem || selectedItem.type !== 'booking' || !selectedItem.booking || !detail) return undefined;
+    let active = true;
+    let refreshing = false;
+    const refreshSelectedBooking = async () => {
+      if (!active || refreshing) return;
+      refreshing = true;
+      try {
+        const latest = await fetchBookingDetails(selectedItem.request.id, selectedItem.booking!.workerId, farmerId);
+        if (!active) return;
+        setDetail(latest);
+        setSelectedItem((current) => current?.booking
+          ? {
+            ...current,
+            booking: {
+              ...current.booking,
+              status: latest.booking.status,
+              tractorProgress: latest.booking.tractorProgress,
+            },
+          }
+          : current);
+        if (latest.booking.status === 'completed') {
+          const latestReview = await fetchBookingWorkerReview(latest.request.id, latest.booking.workerId, farmerId);
+          if (active) setWorkerReview(latestReview);
+        }
+      } catch {
+        // Keep the current booking visible if a background refresh is briefly unavailable.
+      } finally {
+        refreshing = false;
+      }
+    };
+    const interval = setInterval(() => {
+      if (AppState.currentState === 'active') void refreshSelectedBooking();
+    }, 10000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [detail?.booking.requestId, farmerId, selectedItem?.booking?.workerId, selectedItem?.request.id, selectedItem?.type]);
+
+  async function openItem(item: BookingListItem) {
+    setSelectedItem(item);
+    setDetail(null);
+    setWorkerReview(null);
+    setRatingSubmitted(false);
+    setError('');
+    if (item.type !== 'booking' || !item.booking) return;
+    setDetailLoading(true);
+    try {
+      const [bookingDetails, ratingState] = await Promise.all([
+        fetchBookingDetails(item.request.id, item.booking.workerId, farmerId),
+        item.booking.status === 'completed'
+          ? fetchBookingWorkerReview(item.request.id, item.booking.workerId, farmerId)
+          : Promise.resolve(null),
+      ]);
+      setDetail(bookingDetails);
+      setWorkerReview(ratingState);
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : 'Could not load booking details.');
+    } finally {
+      setDetailLoading(false);
+    }
+  }
+
+  async function callWorker(item: BookingListItem) {
+    if (!item.booking) return;
+    setSaving(true);
+    setError('');
+    try {
+      const booking = await fetchBookingDetails(item.request.id, item.booking.workerId, farmerId);
+      if (!booking.worker.phone) throw new Error('The worker phone number is not available.');
+      await Linking.openURL(`tel:${booking.worker.phone}`);
+    } catch (callError) {
+      setError(callError instanceof Error ? callError.message : 'Could not open the phone dialer.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function submitCancellation() {
+    if (!selectedItem || !cancelReason) return;
+    setSaving(true);
+    setError('');
+    try {
+      if (selectedItem.type === 'booking' && selectedItem.booking) {
+        await cancelBooking(selectedItem.request.id, selectedItem.booking.workerId, farmerId, cancelReason);
+      } else {
+        await cancelRequest(selectedItem.request.id, farmerId, cancelReason);
+      }
+      setCancelOpen(false);
+      setCancelReason(null);
+      setSelectedItem(null);
+      setDetail(null);
+      await loadBookings();
+    } catch (cancelError) {
+      setError(cancelError instanceof Error ? cancelError.message : 'Could not cancel this booking.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function openFarmMap() {
+    const mapLink = detail?.farmer.farmMapLink;
+    if (!mapLink) {
+      setError('This farm does not have a saved map pin.');
+      return;
+    }
+    try {
+      await Linking.openURL(mapLink);
+    } catch (mapError) {
+      setError(mapError instanceof Error ? mapError.message : 'Could not open the farm map.');
+    }
+  }
+
+  const selectedName = selectedItem?.worker?.name ?? 'worker';
+  const selectedRequest = selectedItem?.request;
+  const selectedType = selectedItem?.type;
+  const selectedIsTractor = selectedItem?.request.serviceType === 'tractor';
+  const cancelReasons = selectedIsTractor ? farmerTractorCancellationReasons : farmerLabourCancellationReasons;
+  const confirmedPeopleCount = selectedItem?.booking?.peopleCount ?? selectedRequest?.peopleNeeded ?? 0;
+  const durationDays = selectedRequest
+    ? Math.max(1, Math.round(
+      (new Date(`${selectedRequest.endDate}T00:00:00`).getTime()
+        - new Date(`${selectedRequest.startDate}T00:00:00`).getTime()) / 86400000,
+    ) + 1)
+    : 0;
+  const totalCost = selectedRequest
+    ? selectedRequest.serviceType === 'tractor'
+      ? selectedRequest.payPerDay
+      : confirmedPeopleCount * durationDays * selectedRequest.payPerDay
+    : 0;
+
+  if (ratingOpen && selectedItem?.booking && detail) {
+    return <RateWorkerScreen
+      requestId={selectedItem.request.id}
+      workerId={selectedItem.booking.workerId}
+      farmerId={farmerId}
+      workerName={detail.worker.name}
+      workerImageUrl={detail.worker.profileImageUrl}
+      requestTitle={selectedItem.request.workType}
+      startDate={selectedItem.request.startDate}
+      endDate={selectedItem.request.endDate}
+      peopleNeeded={selectedItem.booking.peopleCount ?? selectedItem.request.peopleNeeded}
+      onBack={() => setRatingOpen(false)}
+      onSubmitted={() => {
+        setRatingOpen(false);
+        setRatingSubmitted(true);
+        setWorkerReview((current) => current ? { ...current, canRate: false } : current);
+        void loadBookings();
+      }}
+    />;
+  }
+
+  return <View style={styles.page}>
+    <View style={styles.header}>
+      <Pressable
+        style={styles.backButton}
+        onPress={selectedItem ? () => { setSelectedItem(null); setDetail(null); setError(''); } : onBack}
+        accessibilityRole="button"
+        accessibilityLabel={selectedItem ? 'Back to bookings' : 'Find workers'}
+      >
+        <Icon name="chevron-back" size={22} />
+      </Pressable>
+      <View style={styles.headerCopy}>
+        <Text style={styles.heading}>{selectedItem?.type === 'expired' ? 'Request expired' : selectedItem ? 'Booking details' : 'Bookings'}</Text>
+        <Text style={styles.subtitle}>{selectedItem ? 'Dates, work details, and contact.' : 'మీ బుకింగ్‌లు'}</Text>
+      </View>
+      {!selectedItem && <Pressable
+        style={styles.refreshButton}
+        onPress={() => { void loadBookings(); }}
+        disabled={loading}
+        accessibilityRole="button"
+        accessibilityLabel="Refresh bookings"
+      >
+        <Icon name="refresh-outline" color={colors.primary} />
+      </Pressable>}
+    </View>
+
+    {!selectedItem ? <>
+      <View style={styles.tabs} accessibilityRole="tablist">
+        {buckets.map((value) => <Pressable
+          key={value}
+          style={[styles.tab, activeBucket === value && styles.tabSelected]}
+          onPress={() => { setBucket(value); setError(''); }}
+          accessibilityRole="tab"
+          accessibilityState={{ selected: activeBucket === value }}
+        >
+          <Text style={[styles.tabText, activeBucket === value && styles.tabTextSelected]}>
+            {value === 'upcoming' ? 'Upcoming' : value === 'pending' ? 'Pending' : 'Past'}
+          </Text>
+          <Text style={[styles.tabCount, activeBucket === value && styles.tabTextSelected]}>
+            {Array.isArray(items[value]) ? items[value].length : 0}
+          </Text>
+        </Pressable>)}
+      </View>
+      <ScrollView contentContainerStyle={styles.listContent} showsVerticalScrollIndicator={false}>
+        {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
+        {loading ? <View style={styles.loadingState}><ActivityIndicator color={colors.primary} /><Text style={styles.emptyText}>Loading bookings…</Text></View>
+          : visibleItems.length === 0 ? <View style={styles.emptyState}>
+            <View style={styles.emptyIcon}><Icon name={activeBucket === 'past' ? 'time-outline' : 'reader-outline'} size={38} color={colors.primary} /></View>
+            <Text style={styles.emptyTitle}>{activeBucket === 'upcoming' ? 'No bookings yet' : activeBucket === 'pending' ? 'No pending replies' : 'No past bookings'}</Text>
+            <Text style={styles.emptyText}>{activeBucket === 'upcoming' ? 'Find workers and send a request.' : activeBucket === 'pending' ? 'Waiting requests appear here.' : 'Past work appears here.'}</Text>
+            {activeBucket === 'upcoming' && <PrimaryButton label="Find workers" onPress={onFindWorkers} disabled={false} />}
+          </View> : visibleItems.map((item) => <BookingCard
+            key={`${item.request.id}-${item.booking?.workerId ?? item.worker?.id ?? item.type}`}
+            item={item}
+            bucket={activeBucket}
+            onOpen={() => { void openItem(item); }}
+            onCall={() => { void callWorker(item); }}
+            onCancel={() => { setSelectedItem(item); setCancelReason(null); setCancelOpen(true); setError(''); }}
+            responding={saving}
+          />)}
+      </ScrollView>
+      {!!alertCountError && <Text style={styles.alertCountError} accessibilityRole="alert">{alertCountError}</Text>}
+      <View style={styles.bottomBar}>
+        <Pressable style={styles.bottomTab} onPress={onFindWorkers} accessibilityRole="button">
+          <Icon name="search-outline" color={colors.muted} /><Text style={styles.bottomTabText}>Find</Text>
+        </Pressable>
+        <View style={styles.bottomTab} accessibilityRole="tab" accessibilityState={{ selected: true }}>
+          <Icon name="reader-outline" color={colors.primary} /><Text style={[styles.bottomTabText, styles.bottomTabSelected]}>Bookings</Text>
+        </View>
+        <Pressable
+          style={styles.bottomTab}
+          onPress={onOpenAlerts}
+          accessibilityRole="button"
+          accessibilityLabel={alertCount > 0 ? `Alerts, ${alertCount} notifications` : 'Alerts'}
+        >
+          <View style={styles.bottomTabIcon}>
+            <Icon name="notifications-outline" color={colors.muted} />
+            {alertCount > 0 && <View style={styles.alertBadge}><Text style={styles.alertBadgeText}>{alertCount > 99 ? '99+' : alertCount}</Text></View>}
+          </View>
+          <Text style={styles.bottomTabText}>Updates</Text>
+        </Pressable>
+        <Pressable style={styles.bottomTab} onPress={onOpenProfile} accessibilityRole="button">
+          <Icon name="person-outline" color={colors.muted} /><Text style={styles.bottomTabText}>Profile</Text>
+        </Pressable>
+      </View>
+    </> : <ScrollView contentContainerStyle={styles.detailContent} showsVerticalScrollIndicator={false}>
+      {selectedType === 'expired' ? <View style={styles.expiredHero}>
+        <View style={styles.expiredIcon}><Icon name="time-outline" size={38} color={colors.warning} /></View>
+        <Text style={styles.expiredTitle}>{selectedName} did not reply</Text>
+        <Text style={styles.expiredCopy}>The request expired after 6 hours. Nothing was charged.</Text>
+      </View> : <View style={styles.personCard}>
+        {selectedItem.worker?.profileImageUrl
+          ? <Image source={{ uri: selectedItem.worker.profileImageUrl }} style={styles.avatarImage} />
+          : <View style={styles.avatar}><Text style={styles.avatarText}>{selectedName.charAt(0).toUpperCase() || '?'}</Text></View>}
+        <View style={styles.personCopy}>
+          <Text style={styles.personName}>{selectedName}</Text>
+          <Text style={styles.personMeta}>{selectedItem.type === 'booking' ? (selectedItem.booking?.status ?? 'confirmed').toUpperCase() : selectedItem.responseStatus.toUpperCase()}</Text>
+        </View>
+      </View>}
+
+      {selectedType === 'booking' && detail && selectedRequest?.serviceType === 'tractor' && <TractorLiveLocationCard requestId={selectedRequest.id} workerId={detail.booking.workerId} userId={farmerId} />}
+
+      {detailLoading ? <View style={styles.loadingState}><ActivityIndicator color={colors.primary} /><Text style={styles.emptyText}>Loading contact and farm details…</Text></View>
+        : <View style={styles.detailsCard}>
+          <DetailRow icon="calendar-outline" label={selectedRequest?.serviceType === 'tractor' ? 'Start time' : 'Dates'} value={selectedRequest ? selectedRequest.serviceType === 'tractor' ? formatTractorStart(selectedRequest.startAt) : formatDateRange(selectedRequest.startDate, selectedRequest.endDate) : ''} />
+          <DetailRow icon="reader-outline" label="Work" value={selectedRequest?.workType ?? ''} />
+          {selectedRequest?.serviceType === 'tractor' && selectedRequest.durationHours && <DetailRow icon="time-outline" label="Duration" value={`${selectedRequest.durationHours} hours`} />}
+          <DetailRow icon="leaf-outline" label="Crop" value={selectedRequest?.crop ?? ''} />
+          <DetailRow icon="location-outline" label="Farm" value={selectedRequest?.area ?? ''} />
+          {selectedRequest?.serviceType !== 'tractor' && <DetailRow
+            icon="people-outline"
+            label={selectedItem.booking ? 'People confirmed' : 'People needed'}
+            value={selectedItem.booking
+              ? `${confirmedPeopleCount} of ${selectedRequest?.peopleNeeded ?? confirmedPeopleCount}`
+              : String(selectedRequest?.peopleNeeded ?? 0)}
+          />}
+          <DetailRow icon="cash-outline" label={selectedRequest?.serviceType === 'tractor' ? 'Total farmer offer' : 'Pay'} value={`₹${selectedRequest?.payPerDay.toLocaleString('en-IN') ?? 0}${selectedRequest?.serviceType === 'tractor' ? ' total' : ' / day'}`} last={!detail?.worker.phone} />
+          {detail?.worker.phone && detail.booking.status !== 'cancelled' && <DetailRow icon="call-outline" label="Worker mobile" value={detail.worker.phone} last />}
+        </View>}
+
+      {selectedType === 'request' && selectedItem.responseStatus === 'pending' && selectedItem.expiresAt && <Text style={styles.helperText}>{countdown(selectedItem.expiresAt)} · Phone numbers are shared after a worker accepts.</Text>}
+      {selectedType === 'request' && selectedItem.declineReason === 'already_booked'
+        && <Text style={styles.helperText}>Worker unavailable — they accepted another booking for overlapping dates.</Text>}
+      {selectedType === 'booking' && detail && <View style={styles.costCard}>
+        <Text style={styles.costFormula}>{selectedRequest?.serviceType === 'tractor'
+          ? 'Agreed total offer'
+          : `${confirmedPeopleCount} people × ${durationDays} days × ₹${selectedRequest?.payPerDay}`}</Text>
+        <Text style={styles.costTotal}>₹{totalCost.toLocaleString('en-IN')}</Text>
+        <Text style={styles.helperText}>Payment is arranged directly with workers.</Text>
+      </View>}
+
+      {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
+      <View style={styles.detailActions}>
+        {selectedType === 'booking' && detail && <PrimaryButton
+          label={`Call ${detail.worker.name}`}
+          icon="call-outline"
+          onPress={() => { void callWorker(selectedItem); }}
+          disabled={!detail.worker.phone || detail.booking.status === 'cancelled'}
+        />}
+        {selectedType === 'booking' && detail?.farmer.farmMapLink && <SecondaryButton label="Open in Maps" icon="location-outline" onPress={() => { void openFarmMap(); }} />}
+        {selectedType === 'booking' && detail?.booking.status === 'completed' && workerReview?.canRate
+          && !workerReview.review && !ratingSubmitted && <PrimaryButton
+            label="Rate worker"
+            icon="star-outline"
+            onPress={() => setRatingOpen(true)}
+            disabled={detailLoading}
+          />}
+        {selectedType === 'booking' && detail?.booking.status === 'completed' && (workerReview?.review || ratingSubmitted)
+          && <Text style={styles.helperText}>You rated this booking. Thank you for sharing your experience.</Text>}
+        {(selectedType === 'booking' && detail?.booking.status === 'confirmed') && <SecondaryButton
+          label="Cancel booking"
+          danger
+          onPress={() => { setCancelReason(null); setCancelOpen(true); }}
+        />}
+        {selectedType === 'request' && <SecondaryButton
+          label="Cancel request"
+          onPress={() => { setCancelReason(null); setCancelOpen(true); }}
+        />}
+        {selectedType === 'booking' && detail && <SecondaryButton label="Report or block worker" icon="flag-outline" onPress={() => onReportUser({ userId: detail.worker.id, name: detail.worker.name, role: 'labour' })} />}
+        {selectedType === 'expired' && <PrimaryButton label="Find another worker" onPress={onFindWorkers} disabled={false} />}
+      </View>
+      {selectedType === 'booking' && detail && detail.booking.status !== 'cancelled' && <BookingChat
+        requestId={detail.booking.requestId}
+        workerId={detail.booking.workerId}
+        userId={farmerId}
+        otherName={detail.worker.name}
+      />}
+    </ScrollView>}
+
+    <Modal transparent animationType="slide" visible={cancelOpen} onRequestClose={() => setCancelOpen(false)}>
+      <View style={styles.modalBackdrop}>
+        <View style={styles.modalSheet}>
+          <Text style={styles.modalTitle}>{selectedItem?.type === 'booking' ? 'Cancel this booking?' : 'Cancel this request?'}</Text>
+          <Text style={styles.modalCopy}>{selectedType === 'booking' && selectedIsTractor
+            ? `${selectedName} will be told right away. Please choose a reason.`
+            : 'The other person will be told right away. Please choose a reason.'}</Text>
+          {cancelReasons.map((reason) => <Pressable
+            key={reason.value}
+            style={[styles.reasonOption, cancelReason === reason.value && styles.reasonOptionSelected]}
+            onPress={() => setCancelReason(reason.value)}
+            accessibilityRole="radio"
+            accessibilityState={{ selected: cancelReason === reason.value }}
+          >
+            <Text style={styles.reasonText}>{reason.label}</Text>
+            <View style={[styles.radio, cancelReason === reason.value && styles.radioSelected]}>{cancelReason === reason.value && <View style={styles.radioDot} />}</View>
+          </Pressable>)}
+          {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
+          <PrimaryButton
+            label={saving ? 'Saving…' : 'Yes, cancel'}
+            onPress={() => { void submitCancellation(); }}
+            disabled={!cancelReason || saving}
+          />
+          <SecondaryButton label={selectedType === 'booking' ? 'Keep booking' : 'Keep request'} onPress={() => setCancelOpen(false)} />
+        </View>
+      </View>
+    </Modal>
+  </View>;
+}
+
+function BookingCard({ item, bucket, onOpen, onCall, onCancel, responding }: {
+  item: BookingListItem;
+  bucket: BookingBucket;
+  onOpen: () => void;
+  onCall: () => void;
+  onCancel: () => void;
+  responding: boolean;
+}) {
+  const name = item.worker?.name || 'Worker profile unavailable';
+  const badge = item.type === 'expired' ? 'EXPIRED'
+    : item.booking?.status === 'cancelled' ? 'CANCELLED'
+      : item.booking?.status === 'completed' ? 'DONE'
+        : bucket === 'pending' ? 'WAITING'
+          : item.booking?.status === 'confirmed' ? 'CONFIRMED' : item.responseStatus.toUpperCase();
+  const dateAndPeople = item.request.serviceType === 'tractor'
+    ? `${formatTractorStart(item.request.startAt)} · ${item.request.durationHours ?? 0} hours`
+    : `${formatDateRange(item.request.startDate, item.request.endDate)} · ${item.booking
+      ? `${item.booking.peopleCount ?? item.request.peopleNeeded} of ${item.request.peopleNeeded} people confirmed`
+      : `${item.request.peopleNeeded} people requested`}`;
+  return <View style={styles.bookingCard}>
+    <Pressable style={styles.cardMain} onPress={onOpen} accessibilityRole="button" accessibilityLabel={`View ${badge.toLowerCase()} booking with ${name}`}>
+      {item.worker?.profileImageUrl
+        ? <Image source={{ uri: item.worker.profileImageUrl }} style={styles.avatarImage} />
+        : <View style={styles.avatar}><Text style={styles.avatarText}>{name.charAt(0).toUpperCase() || '?'}</Text></View>}
+      <View style={styles.cardCopy}>
+        <View style={styles.nameAndBadge}><Text style={styles.personName}>{name}</Text><View style={[styles.statusBadge, bucket === 'pending' && styles.pendingBadge]}><Text style={[styles.statusText, bucket === 'pending' && styles.pendingText]}>{badge}</Text></View></View>
+        <Text style={styles.requestLabel}>WORK REQUEST</Text>
+        <Text style={styles.cardMeta}>{item.request.workType} · {item.request.crop}</Text>
+        <Text style={styles.cardMeta}>{dateAndPeople}</Text>
+      </View>
+    </Pressable>
+    <Text style={styles.payLine}>₹{item.request.payPerDay.toLocaleString('en-IN')}{item.request.serviceType === 'tractor' ? ' total offer' : ' / day'}</Text>
+    {bucket === 'pending' && item.expiresAt && <View style={styles.deadlineBox}><Icon name="time-outline" size={16} color={colors.warning} /><Text style={styles.deadlineText}>{countdown(item.expiresAt)} · {item.request.serviceType === 'tractor' ? 'The next nearby driver is asked automatically if this driver passes or times out.' : 'Waiting for the worker to reply.'}</Text></View>}
+    {bucket === 'past' && item.responseStatus === 'declined' && item.declineReason === 'already_booked'
+      && <Text style={styles.deadlineText}>Worker unavailable — they accepted another booking for overlapping dates.</Text>}
+    {bucket === 'upcoming' && item.booking?.status === 'confirmed' && <View style={styles.actionRow}>
+      <Pressable style={[styles.callButton, responding && styles.disabled]} onPress={onCall} disabled={responding} accessibilityRole="button">
+        <Icon name="call-outline" size={18} color="#FFFFFF" /><Text style={styles.callButtonText}>Call</Text>
+      </Pressable>
+      <Pressable style={styles.detailsButton} onPress={onOpen} accessibilityRole="button"><Text style={styles.detailsButtonText}>Details</Text></Pressable>
+    </View>}
+    {bucket === 'pending' && <Pressable style={styles.cancelButton} onPress={onCancel} accessibilityRole="button"><Text style={styles.cancelButtonText}>Cancel request</Text></Pressable>}
+    {bucket === 'past' && item.type !== 'expired' && <Pressable style={styles.detailsButton} onPress={onOpen} accessibilityRole="button"><Text style={styles.detailsButtonText}>Details</Text></Pressable>}
+    {bucket === 'past' && item.type === 'expired' && <Text style={styles.deadlineText}>This worker did not reply before the deadline.</Text>}
+  </View>;
+}
+
+function DetailRow({ icon, label, value, last = false }: {
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+  value: string;
+  last?: boolean;
+}) {
+  return <View style={[styles.detailRow, last && styles.detailRowLast]}>
+    <Icon name={icon} color={colors.text} />
+    <Text style={styles.detailLabel}>{label}</Text>
+    <Text style={styles.detailValue}>{value}</Text>
+  </View>;
+}
+
+function PrimaryButton({ label, icon, onPress, disabled }: {
+  label: string;
+  icon?: keyof typeof Ionicons.glyphMap;
+  onPress: () => void;
+  disabled: boolean;
+}) {
+  return <SharedPrimaryButton label={label} icon={icon} onPress={onPress} disabled={disabled} />;
+}
+
+function SecondaryButton({ label, icon, danger, onPress, disabled = false }: {
+  label: string;
+  icon?: keyof typeof Ionicons.glyphMap;
+  danger?: boolean;
+  onPress: () => void;
+  disabled?: boolean;
+}) {
+  return <SharedSecondaryButton label={label} icon={icon} danger={danger} onPress={onPress} disabled={disabled} />;
+}
+
+const styles = StyleSheet.create({
+  page: { flex: 1, backgroundColor: 'transparent' },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 12, backgroundColor: 'transparent' },
+  backButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border, borderRadius: 24, backgroundColor: colors.surface },
+  headerCopy: { flex: 1 },
+  heading: { color: colors.text, fontSize: 28, lineHeight: 34, fontWeight: '800', letterSpacing: -0.6 },
+  subtitle: { color: colors.muted, fontSize: 14, lineHeight: 20, marginTop: 2 },
+  refreshButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22, backgroundColor: colors.surface },
+  tabs: { flexDirection: 'row', gap: 4, marginHorizontal: 20, marginBottom: 4, padding: 4, borderRadius: 17, backgroundColor: colors.surfaceMuted },
+  tab: { minHeight: 46, flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, borderRadius: 13 },
+  tabSelected: { backgroundColor: colors.surface },
+  tabText: { color: colors.muted, fontSize: 15 },
+  tabTextSelected: { color: colors.text, fontWeight: '700' },
+  tabCount: { color: colors.muted, fontSize: 14 },
+  listContent: { width: '100%', maxWidth: 760, alignSelf: 'center', gap: 14, paddingHorizontal: 20, paddingTop: 10, paddingBottom: 28 },
+  loadingState: { minHeight: 200, alignItems: 'center', justifyContent: 'center', gap: 12 },
+  emptyState: { flex: 1, minHeight: 430, alignItems: 'center', justifyContent: 'center', gap: 16, paddingHorizontal: 16 },
+  emptyIcon: { width: 112, height: 112, alignItems: 'center', justifyContent: 'center', borderRadius: 56, backgroundColor: colors.primarySoft },
+  emptyTitle: { color: colors.text, fontSize: 24, fontWeight: '800', textAlign: 'center' },
+  emptyText: { color: colors.muted, fontSize: 16, lineHeight: 23, textAlign: 'center' },
+  bookingCard: { gap: 12, padding: 16, borderWidth: 1, borderColor: colors.border, borderRadius: 22, backgroundColor: colors.surface },
+  cardMain: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  avatar: { width: 56, height: 56, alignItems: 'center', justifyContent: 'center', borderRadius: 28, backgroundColor: colors.surfaceMuted },
+  avatarImage: { width: 56, height: 56, borderRadius: 28, backgroundColor: colors.surfaceMuted },
+  avatarText: { color: colors.text, fontSize: 23, fontWeight: '700' },
+  cardCopy: { flex: 1, gap: 3 },
+  nameAndBadge: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
+  personName: { color: colors.text, fontSize: 19, lineHeight: 25, fontWeight: '700' },
+  personMeta: { color: colors.muted, fontSize: 15 },
+  cardMeta: { color: colors.muted, fontSize: 14, lineHeight: 19 },
+  requestLabel: { color: colors.muted, fontSize: 10, fontWeight: '800', letterSpacing: 0.8, marginTop: 2 },
+  statusBadge: { paddingHorizontal: 9, paddingVertical: 5, borderRadius: 10, backgroundColor: colors.successSoft },
+  statusText: { color: colors.success, fontSize: 11, fontWeight: '800' },
+  pendingBadge: { backgroundColor: colors.warningSoft },
+  pendingText: { color: colors.warning },
+  payLine: { color: colors.text, fontSize: 16, fontWeight: '700' },
+  deadlineBox: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 11, paddingVertical: 9, borderRadius: 12, backgroundColor: colors.warningSoft },
+  deadlineText: { flex: 1, color: colors.warning, fontSize: 13, lineHeight: 19 },
+  actionRow: { flexDirection: 'row', gap: 10 },
+  callButton: { minHeight: 52, flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 28, backgroundColor: colors.primary },
+  callButtonText: { color: '#FFFFFF', fontSize: 17, fontWeight: '700' },
+  detailsButton: { minHeight: 48, alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-start', paddingHorizontal: 18, borderWidth: 1, borderColor: colors.border, borderRadius: 25, backgroundColor: colors.surface },
+  detailsButtonText: { color: colors.text, fontSize: 15, fontWeight: '600' },
+  cancelButton: { minHeight: 46, alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-start', paddingHorizontal: 17, borderWidth: 1, borderColor: '#FECACA', borderRadius: 23, backgroundColor: '#FFF7F7' },
+  cancelButtonText: { color: colors.danger, fontSize: 14, fontWeight: '700' },
+  detailContent: { width: '100%', maxWidth: 760, alignSelf: 'center', gap: 16, padding: 20, paddingBottom: 34 },
+  personCard: { minHeight: 88, flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderWidth: 1, borderColor: colors.border, borderRadius: 24, backgroundColor: colors.surface },
+  personCopy: { flex: 1, gap: 5 },
+  detailsCard: { paddingHorizontal: 16, borderWidth: 1, borderColor: colors.border, borderRadius: 24, backgroundColor: colors.surface },
+  detailRow: { minHeight: 62, flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomWidth: 1, borderBottomColor: colors.border },
+  detailRowLast: { borderBottomWidth: 0 },
+  detailLabel: { flex: 1, color: colors.muted, fontSize: 16 },
+  detailValue: { maxWidth: '60%', color: colors.text, fontSize: 16, fontWeight: '700', textAlign: 'right' },
+  costCard: { padding: 18, borderRadius: 22, backgroundColor: colors.primarySoft },
+  costFormula: { color: colors.muted, fontSize: 16 },
+  costTotal: { color: colors.text, fontSize: 29, fontWeight: '800', marginTop: 4 },
+  helperText: { color: colors.muted, fontSize: 15, lineHeight: 22 },
+  detailActions: { gap: 12, marginTop: 8 },
+  primaryButton: { minHeight: 58, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, paddingHorizontal: 18, borderRadius: 30, backgroundColor: colors.primary },
+  primaryButtonText: { color: '#FFFFFF', fontSize: 17, fontWeight: '700' },
+  secondaryButton: { minHeight: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 16, borderWidth: 1, borderColor: colors.border, borderRadius: 28, backgroundColor: colors.surface },
+  secondaryButtonText: { color: colors.text, fontSize: 17, fontWeight: '600' },
+  dangerText: { color: colors.danger },
+  expiredHero: { alignItems: 'center', gap: 14, paddingTop: 24, paddingBottom: 4 },
+  expiredIcon: { width: 112, height: 112, alignItems: 'center', justifyContent: 'center', borderRadius: 56, backgroundColor: colors.warningSoft },
+  expiredTitle: { color: colors.text, fontSize: 27, lineHeight: 34, fontWeight: '800', textAlign: 'center' },
+  expiredCopy: { color: colors.muted, fontSize: 16, lineHeight: 23, textAlign: 'center' },
+  errorText: { color: colors.danger, fontSize: 14, lineHeight: 20 },
+  bottomBar: { minHeight: 72, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface },
+  bottomTab: { minWidth: 76, alignItems: 'center', justifyContent: 'center', gap: 4, paddingVertical: 8 },
+  bottomTabIcon: { position: 'relative' },
+  alertBadge: { position: 'absolute', top: -7, right: -13, minWidth: 18, height: 18, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, borderRadius: 9, backgroundColor: colors.danger },
+  alertBadgeText: { color: '#FFFFFF', fontSize: 10, lineHeight: 13, fontWeight: '800' },
+  bottomTabText: { color: colors.muted, fontSize: 13, fontWeight: '600' },
+  alertCountError: { color: colors.danger, fontSize: 12, textAlign: 'center', paddingHorizontal: 12, paddingVertical: 5 },
+  bottomTabSelected: { color: colors.primary },
+  modalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(17, 26, 46, 0.48)' },
+  modalSheet: { gap: 12, padding: 20, paddingBottom: 30, borderTopLeftRadius: 28, borderTopRightRadius: 28, backgroundColor: colors.background },
+  modalTitle: { color: colors.text, fontSize: 24, lineHeight: 30, fontWeight: '800' },
+  modalCopy: { color: colors.muted, fontSize: 15, lineHeight: 22, marginBottom: 4 },
+  reasonOption: { minHeight: 62, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 17, borderWidth: 1, borderColor: colors.border, borderRadius: 20, backgroundColor: colors.surface },
+  reasonOptionSelected: { borderWidth: 2, borderColor: colors.primary },
+  reasonText: { color: colors.text, fontSize: 17, fontWeight: '600' },
+  radio: { width: 28, height: 28, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: '#CBD5E1', borderRadius: 14 },
+  radioSelected: { borderColor: colors.primary },
+  radioDot: { width: 14, height: 14, borderRadius: 7, backgroundColor: colors.primary },
+  disabled: { opacity: 0.6 },
+});

@@ -1,26 +1,64 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from './auth/auth.module';
-import { GroupsModule } from './groups/groups.module';
 import { RequestsModule } from './requests/requests.module';
 import { RequestEntity } from './requests/request.entity';
+import { RequestRecipient } from './requests/request-recipient.entity';
+import { Booking } from './requests/booking.entity';
 import { User } from './users/user.entity';
+import { UsersModule } from './users/users.module';
+import { PlacesModule } from './places/places.module';
+import { WorkersModule } from './workers/workers.module';
+import { WorkerReview } from './workers/worker-review.entity';
+import { FarmerReview } from './workers/farmer-review.entity';
+import { WorkerSearchAlert } from './workers/worker-search-alert.entity';
+import { SavedWorker } from './workers/saved-worker.entity';
+import { LabourGroup } from './groups/labour-group.entity';
+import { GroupsModule } from './groups/groups.module';
+import { ExpoPushToken } from './notifications/expo-push-token.entity';
+import { NotificationsModule } from './notifications/notifications.module';
+import { BookingMessage } from './requests/booking-message.entity';
+import { SupportModule } from './support/support.module';
+import { SupportReport } from './support/support-report.entity';
+import { USE_LOCAL_SERVICES } from './environment';
+
+const isProduction = process.env.NODE_ENV === 'production';
+const databaseUrl = USE_LOCAL_SERVICES ? undefined : process.env.DATABASE_URL;
+
+if (isProduction && USE_LOCAL_SERVICES) {
+  throw new Error('USE_LOCAL_SERVICES must be false in production.');
+}
+
+if (!USE_LOCAL_SERVICES && !databaseUrl) {
+  throw new Error('DATABASE_URL must be set when USE_LOCAL_SERVICES is false.');
+}
 
 @Module({
   imports: [
     TypeOrmModule.forRoot({
       type: 'postgres',
-      host: process.env.DB_HOST ?? 'localhost',
-      port: Number(process.env.DB_PORT ?? 5432),
-      username: process.env.DB_USERNAME ?? 'farmhands',
-      password: process.env.DB_PASSWORD ?? 'farmhands',
-      database: process.env.DB_DATABASE ?? 'farmhands',
-      entities: [User, RequestEntity],
-      synchronize: process.env.NODE_ENV !== 'production',
+      ...(USE_LOCAL_SERVICES
+        ? {
+            host: 'localhost',
+            port: 5432,
+            username: 'farmhands',
+            password: 'farmhands',
+            database: 'farmhands',
+          }
+        : { url: databaseUrl! }),
+      entities: [User, RequestEntity, RequestRecipient, Booking, BookingMessage, WorkerReview, FarmerReview, WorkerSearchAlert, SavedWorker, LabourGroup, ExpoPushToken, SupportReport],
+      migrations: [__dirname + '/**/migrations/*{.js,.ts}'],
+      migrationsRun: isProduction,
+      synchronize: !isProduction,
     }),
     AuthModule,
-    GroupsModule,
     RequestsModule,
+    UsersModule,
+    PlacesModule,
+    WorkersModule,
+    GroupsModule,
+    NotificationsModule,
+    SupportModule,
   ],
 })
 export class AppModule {}

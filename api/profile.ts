@@ -1,0 +1,128 @@
+import { API_URL } from './requests';
+import { fetchWithTimeout, readResponse as readApiResponse } from './http';
+import { Platform } from 'react-native';
+import type { ImagePickerAsset } from 'expo-image-picker';
+
+export type FarmLocation = {
+  id: string;
+  name: string;
+  acres: number;
+  crop: string;
+  address: string;
+  mapLink: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+};
+
+export type TractorModelOption = { name: string; horsepower: string };
+export type TractorBrandOption = { name: string };
+
+export type UserProfile = {
+  id: string;
+  phone: string;
+  firstName: string;
+  lastName: string;
+  email: string | null;
+  homeAddress: string;
+  homeAddressMapLink: string | null;
+  homeLatitude: number | null;
+  homeLongitude: number | null;
+  profileImageUrl: string | null;
+  roles: Array<'farmer' | 'labour'>;
+  preferredLanguage: 'en' | 'te';
+  onboardingComplete: boolean;
+  labourSkills: string[];
+  labourArea: string;
+  labourDailyRate: number | null;
+  labourTravelRadius: number | null;
+  labourLatitude: number | null;
+  labourLongitude: number | null;
+  labourLocationSet: boolean;
+  labourAvailable: boolean;
+  labourAvailableDates: string[];
+  labourAvailablePeopleByDate?: Record<string, number>;
+  labourShift: 'morning' | 'full_day';
+  farms: FarmLocation[];
+  tractorServiceMode: 'tractor_driver' | 'driver_only' | null;
+  tractorOnline: boolean;
+  tractorOnlineStartTime: string;
+  tractorOnlineEndTime: string;
+  tractorAvailableDates: string[];
+  tractorTravelBufferMinutes: number;
+  tractorInRepair: boolean;
+  tractorBrand: string;
+  tractorModel: string;
+  tractorHorsepower: string;
+  tractorAttachments: string[];
+  tractorRateType: 'hour' | 'acre' | 'day' | null;
+  tractorRate: number | null;
+  tractorTravelRadius: number | null;
+  tractorLicenceStatus: 'not_added' | 'pending' | 'approved';
+  tractorIdStatus: 'not_added' | 'pending' | 'approved';
+  createdAt: string;
+};
+
+export type ProfileDetails = Pick<UserProfile, 'firstName' | 'lastName' | 'email' | 'homeAddress' | 'homeAddressMapLink' | 'homeLatitude' | 'homeLongitude' | 'profileImageUrl' | 'roles' | 'preferredLanguage' | 'onboardingComplete' | 'labourSkills' | 'labourArea' | 'labourDailyRate' | 'labourTravelRadius' | 'labourLatitude' | 'labourLongitude' | 'labourAvailable' | 'labourAvailableDates' | 'labourShift' | 'farms'> & Partial<Pick<UserProfile, 'tractorServiceMode' | 'tractorOnline' | 'tractorOnlineStartTime' | 'tractorOnlineEndTime' | 'tractorAvailableDates' | 'tractorTravelBufferMinutes' | 'tractorInRepair' | 'tractorBrand' | 'tractorModel' | 'tractorHorsepower' | 'tractorAttachments' | 'tractorRateType' | 'tractorRate' | 'tractorTravelRadius' | 'tractorLicenceStatus' | 'tractorIdStatus'>> & {
+  labourAvailablePeopleByDate?: Record<string, number>;
+};
+export type UpdateProfileInput = Partial<ProfileDetails>;
+
+export async function fetchProfile(userId: string): Promise<UserProfile> {
+  const response = await fetchWithTimeout(`${API_URL}/users/${encodeURIComponent(userId)}`);
+  return readApiResponse<UserProfile>(response, 'Could not load your profile. Please try again.');
+}
+
+export async function fetchTractorModels(brand?: string): Promise<TractorModelOption[]> {
+  const query = brand ? `?brand=${encodeURIComponent(brand)}` : '';
+  const response = await fetch(`${API_URL}/users/tractor-models${query}`);
+  return readApiResponse<TractorModelOption[]>(response, 'Could not load tractor models. Please try again.');
+}
+
+export async function fetchTractorBrands(): Promise<TractorBrandOption[]> {
+  const response = await fetch(`${API_URL}/users/tractor-brands`);
+  return readApiResponse<TractorBrandOption[]>(response, 'Could not load tractor companies. Please try again.');
+}
+
+export async function updateProfile(userId: string, input: UpdateProfileInput): Promise<UserProfile> {
+  const response = await fetchWithTimeout(`${API_URL}/users/${encodeURIComponent(userId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  return readApiResponse<UserProfile>(response, 'Could not save your profile. Please try again.');
+}
+
+export async function updateTractorLocation(userId: string, latitude: number, longitude: number): Promise<void> {
+  const response = await fetchWithTimeout(`${API_URL}/users/${encodeURIComponent(userId)}/tractor-location`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ latitude, longitude }),
+  });
+  await readApiResponse<{ updated: true }>(response, 'Could not update your live location.');
+}
+
+export async function uploadProfileImage(userId: string, asset: ImagePickerAsset): Promise<string> {
+  const formData = new FormData();
+  if (Platform.OS === 'web') {
+    const image = await fetch(asset.uri).then((response) => response.blob());
+    formData.append('file', image, asset.fileName ?? 'profile-image.jpg');
+  } else {
+    formData.append('file', {
+      uri: asset.uri,
+      name: asset.fileName ?? 'profile-image.jpg',
+      type: asset.mimeType ?? 'image/jpeg',
+    } as unknown as Blob);
+  }
+
+  const response = await fetch(`${API_URL}/users/${encodeURIComponent(userId)}/profile-image`, {
+    method: 'POST',
+    body: formData,
+  });
+  const result = await readApiResponse<{ url: string }>(response, 'Could not save your profile photo. Please try again.');
+  return new URL(result.url, API_URL).toString();
+}
+
+export async function deleteAccount(userId: string): Promise<void> {
+  const response = await fetch(`${API_URL}/users/${encodeURIComponent(userId)}`, { method: 'DELETE' });
+  await readApiResponse<{ deleted: true }>(response, 'Could not delete your account. Please try again.');
+}

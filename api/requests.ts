@@ -1,31 +1,40 @@
+import { fetchWithTimeout, readResponse as readApiResponse } from './http';
+import { API_URL } from './config';
+
+export { API_URL };
+
 export type CreateRequestInput = {
+  serviceType?: 'labour' | 'tractor';
   title: string;
+  workType: string;
+  tractorServiceMode?: 'tractor_driver' | 'driver_only';
+  crop: string;
+  farmLocationId?: string | null;
   area: string;
   startDate: string;
   endDate: string;
   peopleNeeded: number;
   payPerDay: number;
+  startAt?: string;
+  durationHours?: number;
+  farmerId: string;
+  workerIds: string[];
+  imageUrl?: string | null;
 };
 
-export type LabourRequest = CreateRequestInput & {
-  id: string;
-  status: 'open' | 'filled' | 'closed';
-  createdAt: string;
+export type RequestOptions = {
+  workTypes: string[];
+  crops: string[];
+  farms: Array<{ id: string; name: string; address: string; crop: string }>;
 };
 
-export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:3000/api';
-
-async function readResponse<T>(response: Response): Promise<T> {
-  if (!response.ok) {
-    const message = await response.text();
-    throw new Error(message || `Request failed (${response.status})`);
+export async function fetchRequestOptions(farmerId: string): Promise<RequestOptions> {
+  const response = await fetch(`${API_URL}/requests/options?farmerId=${encodeURIComponent(farmerId)}`);
+  const options = await readApiResponse<RequestOptions>(response, 'Could not load work and crop options. Please try again.');
+  if (!Array.isArray(options.workTypes) || !Array.isArray(options.crops) || !Array.isArray(options.farms)) {
+    throw new Error('Request options response was invalid.');
   }
-  return response.json() as Promise<T>;
-}
-
-export async function fetchRequests(): Promise<LabourRequest[]> {
-  const response = await fetch(`${API_URL}/requests`);
-  return readResponse<LabourRequest[]>(response);
+  return options;
 }
 
 export async function createRequest(input: CreateRequestInput): Promise<LabourRequest> {
@@ -34,5 +43,211 @@ export async function createRequest(input: CreateRequestInput): Promise<LabourRe
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
   });
-  return readResponse<LabourRequest>(response);
+  return readApiResponse<LabourRequest>(response, 'Could not send the work request. Please try again.');
 }
+
+export type LabourRequest = Omit<CreateRequestInput, 'serviceType' | 'startAt' | 'durationHours' | 'tractorServiceMode'> & {
+  id: string;
+  serviceType: 'labour' | 'tractor';
+  tractorServiceMode: 'tractor_driver' | 'driver_only' | null;
+  startAt: string | null;
+  durationHours: number | null;
+  status: 'open' | 'filled' | 'closed' | 'expired';
+  createdAt: string;
+  expiresAt: string;
+  imageUrl: string | null;
+  farmerId: string | null;
+  workerIds: string[];
+};
+
+export type WorkerRequestBucket = 'new' | 'accepted' | 'past';
+export type RequestDeclineReason =
+  | 'already_booked'
+  | 'too_far'
+  | 'pay_too_low'
+  | 'not_available'
+  | 'tractor_needs_repair'
+  | 'field_not_suitable';
+export type WorkerRequest = {
+  request: Pick<LabourRequest, 'id' | 'title' | 'workType' | 'crop' | 'area' | 'startDate' | 'endDate' | 'peopleNeeded' | 'payPerDay' | 'status' | 'serviceType' | 'startAt' | 'durationHours' | 'tractorServiceMode'>;
+  responseStatus: 'pending' | 'accepted' | 'declined' | 'expired' | 'cancelled';
+  distanceKm: number | null;
+  distanceIsApproximate?: boolean;
+  declineReason: RequestDeclineReason | null;
+  maxAcceptingPeople: number;
+  respondedAt: string | null;
+  bookingStatus: 'confirmed' | 'cancelled' | 'completed' | null;
+  tractorProgress: TractorBookingProgress | null;
+  reviewReminderDue: boolean;
+  expiresAt: string;
+  farmer: { id: string; name: string; profileImageUrl: string | null } | null;
+};
+
+export type BookingBucket = 'upcoming' | 'pending' | 'past';
+export type BookingCancellationReason =
+  | 'plans_changed'
+  | 'found_another_worker'
+  | 'dates_changed'
+  | 'field_not_ready'
+  | 'tractor_broke_down'
+  | 'emergency'
+  | 'booked_by_mistake'
+  | 'other';
+export type TractorBookingProgress = 'accepted' | 'on_the_way' | 'arrived' | 'working' | 'done';
+export type BookingListItem = {
+  type: 'booking' | 'request' | 'expired';
+  request: Pick<LabourRequest, 'id' | 'title' | 'workType' | 'crop' | 'area' | 'farmLocationId' | 'startDate' | 'endDate' | 'peopleNeeded' | 'payPerDay' | 'status' | 'expiresAt' | 'serviceType' | 'startAt' | 'durationHours'>;
+  booking?: {
+    requestId: string;
+    workerId: string;
+    status: 'confirmed' | 'cancelled' | 'completed';
+    peopleCount?: number;
+    tractorProgress: TractorBookingProgress | null;
+    confirmedAt: string;
+    cancellationReason: BookingCancellationReason | null;
+    cancelledAt: string | null;
+  };
+  responseStatus: 'pending' | 'accepted' | 'declined' | 'expired' | 'cancelled';
+  declineReason?: RequestDeclineReason | null;
+  expiresAt?: string;
+  worker: { id: string; name: string; profileImageUrl: string | null; area: string } | null;
+  farmer: { id: string; name: string; profileImageUrl: string | null; area: string } | null;
+};
+
+export type BookingDetails = {
+  request: BookingListItem['request'];
+  booking: NonNullable<BookingListItem['booking']>;
+  worker: NonNullable<BookingListItem['worker']> & { phone: string | null };
+  farmer: NonNullable<BookingListItem['farmer']> & { phone: string | null; farmMapLink: string | null };
+  tractorLiveLocation: {
+    trackingActive: boolean;
+    driverLocation: { latitude: number; longitude: number; updatedAt: string } | null;
+    farmLocation: { latitude: number; longitude: number } | null;
+    routePolyline: string | null;
+    routeDistanceKm: number | null;
+    routeDurationSeconds: number | null;
+  } | null;
+};
+
+export type BookingMessage = {
+  id: string;
+  senderId: string;
+  senderName: string;
+  message: string;
+  createdAt: string;
+};
+
+if (process.env.NODE_ENV !== 'production') {
+  console.info('[Farmhands] API base URL:', API_URL);
+}
+
+export async function fetchWorkerRequests(workerId: string, bucket: WorkerRequestBucket): Promise<WorkerRequest[]> {
+  const response = await fetchWithTimeout(
+    `${API_URL}/requests/worker/${encodeURIComponent(workerId)}?bucket=${bucket}`,
+  );
+  return readApiResponse<WorkerRequest[]>(response, 'Could not load work requests. Please try again.');
+}
+
+export async function respondToRequest(
+  requestId: string,
+  workerId: string,
+  status: 'accepted' | 'declined',
+  declineReason?: RequestDeclineReason,
+): Promise<{ requestId: string; workerId: string; status: string }> {
+  const response = await fetch(`${API_URL}/requests/${encodeURIComponent(requestId)}/respond`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ workerId, status, declineReason }),
+  });
+  return readApiResponse<{ requestId: string; workerId: string; status: string }>(response, 'Could not save your response. Please try again.');
+}
+
+export async function fetchBookings(userId: string, role: 'farmer' | 'labour', bucket: BookingBucket): Promise<BookingListItem[]> {
+  const response = await fetchWithTimeout(
+    `${API_URL}/requests/bookings/${encodeURIComponent(userId)}?role=${role}&bucket=${bucket}`,
+  );
+  const bookings = await readApiResponse<BookingListItem[]>(response, 'Could not load bookings. Please try again.');
+  if (!Array.isArray(bookings)) {
+    throw new Error('Bookings response was invalid. Please refresh and try again.');
+  }
+  return bookings;
+}
+
+export async function fetchBookingDetails(requestId: string, workerId: string, userId: string): Promise<BookingDetails> {
+  const response = await fetchWithTimeout(
+    `${API_URL}/requests/bookings/${encodeURIComponent(requestId)}/${encodeURIComponent(workerId)}?userId=${encodeURIComponent(userId)}`,
+  );
+  return readApiResponse<BookingDetails>(response, 'Could not load booking details. Please try again.');
+}
+
+export async function fetchBookingMessages(requestId: string, workerId: string, userId: string): Promise<BookingMessage[]> {
+  const response = await fetch(
+    `${API_URL}/requests/bookings/${encodeURIComponent(requestId)}/${encodeURIComponent(workerId)}/messages?userId=${encodeURIComponent(userId)}`,
+  );
+  const messages = await readApiResponse<BookingMessage[]>(response, 'Could not load booking messages. Please try again.');
+  if (!Array.isArray(messages)) throw new Error('Booking messages response was invalid.');
+  return messages;
+}
+
+export async function sendBookingMessage(requestId: string, workerId: string, userId: string, message: string): Promise<BookingMessage> {
+  const response = await fetch(
+    `${API_URL}/requests/bookings/${encodeURIComponent(requestId)}/${encodeURIComponent(workerId)}/messages`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId, message }),
+    },
+  );
+  return readApiResponse<BookingMessage>(response, 'Could not send your message. Please try again.');
+}
+
+export async function cancelBooking(
+  requestId: string,
+  workerId: string,
+  userId: string,
+  reason: BookingCancellationReason,
+): Promise<void> {
+  const response = await fetch(
+    `${API_URL}/requests/bookings/${encodeURIComponent(requestId)}/${encodeURIComponent(workerId)}/cancel`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId, reason }),
+    },
+  );
+  await readApiResponse<{ requestId: string; workerId: string; status: string }>(response, 'Could not cancel this booking. Please try again.');
+}
+
+export async function updateTractorBookingProgress(
+  requestId: string,
+  workerId: string,
+  userId: string,
+  progress: TractorBookingProgress,
+): Promise<{ requestId: string; workerId: string; status: 'confirmed' | 'completed'; tractorProgress: TractorBookingProgress }> {
+  const response = await fetch(
+    `${API_URL}/requests/bookings/${encodeURIComponent(requestId)}/${encodeURIComponent(workerId)}/progress`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId, progress }),
+    },
+  );
+  return readApiResponse(
+    response,
+    'Could not update the tractor booking. Please try again.',
+  );
+}
+
+export async function cancelRequest(
+  requestId: string,
+  userId: string,
+  reason?: BookingCancellationReason,
+): Promise<void> {
+  const response = await fetch(`${API_URL}/requests/${encodeURIComponent(requestId)}/cancel`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId, reason }),
+  });
+  await readApiResponse<{ requestId: string; status: string }>(response, 'Could not cancel this request. Please try again.');
+}
+
