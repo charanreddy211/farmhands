@@ -7,6 +7,7 @@ export type CreateRequestInput = {
   serviceType?: 'labour' | 'tractor';
   title: string;
   workType: string;
+  tractorServiceMode?: 'tractor_driver' | 'driver_only';
   crop: string;
   farmLocationId?: string | null;
   area: string;
@@ -45,9 +46,10 @@ export async function createRequest(input: CreateRequestInput): Promise<LabourRe
   return readApiResponse<LabourRequest>(response, 'Could not send the work request. Please try again.');
 }
 
-export type LabourRequest = Omit<CreateRequestInput, 'serviceType' | 'startAt' | 'durationHours'> & {
+export type LabourRequest = Omit<CreateRequestInput, 'serviceType' | 'startAt' | 'durationHours' | 'tractorServiceMode'> & {
   id: string;
   serviceType: 'labour' | 'tractor';
+  tractorServiceMode: 'tractor_driver' | 'driver_only' | null;
   startAt: string | null;
   durationHours: number | null;
   status: 'open' | 'filled' | 'closed' | 'expired';
@@ -67,7 +69,7 @@ export type RequestDeclineReason =
   | 'tractor_needs_repair'
   | 'field_not_suitable';
 export type WorkerRequest = {
-  request: Pick<LabourRequest, 'id' | 'title' | 'workType' | 'crop' | 'area' | 'startDate' | 'endDate' | 'peopleNeeded' | 'payPerDay' | 'status' | 'serviceType' | 'startAt' | 'durationHours'>;
+  request: Pick<LabourRequest, 'id' | 'title' | 'workType' | 'crop' | 'area' | 'startDate' | 'endDate' | 'peopleNeeded' | 'payPerDay' | 'status' | 'serviceType' | 'startAt' | 'durationHours' | 'tractorServiceMode'>;
   responseStatus: 'pending' | 'accepted' | 'declined' | 'expired' | 'cancelled';
   distanceKm: number | null;
   distanceIsApproximate?: boolean;

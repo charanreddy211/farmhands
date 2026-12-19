@@ -20,16 +20,18 @@ const REAL_TRACTOR_ATTACHMENT_OPTIONS = TRACTOR_ATTACHMENT_OPTIONS.filter((optio
 type Props = {
   userId: string;
   profile: UserProfile;
+  initialStep?: SetupStep;
   onProfileChange: (profile: UserProfile) => void;
   onBack: () => void;
 };
 
-export default function OnboardingScreen({ userId, profile, onProfileChange, onBack }: Props) {
+export default function OnboardingScreen({ userId, profile, initialStep, onProfileChange, onBack }: Props) {
   const [role, setRole] = useState<OnboardingRole | null>(() => profile.roles[0] ?? null);
   const language = 'en';
+  const showLanguageStep = false;
   const [step, setStep] = useState<SetupStep>(() =>
-    profile.roles.includes('farmer') && !profile.onboardingComplete ? 'farmer' : 'role');
-  const [service, setService] = useState<LabourService | null>(() => profile.tractorServiceMode ? 'tractor' : null);
+    initialStep ?? (profile.roles.includes('farmer') && !profile.onboardingComplete ? 'farmer' : 'role'));
+  const [service, setService] = useState<LabourService | null>(() => profile.tractorServiceMode ? 'tractor' : initialStep === 'service' ? 'labour' : null);
   const [driverMode, setDriverMode] = useState<DriverMode>(() => profile.tractorServiceMode ?? 'tractor_driver');
   const [tractorBrand, setTractorBrand] = useState(profile.tractorBrand ?? '');
   const [tractorBrands, setTractorBrands] = useState<string[]>([]);
@@ -86,7 +88,7 @@ export default function OnboardingScreen({ userId, profile, onProfileChange, onB
     return () => { active = false; };
   }, [step, tractorBrand]);
 
-  async function save() {
+  async function save(selectedService: LabourService | null = service) {
     if (!role) {
       setError('Choose how you want to use Farmhands.');
       return;
@@ -97,8 +99,8 @@ export default function OnboardingScreen({ userId, profile, onProfileChange, onB
         : 'Select your farm location from the suggestions to continue.');
       return;
     }
-    const isTractorSetup = role === 'tractor' || (role === 'labour' && service === 'tractor');
-    if (role === 'labour' && !service) {
+    const isTractorSetup = role === 'tractor' || (role === 'labour' && selectedService === 'tractor');
+    if (role === 'labour' && !selectedService) {
       setError('Choose the work you want to offer.');
       return;
     }
@@ -173,7 +175,10 @@ export default function OnboardingScreen({ userId, profile, onProfileChange, onB
         return;
       }
       setError('');
-      setStep('language');
+      if (showLanguageStep) setStep('language');
+      else if (role === 'farmer') setStep('farmer');
+      else if (role === 'tractor') { setService('tractor'); setStep('driverMode'); }
+      else void save('labour');
       return;
     }
     if (step === 'language' && role === 'farmer') {
@@ -189,7 +194,7 @@ export default function OnboardingScreen({ userId, profile, onProfileChange, onB
     }
     if (step === 'language' && role === 'labour') {
       setError('');
-      setStep('service');
+      void save('labour');
       return;
     }
     if (step === 'service') {
@@ -223,13 +228,13 @@ export default function OnboardingScreen({ userId, profile, onProfileChange, onB
 
   function goBack() {
     if (step === 'language') setStep('role');
-    else if (step === 'service') setStep('language');
-    else if (step === 'driverMode') setStep('service');
+    else if (step === 'service') setStep(showLanguageStep ? 'language' : 'role');
+    else if (step === 'driverMode') setStep(role === 'tractor' ? (showLanguageStep ? 'language' : 'role') : 'service');
     else if (step === 'tractor') setStep('driverMode');
     else if (step === 'rates') setStep(driverMode === 'tractor_driver' ? 'tractor' : 'driverMode');
     else if (step === 'documents') setStep('rates');
     else if (step === 'verification') setStep('documents');
-    else if (step === 'farmer') setStep('language');
+    else if (step === 'farmer') setStep(showLanguageStep ? 'language' : 'role');
   }
 
   const toggleAttachment = (value: string) => setAttachments((current) => {

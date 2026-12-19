@@ -99,6 +99,7 @@ export default function App() {
   const [userId, setUserId] = useState<string | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [returningToWorkSelection, setReturningToWorkSelection] = useState(false);
   const [profileLoading, setProfileLoading] = useState(true);
   const [profileError, setProfileError] = useState('');
   const [profileLoadAttempt, setProfileLoadAttempt] = useState(0);
@@ -605,6 +606,7 @@ export default function App() {
     }
     await AsyncStorage.removeItem(SESSION_STORAGE_KEY);
     setUserId(null);
+    setReturningToWorkSelection(false);
     setUserPhone(null);
     setPhone('');
     setOtp('');
@@ -642,14 +644,17 @@ export default function App() {
         statusLabel="Farmhands is getting things ready"
       /> : !userPhone ? <ScrollView style={authStyles.authScroll} contentContainerStyle={authStyles.authScreen} keyboardShouldPersistTaps="handled">
         <View style={authStyles.authHeader}><BrandLogo /></View>
-        <View style={authStyles.authCopy}>
+                <LinearGradient colors={['#123A92', '#2563EB']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={authStyles.authCopy}>
+          <View style={authStyles.heroArt} pointerEvents="none"><Icon name="sunny" size={17} color="#FDE68A" /><Icon name="leaf" size={32} color="#D1FAE5" /></View>
+                    <View style={authStyles.authEyebrow}><Icon name="leaf-outline" size={17} color="#D1FAE5" /><Text style={authStyles.authEyebrowText}>FARMHANDS  ·  SIGN IN</Text></View>
           <Text style={authStyles.authHeading}>{otpRequested ? <>Enter the <Text style={authStyles.authAccent}>code</Text></> : <>Enter your <Text style={authStyles.authAccent}>mobile number</Text></>}</Text>
           {otpRequested
             ? <Text style={authStyles.authSubheading}>Sent to +91 {phone} · <Text style={authStyles.authLink} onPress={() => { setOtpRequested(false); setOtp(''); }}>Change</Text></Text>
             : <Text style={authStyles.authSubheading}>Use your mobile number to sign in.</Text>}
-        </View>
+        </LinearGradient>
         <View style={authStyles.authForm}>
-          {!otpRequested ? <View style={authStyles.phoneInputRow}>
+          <Text style={authStyles.formLabel}>{otpRequested ? 'VERIFICATION CODE' : 'MOBILE NUMBER'}</Text>
+                    {!otpRequested ? <View style={authStyles.phoneInputRow}>
             <Text style={authStyles.countryCode}>+91</Text>
             <AppTextInput style={authStyles.phoneInput} value={phone} onChangeText={(value) => setPhone(normalizePhoneInput(value))} keyboardType="number-pad" maxLength={10} placeholder="10-digit mobile number" placeholderTextColor="#64748B" accessibilityLabel="10-digit mobile number" />
           </View> : <>
@@ -658,7 +663,7 @@ export default function App() {
             <Pressable style={authStyles.resendRow} onPress={requestOtp} accessibilityRole="button"><Text style={authStyles.authLink}>Resend code</Text></Pressable>
           </>}
         </View>
-        <Text style={authStyles.privacy}><Icon name="lock-closed-outline" size={17} color="#64748B" /> {otpRequested ? 'Development sign-in accepts any six-digit code.' : 'Your number stays private. SMS verification is not enabled yet.'}</Text>
+        <Text style={authStyles.privacy}><Icon name="information-circle-outline" size={17} color="#64748B" /> {otpRequested ? 'Development sign-in accepts any six-digit code.' : 'Find farm workers and drivers in one place. SMS verification is not enabled yet.'}</Text>
         <View style={authStyles.authFooter}>
           <Pressable style={[authStyles.publishButton, authLoading && authStyles.disabled]} onPress={otpRequested ? verifyOtp : requestOtp} disabled={authLoading} accessibilityRole="button">
             {authLoading && <ActivityIndicator color="#FFFFFF" />}
@@ -671,11 +676,12 @@ export default function App() {
         statusLabel="Farmhands is getting things ready"
         slowTitle="Waking up the server, one moment…"
         slowSubtitle="The first connection can take up to a minute."
-      /> : profileError ? <View style={authStyles.restoringSession}><Text style={styles.authError}>{profileError}</Text><Pressable style={authStyles.publishButton} onPress={() => setProfileLoadAttempt((attempt) => attempt + 1)} accessibilityRole="button"><Text style={authStyles.publishText}>Retry</Text></Pressable><Pressable style={authStyles.publishButton} onPress={() => { void signOut(); }} accessibilityRole="button"><Text style={authStyles.publishText}>Sign in again</Text></Pressable></View> : profile && (profile.roles.length === 0 || (profile.roles.includes('farmer') && !profile.onboardingComplete)) && userId ? <OnboardingScreen
+      /> : profileError ? <View style={authStyles.restoringSession}><Text style={styles.authError}>{profileError}</Text><Pressable style={authStyles.publishButton} onPress={() => setProfileLoadAttempt((attempt) => attempt + 1)} accessibilityRole="button"><Text style={authStyles.publishText}>Retry</Text></Pressable><Pressable style={authStyles.publishButton} onPress={() => { void signOut(); }} accessibilityRole="button"><Text style={authStyles.publishText}>Sign in again</Text></Pressable></View> : profile && (returningToWorkSelection || profile.roles.length === 0 || (profile.roles.includes('farmer') && !profile.onboardingComplete)) && userId ? <OnboardingScreen
         key={`onboarding-${userId}`}
         userId={userId}
         profile={profile}
-        onProfileChange={setProfile}
+        onProfileChange={(nextProfile) => { setProfile(nextProfile); setReturningToWorkSelection(false); }}
+        initialStep={returningToWorkSelection ? 'role' : undefined}
         onBack={() => { void signOut(); }}
       /> : accountSettingsOpen && userId ? <AccountSettingsScreen userId={userId} onBack={() => setAccountSettingsOpen(false)} onDeleted={signOut}             /> : profile?.roles.includes('labour') && profile.tractorServiceMode ? supportScreen === 'help' ? <HelpSupportScreen onBack={closeSupport} /> : supportScreen === 'report' && userId ? <ReportBlockScreen reporterId={userId} target={reportTarget} onBack={closeSupport} /> : tractorBookingsOpen && userId ? <LabourRequestsScreen
         key={`tractor-bookings-${userId}`}
@@ -739,7 +745,7 @@ export default function App() {
         userId={userId}
         profile={profile}
         initialScreen={labourHomeScreen}
-        onBack={() => { void signOut(); }}
+        onBack={() => setReturningToWorkSelection(true)}
         onProfileChange={setProfile}
         onOpenRequests={openLabourRequests}
         onOpenBookings={openLabourBookings}
@@ -877,17 +883,21 @@ export default function App() {
 }
 
 const authStyles = StyleSheet.create({
+  authEyebrow: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 7, backgroundColor: 'rgba(255,255,255,0.14)', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 7, marginBottom: 40 },
+  heroArt: { position: 'absolute', top: 20, right: 20, width: 64, height: 64, borderRadius: 32, backgroundColor: 'rgba(255,255,255,0.14)', flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
+    authEyebrowText: { color: '#E0F2FE', fontSize: 11, fontWeight: '800', letterSpacing: 1.1 },
+  formLabel: { color: '#475569', fontSize: 11, fontWeight: '800', letterSpacing: 0.7, marginBottom: 10 },
   authScroll: { flex: 1, backgroundColor: 'transparent' },
   restoringSession: { flex: 1, backgroundColor: 'transparent', alignItems: 'center', justifyContent: 'center', gap: 10 },
   restoringText: { color: '#64748B', fontSize: 14, fontWeight: '600' },
   authScreen: { width: '100%', maxWidth: 560, alignSelf: 'center', flexGrow: 1, paddingHorizontal: 20, paddingTop: 24, paddingBottom: 20 },
-  authHeader: { minHeight: 48, justifyContent: 'center', marginBottom: 56 },
-  authCopy: { marginBottom: 24 },
-  authHeading: { color: colors.text, fontSize: 34, lineHeight: 42, fontWeight: '800', letterSpacing: -0.8 },
-  authAccent: { color: colors.primary },
-  authSubheading: { color: colors.muted, fontSize: 16, lineHeight: 23, marginTop: 7 },
-  authLink: { color: colors.text, fontWeight: '700' },
-  authForm: { backgroundColor: 'transparent' },
+  authHeader: { minHeight: 48, justifyContent: 'center', marginBottom: 28 },
+  authCopy: { marginBottom: 24, borderRadius: 28, padding: 22, borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)', overflow: 'hidden' },
+  authHeading: { color: '#FFFFFF', fontSize: 34, lineHeight: 42, fontWeight: '800', letterSpacing: -0.8 },
+  authAccent: { color: '#D1FAE5' },
+  authSubheading: { color: '#DBEAFE', fontSize: 16, lineHeight: 23, marginTop: 7 },
+  authLink: { color: '#FFFFFF', fontWeight: '700', textDecorationLine: 'underline' },
+    authForm: { backgroundColor: 'transparent' },
   phoneInputRow: { minHeight: 56, backgroundColor: colors.surface, borderRadius: 16, borderWidth: 1, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 15, marginBottom: 16 },
   countryCode: { color: colors.text, fontSize: 16, fontWeight: '700', paddingRight: 13, borderRightWidth: 1, borderRightColor: colors.border },
   phoneInput: { flex: 1, height: 54, paddingHorizontal: 13, color: colors.text, fontSize: 16, fontWeight: '600' },

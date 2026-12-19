@@ -1,3 +1,5 @@
+import { Platform } from 'react-native';
+import NativeRouteMap from './NativeRouteMap';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -79,6 +81,7 @@ function RoutePreview({ driver, farm, routePolyline }: {
   routePolyline?: string | null;
 }) {
   const routePoints = routePolyline ? decodePolyline(routePolyline) : [];
+  if (Platform.OS !== 'web') return <NativeRouteMap driver={driver} farm={farm} routePoints={routePoints} />;
   const allPoints = [driver, farm, ...routePoints];
   const bounds = {
     minLatitude: Math.min(...allPoints.map((point) => point.latitude)),
@@ -178,6 +181,9 @@ export default function TractorLiveLocationCard({ requestId, workerId, userId }:
         : currentProgress === 'working' ? 'Work is in progress'
           : 'Tractor booking confirmed';
   const isFarmer = userId !== workerId;
+  const routeSeconds = liveLocation?.routeDurationSeconds;
+  const routeMinutes = typeof routeSeconds === 'number' && Number.isFinite(routeSeconds) && routeSeconds >= 0 ? Math.max(1, Math.ceil(routeSeconds / 60)) : null;
+  if (bookingStatus === 'cancelled') return null;
 
   return <View style={styles.card}>
     <View style={styles.heading}>
@@ -186,27 +192,16 @@ export default function TractorLiveLocationCard({ requestId, workerId, userId }:
         <Text style={styles.title}>{progressTitle}</Text>
         <Text style={styles.subtitle}>{isFarmer
           ? `You are sharing your farm location with ${driverName || 'your driver'}`
-          : 'Your live location is shared with the farmer for this booking'}</Text>
+          : 'Keep Farmhands open while travelling to share your location'}</Text>
       </View>
-      {liveLocation?.trackingActive && !completed && <View style={styles.liveBadge}><View style={styles.liveDot} /><Text style={styles.liveText}>LIVE</Text></View>}
+      {liveLocation?.trackingActive && driverLocation && !completed && <View style={styles.liveBadge}><View style={styles.liveDot} /><Text style={styles.liveText}>LIVE</Text></View>}
     </View>
-    {driverLocation && farmLocation && <Pressable
-      style={styles.mapTapArea}
-      onPress={() => { void openMap(); }}
-      disabled={!canOpenMap}
-      accessibilityRole="button"
-      accessibilityLabel="Open live tractor route on map"
-    >
-      <RoutePreview driver={driverLocation} farm={farmLocation} routePolyline={liveLocation?.routePolyline} />
-      <View style={styles.mapTapLabel}>
-        <Ionicons name="map-outline" size={16} color={colors.primary} />
-        <Text style={styles.mapTapText}>{canOpenMap ? 'Tap the map to see where the tractor is' : 'Live route will appear here'}</Text>
-      </View>
-    </Pressable>}
+    {driverLocation && farmLocation && <View style={styles.mapTapArea}><RoutePreview driver={driverLocation} farm={farmLocation} routePolyline={liveLocation?.routePolyline} /></View>}
+    {Platform.OS !== 'web' && driverLocation && farmLocation && <Text style={styles.mapCaption}>Red pin: tractor   Green pin: farmland</Text>}
     {!driverLocation && farmLocation && !completed && <View style={styles.waitingMap} accessibilityLabel="Waiting for the driver's live location">
       <Ionicons name="map-outline" size={28} color={colors.primary} />
       <Text style={styles.waitingMapTitle}>Live map is ready</Text>
-      <Text style={styles.waitingMapText}>The driver’s location will appear here when they start travelling.</Text>
+      <Text style={styles.waitingMapText}>The driver’s location is not available yet.</Text>
     </View>}
     {loading && !driverLocation
       ? <View style={styles.loading}><ActivityIndicator size="small" color={colors.primary} /><Text style={styles.info}>Getting the latest location…</Text></View>
@@ -223,8 +218,9 @@ export default function TractorLiveLocationCard({ requestId, workerId, userId }:
             <Text style={styles.info}>{farmLocation ? 'Farmer’s selected farm pin is ready' : 'Add a farm map pin to show the destination'}</Text>
           </View>
           <Text style={styles.mapCaption}>{liveLocation?.routePolyline
-            ? 'Google road route · tap the map for turn-by-turn directions.'
-            : 'Road route is loading · tap the map for turn-by-turn directions.'}</Text>
+            ? 'Google road route'
+            : 'Road route unavailable'}</Text>
+            {isFarmer && currentProgress === 'on_the_way' && <Text style={styles.info}>{routeMinutes !== null ? `Estimated driving time: ~${routeMinutes} min. Tractor may take longer.` : 'Estimated time unavailable'}</Text>}
           <Pressable style={[styles.mapButton, !canOpenMap && styles.disabled]} onPress={() => { void openMap(); }} disabled={!canOpenMap} accessibilityRole="button">
             <Ionicons name="map-outline" size={18} color={canOpenMap ? '#FFFFFF' : colors.muted} />
             <Text style={[styles.mapButtonText, !canOpenMap && styles.disabledText]}>View both locations on map</Text>

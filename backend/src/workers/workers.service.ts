@@ -835,6 +835,7 @@ export class WorkersService {
       : [];
     const groupsByLeader = new Map(groups.map((group) => [group.leaderId, group]));
     const routeDistanceLimitKm = maxDistanceKm === undefined ? Number.POSITIVE_INFINITY : Math.max(20, maxDistanceKm);
+    const tractorDistanceExclusions = { farmerRadius: 0, driverTravelRadius: 0 };
     const candidates = workers.flatMap((worker) => {
       if (requestedWorkerIds.has(worker.id)) return [];
       const stats = reviewStats.get(worker.id) ?? { averageRating: null, reviewCount: 0 };
@@ -867,8 +868,16 @@ export class WorkersService {
         && !worker.tractorAvailableDates?.includes(currentFarmDate(searchStartAt))) return [];
       const directDistanceKm = center && coordinates ? distanceInKm(center, coordinates) : null;
       const travelRadiusKm = serviceType === 'tractor' ? worker.tractorTravelRadius : worker.labourTravelRadius;
+      if (serviceType === 'tractor' && directDistanceKm !== null
+        && maxDistanceKm !== undefined && !isWithinDistance(directDistanceKm, maxDistanceKm)) {
+        tractorDistanceExclusions.farmerRadius += 1;
+        return [];
+      }
       if (directDistanceKm !== null && travelRadiusKm !== null
-        && !isWithinDistance(directDistanceKm, travelRadiusKm)) return [];
+        && !isWithinDistance(directDistanceKm, travelRadiusKm)) {
+        if (serviceType === 'tractor') tractorDistanceExclusions.driverTravelRadius += 1;
+        return [];
+      }
 
       const bookedDates = bookedDatesByWorker.get(worker.id) ?? new Set<string>();
       const availableDates = new Set(filterCurrentAvailabilityDates(worker.labourAvailableDates)
@@ -946,7 +955,15 @@ export class WorkersService {
       const { _coordinates, _needsRoute, _travelRadiusKm, ...worker } = candidate;
       const distanceResult = _needsRoute ? roadDistanceByWorker.get(worker.id) : undefined;
       const distanceKmRaw = distanceResult?.distanceKm ?? null;
-      if (distanceKmRaw !== null && _travelRadiusKm !== null && !isWithinDistance(distanceKmRaw, _travelRadiusKm)) return [];
+      if (serviceType === 'tractor' && maxDistanceKm !== undefined && distanceKmRaw !== null
+        && !isWithinDistance(distanceKmRaw, maxDistanceKm)) {
+        tractorDistanceExclusions.farmerRadius += 1;
+        return [];
+      }
+      if (distanceKmRaw !== null && _travelRadiusKm !== null && !isWithinDistance(distanceKmRaw, _travelRadiusKm)) {
+        if (serviceType === 'tractor') tractorDistanceExclusions.driverTravelRadius += 1;
+        return [];
+      }
       return [{
         ...worker,
         distanceKm: distanceKmRaw === null ? null : Math.round(distanceKmRaw * 10) / 10,
@@ -1017,6 +1034,7 @@ export class WorkersService {
       bookedWorkerIds,
       suggestions,
       skills,
+      ...(serviceType === 'tractor' ? { distanceExclusions: tractorDistanceExclusions } : {}),
     };
   }
 }

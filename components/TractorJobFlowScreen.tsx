@@ -107,6 +107,14 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
   const availabilityLabel = bookingTiming === 'now' ? 'AVAILABLE NOW' : 'AVAILABLE AT SELECTED TIME';
   const matchingDrivers = (result?.workers ?? []).filter((worker) => worker.available);
   const selectedDriver = matchingDrivers.find((worker) => worker.id === selectedDriverId) ?? null;
+  const distanceExclusionMessages: string[] = [];
+
+  if (result?.distanceExclusions?.farmerRadius) {
+    distanceExclusionMessages.push(`${result.distanceExclusions.farmerRadius} drivers were beyond your search radius by driving distance.`);
+  }
+  if (result?.distanceExclusions?.driverTravelRadius) {
+    distanceExclusionMessages.push(`${result.distanceExclusions.driverTravelRadius} drivers were beyond their own travel radius.`);
+  }
 
   async function findDrivers(searchMode: TractorMode = tractorMode) {
     if (!searchCoordinates) {
@@ -165,6 +173,8 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
   }
 
   async function submitRequest() {
+    if (tractorMode === 'all') { setError('Choose With tractor or Driver only first.'); return; }
+    const requestServiceMode = tractorMode === 'driver_only' ? 'driver_only' : 'tractor_driver';
     if (!reviewWorkerIds.length) {
       setError('Choose at least one driver before sending the request.');
       return;
@@ -178,7 +188,8 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
       const requestEndDate = dateKey(requestEndAt);
       const request = await createRequest({
         serviceType: 'tractor',
-        title: `${jobName} tractor service`,
+        tractorServiceMode: requestServiceMode,
+        title: `${jobName} · ${requestServiceMode === 'driver_only' ? 'Driver only' : 'Tractor + driver'}`,
         workType: jobName,
         crop: 'Tractor work',
         farmLocationId: farm?.id ?? null,
@@ -387,13 +398,14 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
         </View>
       </View>
       <Text style={styles.cardText}>Work · {jobName}</Text>
+      <Text style={styles.cardText}>Service · {tractorMode === 'driver_only' ? 'Driver only' : tractorMode === 'with_tractor' ? 'Tractor + driver' : 'Choose a service'}</Text>
       <Text style={styles.cardText}>When · {startLabel} · {durationHours} hours</Text>
       <Text style={styles.cardText}>Farm · {farm?.name || farm?.address || 'Selected farm'}</Text>
       <Text style={styles.cardText}>Offer · ₹{offerAmount.toLocaleString('en-IN')} total</Text>
       <Text style={styles.privacyNote}>The driver sees the general area first. Your exact farm location is shared only after they accept.</Text>
       <Text style={styles.hintText}>{reviewDrivers.length > 1
-        ? `Each driver has 60 seconds to respond. If they pass or do not reply, the next nearby driver is asked automatically. ${reviewDrivers.length} drivers are in this request queue.`
-        : 'The selected driver has 60 seconds to respond. You can try another driver if they are unavailable.'}</Text>
+        ? `Each driver has a limited time to respond. If they pass or do not reply, the next nearby driver is asked automatically. ${reviewDrivers.length} drivers are in this request queue.`
+        : 'The selected driver has a limited time to respond. You can try another driver if they are unavailable.'}</Text>
     </View>
     {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
     <PrimaryButton label={loading ? 'Sending…' : `Request ${firstReviewDriver?.name || 'tractor driver'} now`} onPress={() => { void submitRequest(); }} loading={loading} />
@@ -430,7 +442,7 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
     />
   </Screen>;
 
-  return <Screen onBack={openDetails} title="Drivers near you" subtitle={`${jobName} · ${durationHours} ${durationHours === 1 ? 'hour' : 'hours'} · ${startLabel}`}>
+  return <Screen onBack={openDetails} title={tractorMode === 'with_tractor' ? 'Tractors near you' : 'Drivers near you'} subtitle={`${jobName} · ${durationHours} ${durationHours === 1 ? 'hour' : 'hours'} · ${startLabel}`}>
     <TractorDriverSearchMap
       farmName={farm?.name || farm?.address || homeLocation.address || 'Farm location'}
       drivers={matchingDrivers}
@@ -441,7 +453,9 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
       <View style={styles.summaryCopy}><Text style={styles.label}>YOUR OFFER</Text><Text style={styles.cardTitle}>{unknownAcres ? 'Field size unknown' : `${acres} acres`} · {durationHours}h</Text><Text style={styles.cardText}>₹{offerAmount.toLocaleString('en-IN')} total</Text></View>
       <Pressable onPress={openDetails} accessibilityRole="button"><Text style={styles.linkText}>Edit details</Text></Pressable>
     </View>
-    <Text style={styles.resultLabel}>{matchingDrivers.length} drivers available for this time · {Math.min(matchingDrivers.length, tractorBookingConfig.maxBroadcastDrivers)} will receive the offer</Text>
+    <Text style={styles.resultLabel}>{matchingDrivers.length} {tractorMode === 'with_tractor' ? (matchingDrivers.length === 1 ? 'tractor' : 'tractors') : (matchingDrivers.length === 1 ? 'driver' : 'drivers')} available{matchingDrivers.length > 0 ? ' · Drivers are asked one by one' : ''}</Text>
+    <Text style={styles.cardText}>Approximate areas. Search uses driving distance (or an estimate) and driver travel limits.</Text>
+    {distanceExclusionMessages.map((message) => <Text key={message} style={styles.cardText}>{message}</Text>)}
     {matchingDrivers.map((worker) => <Pressable key={worker.id} style={styles.providerCard} onPress={() => { setSelectedDriverId(worker.id); setStep('profile'); }} accessibilityRole="button" accessibilityLabel={`View ${worker.name}'s tractor driver profile`}>
       <View style={styles.avatar}><Text style={styles.avatarText}>{initials(worker.name)}</Text></View>
       <View style={styles.providerCopy}>
@@ -457,8 +471,8 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
     {!!error && <Text style={styles.errorText}>{error}</Text>}
     {!matchingDrivers.length && <View style={styles.infoCard}>
       <View style={styles.emptyIcon}><Ionicons name="wifi-outline" size={28} color={colors.primary} /></View>
-      <Text style={styles.cardTitle}>No driver is free nearby</Text>
-      <Text style={styles.cardText}>{result?.total ? `${result.total} drivers are online, but none are free for this time.` : 'Try another service type or check again later. Drivers are often online in the morning.'}</Text>
+      <Text style={styles.cardTitle}>{tractorMode === 'with_tractor' ? 'No tractors available nearby' : 'No drivers available nearby'}</Text>
+      <Text style={styles.cardText}>{result?.total ? 'Matches are not free for the full job time.' : 'Try another time or change your search.'}</Text>
       {tractorMode === 'with_tractor' && <Pressable style={styles.secondaryButton} onPress={() => { setTractorMode('driver_only'); void findDrivers('driver_only'); }} disabled={loading} accessibilityRole="button">
         <Text style={styles.secondaryButtonText}>Try driver only</Text><Ionicons name="chevron-forward" size={18} color={colors.primary} />
       </Pressable>}

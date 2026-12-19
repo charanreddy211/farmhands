@@ -6,6 +6,9 @@ export class RequestEntity {
   @Column({ type: 'varchar', length: 20, default: 'labour' })
   serviceType!: 'labour' | 'tractor';
 
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  tractorServiceMode!: 'tractor_driver' | 'driver_only' | null;
+
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 

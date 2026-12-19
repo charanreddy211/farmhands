@@ -148,6 +148,46 @@ export default function BookingsScreen({
     return () => clearInterval(refreshInterval);
   }, [loadBookings]);
 
+  useEffect(() => {
+    if (!selectedItem || selectedItem.type !== 'booking' || !selectedItem.booking || !detail) return undefined;
+    let active = true;
+    let refreshing = false;
+    const refreshSelectedBooking = async () => {
+      if (!active || refreshing) return;
+      refreshing = true;
+      try {
+        const latest = await fetchBookingDetails(selectedItem.request.id, selectedItem.booking!.workerId, farmerId);
+        if (!active) return;
+        setDetail(latest);
+        setSelectedItem((current) => current?.booking
+          ? {
+            ...current,
+            booking: {
+              ...current.booking,
+              status: latest.booking.status,
+              tractorProgress: latest.booking.tractorProgress,
+            },
+          }
+          : current);
+        if (latest.booking.status === 'completed') {
+          const latestReview = await fetchBookingWorkerReview(latest.request.id, latest.booking.workerId, farmerId);
+          if (active) setWorkerReview(latestReview);
+        }
+      } catch {
+        // Keep the current booking visible if a background refresh is briefly unavailable.
+      } finally {
+        refreshing = false;
+      }
+    };
+    const interval = setInterval(() => {
+      if (AppState.currentState === 'active') void refreshSelectedBooking();
+    }, 10000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [detail?.booking.requestId, farmerId, selectedItem?.booking?.workerId, selectedItem?.request.id, selectedItem?.type]);
+
   async function openItem(item: BookingListItem) {
     setSelectedItem(item);
     setDetail(null);

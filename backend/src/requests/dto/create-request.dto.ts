@@ -5,6 +5,10 @@ export class CreateRequestDto {
   @IsIn(['labour', 'tractor'])
   serviceType?: 'labour' | 'tractor';
 
+  @IsOptional()
+  @IsIn(['tractor_driver', 'driver_only'])
+  tractorServiceMode?: 'tractor_driver' | 'driver_only';
+
   @IsString()
   @IsNotEmpty()
   @MaxLength(160)
