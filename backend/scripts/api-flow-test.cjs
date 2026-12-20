@@ -5,8 +5,13 @@ const { Client } = require('pg');
 
 const apiBase = (process.env.FARMHANDS_API_URL || 'http://localhost:3000/api').replace(/\/$/, '');
 const runId = `${Date.now()}${Math.floor(Math.random() * 1000)}`.slice(-12);
-const farmerPhone = `+1555${runId}01`;
-const workerPhone = `+1555${runId}02`;
+const phoneSeed = BigInt(runId.slice(-9));
+function testPhone(offset) {
+  const suffix = String(phoneSeed + BigInt(offset)).padStart(9, '0').slice(-9);
+  return `9${suffix}`;
+}
+const farmerPhone = testPhone(1);
+const workerPhone = testPhone(2);
 const userIds = [];
 const requestIds = [];
 const uploadPaths = [];
@@ -16,6 +21,10 @@ function farmDate(offset = 0) {
   const date = new Date(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()));
   date.setUTCDate(date.getUTCDate() + offset);
   return date.toISOString().slice(0, 10);
+}
+
+function farmDateFrom(date) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(date);
 }
 
 function sameDayAvailabilityOpen() {
@@ -39,7 +48,13 @@ async function call(route, { method = 'GET', body, expected } = {}) {
     headers['Content-Type'] = 'application/json';
     payload = JSON.stringify(body);
   }
-  const response = await fetch(`${apiBase}${route}`, { method, headers, body: payload });
+  let response;
+  try {
+    response = await fetch(`${apiBase}${route}`, { method, headers, body: payload });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`${method} ${route}: ${message}`);
+  }
   const text = await response.text();
   let data;
   try {
@@ -74,6 +89,43 @@ async function login(phone, label) {
   return verified.data.user.id;
 }
 
+async function configureTractorDriver(userId, firstName) {
+  const result = await call(`/users/${userId}`, {
+    method: 'PATCH',
+    body: {
+      roles: ['labour'],
+      firstName,
+      lastName: 'Flow',
+      onboardingComplete: true,
+      homeAddress: 'Test tractor base, Akloor',
+      homeLatitude: 17.45,
+      homeLongitude: 78.38,
+      tractorServiceMode: 'tractor_driver',
+      tractorOnline: false,
+      tractorOnlineStartTime: '00:00',
+      tractorOnlineEndTime: '23:59',
+      tractorAvailableDates: [farmDate(), farmDate(1), farmDate(2)],
+      tractorTravelBufferMinutes: 30,
+      tractorInRepair: false,
+      tractorBrand: 'Mahindra',
+      tractorModel: '575 DI',
+      tractorHorsepower: '45 HP',
+      tractorAttachments: ['Plough'],
+      tractorRateType: 'hour',
+      tractorRate: 1200,
+      tractorTravelRadius: 25,
+      tractorLicenceStatus: 'approved',
+      tractorIdStatus: 'approved',
+    },
+  });
+  assert.equal(result.data.tractorServiceMode, 'tractor_driver');
+  const activated = await call(`/users/${userId}`, {
+    method: 'PATCH',
+    body: { tractorOnline: true },
+  });
+  assert.equal(activated.data.tractorOnline, true);
+}
+
 async function cleanup() {
   if (userIds.length || requestIds.length) {
     const client = new Client({
@@ -94,6 +146,7 @@ async function cleanup() {
         await client.query('DELETE FROM "saved_workers" WHERE "farmerId" = ANY($1::uuid[]) OR "workerId" = ANY($1::uuid[])', [userIds]);
         await client.query('DELETE FROM "worker_search_alerts" WHERE "farmerId" = ANY($1::uuid[])', [userIds]);
         await client.query('DELETE FROM "labour_groups" WHERE "leaderId" = ANY($1::uuid[])', [userIds]);
+        await client.query('DELETE FROM "support_tickets" WHERE "requesterId" = ANY($1::uuid[])', [userIds]);
         await client.query('DELETE FROM "users" WHERE "id" = ANY($1::uuid[])', [userIds]);
       }
       await client.query('COMMIT');
@@ -116,7 +169,9 @@ async function cleanup() {
 async function run() {
   const farmerId = await login(farmerPhone, 'farmer');
   const workerId = await login(workerPhone, 'labour');
-  const outsiderId = await login(`+1555${runId}03`, 'outsider');
+  const outsiderId = await login(testPhone(3), 'outsider');
+  const tractorDriverId = await login(testPhone(4), 'tractor driver');
+  const backupTractorDriverId = await login(testPhone(5), 'backup tractor driver');
   await call('/auth/verify-otp', { method: 'POST', body: { otp: 'test-code' }, expected: 400 });
   pass('authentication request validation');
 
@@ -125,6 +180,21 @@ async function run() {
   const worker = await call(`/users/${workerId}`);
   assert.equal(worker.data.id, workerId);
   pass('farmer and labour profile reads');
+
+  const supportTicket = await call('/support/tickets', {
+    method: 'POST',
+    body: { requesterId: farmerId, subject: 'API flow support test', message: 'I need help checking a request status.' },
+  });
+  assert.ok(supportTicket.data.id);
+  assert.equal(supportTicket.data.status, 'open');
+  const supportTickets = await call(`/support/tickets/${farmerId}`);
+  assert.ok(supportTickets.data.some((ticket) => ticket.id === supportTicket.data.id && ticket.subject === 'API flow support test'));
+  await call('/support/tickets', {
+    method: 'POST',
+    body: { requesterId: farmerId, subject: 'x', message: 'short' },
+    expected: 400,
+  });
+  pass('support ticket create, history, and field validation');
 
   await call(`/users/${farmerId}`, {
     method: 'PATCH',
@@ -152,7 +222,7 @@ async function run() {
       firstName: 'API_TEST_WORKER',
       lastName: 'Flow',
       onboardingComplete: true,
-      labourSkills: ['Harvesting', 'Planting'],
+      labourSkills: ['Harvesting crops', 'Seed sowing'],
       labourArea: 'Akloor',
       labourDailyRate: 600,
       labourTravelRadius: 25,
@@ -179,6 +249,10 @@ async function run() {
   await call(`/users/${workerId}`, { method: 'PATCH', body: { labourTravelRadius: 501, }, expected: 400 });
   pass('profile updates and invalid field validation');
 
+  await configureTractorDriver(tractorDriverId, 'API_TEST_TRACTOR');
+  await configureTractorDriver(backupTractorDriverId, 'API_TEST_BACKUP_TRACTOR');
+  pass('tractor driver profile and availability setup');
+
   const group = await call(`/groups/${workerId}`, {
     method: 'PUT',
     body: { name: 'API Test Crew', memberNames: ['Test Member'], availableMemberNames: [], workAsGroup: true },
@@ -191,7 +265,7 @@ async function run() {
     method: 'PUT',
     body: { name: 'API Test Crew', memberNames: ['Test Member'], availableMemberNames: ['Test Member'], workAsGroup: false },
   });
-  assert.equal(soloGroup.data.size, 2);
+  assert.equal(soloGroup.data.size, 1);
   const readyGroup = await call(`/groups/${workerId}`, {
     method: 'PUT',
     body: { name: 'API Test Crew', memberNames: ['Test Member'], availableMemberNames: ['Test Member'], workAsGroup: true },
@@ -267,13 +341,13 @@ async function run() {
   pass('labour group save, read, duplicate/blank roster validation, and farmer access rejection');
 
   const options = await call(`/requests/options?farmerId=${farmerId}`);
-  assert.ok(options.data.workTypes.includes('Harvesting'));
+  assert.ok(options.data.workTypes.includes('Harvesting crops'));
   assert.ok(options.data.farms.some((farm) => farm.id === `test-farm-${runId}`));
   pass('request form options');
 
   const searchAlert = await call('/workers/alerts', {
     method: 'POST',
-    body: { farmerId, from: farmDate(5), to: farmDate(5), skill: 'Harvesting' },
+    body: { farmerId, from: farmDate(5), to: farmDate(5), skill: 'Harvesting crops' },
   });
   assert.equal(searchAlert.data.saved, true);
   await call('/workers/alerts', {
@@ -283,7 +357,7 @@ async function run() {
   });
   pass('worker search alerts and invalid coordinate validation');
 
-  const initialSearch = await call(`/workers?from=${farmDate(1)}&to=${farmDate(1)}&farmerId=${farmerId}`);
+  const initialSearch = await call(`/workers?from=${farmDate(1)}&to=${farmDate(1)}&farmerId=${farmerId}&query=API_TEST_WORKER`);
   const workerInSearch = initialSearch.data.workers.find((item) => item.id === workerId && item.available);
   assert.ok(workerInSearch);
   assert.equal(workerInSearch.groupSize, 1);
@@ -469,6 +543,16 @@ async function run() {
   assert.equal(bookingDetails.data.booking.status, 'confirmed');
   assert.equal(bookingDetails.data.booking.peopleCount, 2);
   assert.equal(bookingDetails.data.worker.phone, workerPhone);
+  const initialMessages = await call(`/requests/bookings/${acceptedRequest.id}/${workerId}/messages?userId=${farmerId}`);
+  assert.ok(Array.isArray(initialMessages.data));
+  const sentMessage = await call(`/requests/bookings/${acceptedRequest.id}/${workerId}/messages`, {
+    method: 'POST',
+    body: { userId: farmerId, message: 'Please call when you reach the farm gate.' },
+  });
+  assert.equal(sentMessage.data.senderId, farmerId);
+  const workerMessages = await call(`/requests/bookings/${acceptedRequest.id}/${workerId}/messages?userId=${workerId}`);
+  assert.ok(workerMessages.data.some((item) => item.id === sentMessage.data.id));
+  pass('booking chat read and send flow');
   await call(`/requests/bookings/${acceptedRequest.id}/${workerId}?userId=${outsiderId}`, { expected: 403 });
   await call(`/requests/bookings/${acceptedRequest.id}/${workerId}/cancel`, {
     method: 'POST',
@@ -563,7 +647,7 @@ async function run() {
   try {
     await db.query('UPDATE "labour_requests" SET "startDate"=$2::date, "endDate"=$2::date WHERE "id"=$1::uuid', [
       reviewRequest.id,
-      farmDate(-1),
+      farmDate(-2),
     ]);
   } finally {
     await db.end();
@@ -612,9 +696,109 @@ async function run() {
   });
   const savedAfterReview = await call(`/workers/${farmerId}/saved`);
   assert.ok(savedAfterReview.data.some((item) => item.id === workerId));
+  const canRateFarmer = await call(`/workers/farmer-reviews/booking/${reviewRequest.id}/${workerId}?workerId=${workerId}`);
+  assert.equal(canRateFarmer.data.canRate, true);
+  await call('/workers/farmer-reviews', {
+    method: 'POST',
+    body: {
+      requestId: reviewRequest.id,
+      workerId,
+      farmerId,
+      rating: 5,
+      comment: 'API flow test farmer rating',
+      paymentStatus: 'paid',
+      tags: ['clear_instructions', 'good_farm'],
+    },
+  });
+  const farmerRatingSummary = await call(`/workers/farmer-reviews/${farmerId}/summary`);
+  assert.ok(farmerRatingSummary.data.reviews.some((item) => item.comment === 'API flow test farmer rating'));
+  pass('labour rating farmer and farmer rating summary');
   const pastBookings = await call(`/requests/bookings/${farmerId}?role=farmer&bucket=past`);
   assert.ok(pastBookings.data.some((item) => item.request.id === reviewRequest.id && item.booking.status === 'completed'));
   pass('completed booking, review submission, duplicate review rejection, save worker, and past booking');
+
+  const tractorStartAt = new Date(Date.now() + 5 * 60 * 1000);
+  const tractorEndAt = new Date(tractorStartAt.getTime() + 60 * 60 * 1000);
+  const tractorRequest = await call('/requests', {
+    method: 'POST',
+    body: {
+      serviceType: 'tractor',
+      tractorServiceMode: 'tractor_driver',
+      title: 'API Test tractor booking',
+      workType: 'Ploughing',
+      crop: 'Paddy',
+      farmLocationId: `test-farm-${runId}`,
+      area: 'Akloor',
+      startDate: farmDateFrom(tractorStartAt),
+      endDate: farmDateFrom(tractorEndAt),
+      startAt: tractorStartAt.toISOString(),
+      durationHours: 1,
+      peopleNeeded: 1,
+      payPerDay: 1200,
+      farmerId,
+      workerIds: [tractorDriverId],
+    },
+  });
+  requestIds.push(tractorRequest.data.id);
+  const tractorRecipient = await call(`/requests/worker/${tractorDriverId}?bucket=new`);
+  assert.ok(tractorRecipient.data.some((item) => item.request.id === tractorRequest.data.id));
+  await call(`/requests/${tractorRequest.data.id}/respond`, {
+    method: 'POST',
+    body: { workerId: tractorDriverId, status: 'accepted' },
+  });
+  const tractorLocation = await call(`/users/${tractorDriverId}/tractor-location`, {
+    method: 'POST',
+    body: { latitude: 17.451, longitude: 78.381 },
+  });
+  assert.equal(tractorLocation.data.updated, true);
+  const tractorAcceptedDetails = await call(`/requests/bookings/${tractorRequest.data.id}/${tractorDriverId}?userId=${farmerId}`);
+  assert.equal(tractorAcceptedDetails.data.booking.tractorProgress, 'accepted');
+  await call(`/requests/bookings/${tractorRequest.data.id}/${tractorDriverId}/progress`, {
+    method: 'POST',
+    body: { userId: tractorDriverId, progress: 'on_the_way' },
+  });
+  const tractorOnTheWay = await call(`/requests/bookings/${tractorRequest.data.id}/${tractorDriverId}?userId=${farmerId}`);
+  assert.equal(tractorOnTheWay.data.booking.tractorProgress, 'on_the_way');
+  assert.equal(tractorOnTheWay.data.tractorLiveLocation.trackingActive, true);
+  assert.equal(tractorOnTheWay.data.tractorLiveLocation.driverLocation.latitude, 17.451);
+  for (const progress of ['arrived', 'working', 'done']) {
+    await call(`/requests/bookings/${tractorRequest.data.id}/${tractorDriverId}/progress`, {
+      method: 'POST',
+      body: { userId: tractorDriverId, progress },
+    });
+  }
+  const completedTractor = await call(`/requests/bookings/${tractorRequest.data.id}/${tractorDriverId}?userId=${farmerId}`);
+  assert.equal(completedTractor.data.booking.status, 'completed');
+  assert.equal(completedTractor.data.booking.tractorProgress, 'done');
+
+  const declinedTractorRequest = await call('/requests', {
+    method: 'POST',
+    body: {
+      serviceType: 'tractor',
+      tractorServiceMode: 'tractor_driver',
+      title: 'API Test declined tractor booking',
+      workType: 'Ploughing',
+      crop: 'Paddy',
+      farmLocationId: `test-farm-${runId}`,
+      area: 'Akloor',
+      startDate: farmDate(1),
+      endDate: farmDate(1),
+      startAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+      durationHours: 1,
+      peopleNeeded: 1,
+      payPerDay: 1200,
+      farmerId,
+      workerIds: [backupTractorDriverId],
+    },
+  });
+  requestIds.push(declinedTractorRequest.data.id);
+  await call(`/requests/${declinedTractorRequest.data.id}/respond`, {
+    method: 'POST',
+    body: { workerId: backupTractorDriverId, status: 'declined', declineReason: 'too_far' },
+  });
+  const declinedTractorPast = await call(`/requests/worker/${backupTractorDriverId}?bucket=past`);
+  assert.ok(declinedTractorPast.data.some((item) => item.request.id === declinedTractorRequest.data.id && item.responseStatus === 'declined'));
+  pass('tractor accept, decline, progress milestones, live location, and completed booking');
 
   await call(`/requests/bookings/${acceptedRequest.id}/${workerId}?userId=${farmerId}`);
   await call(`/requests/${requestIds[0]}/repeat`, {

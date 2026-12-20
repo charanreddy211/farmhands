@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Text from './AppText';
+import AppTextInput from './AppTextInput';
 import { fetchBookingMessages, sendBookingMessage, type BookingMessage } from '../api/requests';
-import { colors } from '../theme';
+import { colors, radii, shadows } from '../theme';
+import { MotionPressable } from './ui';
+
+const Pressable = MotionPressable;
 
 type Props = {
   requestId: string;
@@ -70,24 +74,29 @@ export default function BookingChat({ requestId, workerId, userId, otherName, di
         : <View style={styles.messageList}>{messages.slice(-5).map((item) => <View key={item.id} style={[styles.message, item.senderId === userId && styles.myMessage]}>
           <Text style={styles.messageText}>{item.message}</Text><Text style={styles.time}>{item.senderId === userId ? 'You' : item.senderName} · {timeLabel(item.createdAt)}</Text>
         </View>)}</View>}
-    <View style={styles.quickRow}>{QUICK_MESSAGES.map((message) => <Pressable key={message} style={styles.quickChip} onPress={() => { void send(message); }} disabled={sending || disabled} accessibilityRole="button"><Text style={styles.quickText}>{message}</Text></Pressable>)}</View>
+    <View style={styles.quickRow}>{QUICK_MESSAGES.map((message) => <Pressable key={message} style={({ pressed }) => [styles.quickChip, (sending || disabled) && styles.disabled, pressed && !(sending || disabled) && styles.pressed]} onPress={() => setDraft(message)} disabled={sending || disabled} accessibilityRole="button" accessibilityLabel={`Use quick message: ${message}`}><Text style={styles.quickText}>{message}</Text></Pressable>)}</View>
     <View style={styles.composeRow}>
-      <TextInput value={draft} onChangeText={setDraft} placeholder="Write a message" placeholderTextColor={colors.muted} style={styles.input} maxLength={500} editable={!disabled && !sending} accessibilityLabel="Write a booking message" />
-      <Pressable style={[styles.sendButton, (!draft.trim() || sending || disabled) && styles.disabled]} onPress={() => { void send(); }} disabled={!draft.trim() || sending || disabled} accessibilityRole="button" accessibilityLabel="Send message"><Ionicons name="send" size={18} color="#FFFFFF" /></Pressable>
+      <AppTextInput value={draft} onChangeText={setDraft} placeholder="Write a message" placeholderTextColor={colors.muted} style={styles.input} maxLength={500} editable={!disabled && !sending} accessibilityLabel="Write a booking message" />
+      <Pressable style={({ pressed }) => [styles.sendButton, (!draft.trim() || sending || disabled) && styles.disabled, pressed && Boolean(draft.trim()) && !sending && !disabled && styles.pressed]} onPress={() => { void send(); }} disabled={!draft.trim() || sending || disabled} accessibilityRole="button" accessibilityLabel="Send message"><Ionicons name="send" size={18} color="#FFFFFF" /></Pressable>
     </View>
-    {!!error && <Text style={styles.error}>{error}</Text>}
+    {!!error && <View style={styles.errorRow}>
+      <Text style={styles.error} accessibilityRole="alert">{error}</Text>
+      <Pressable style={({ pressed }) => [styles.retryButton, pressed && styles.pressed]} onPress={() => { void loadMessages(); }} disabled={loading || sending} accessibilityRole="button">
+        <Text style={styles.retryText}>Retry</Text>
+      </Pressable>
+    </View>}
   </View>;
 }
 
 const styles = StyleSheet.create({
-  card: { marginTop: 16, padding: 16, borderRadius: 22, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  card: { marginTop: 16, padding: 16, borderRadius: radii.xl, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
   headingRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   icon: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primarySoft },
   headingCopy: { flex: 1 },
   heading: { color: colors.text, fontSize: 16, fontWeight: '800' },
   hint: { color: colors.muted, fontSize: 12, lineHeight: 17 },
   loading: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 14 },
-  empty: { color: colors.muted, fontSize: 13, lineHeight: 19, paddingVertical: 14 },
+  empty: { color: colors.muted, fontSize: 13, lineHeight: 19, paddingVertical: 14, paddingHorizontal: 12, borderRadius: radii.md, backgroundColor: colors.surfaceMuted },
   messageList: { gap: 8, paddingVertical: 14 },
   message: { alignSelf: 'flex-start', maxWidth: '88%', padding: 10, borderRadius: 14, backgroundColor: colors.surfaceMuted },
   myMessage: { alignSelf: 'flex-end', backgroundColor: colors.primarySoft },
@@ -97,8 +106,12 @@ const styles = StyleSheet.create({
   quickChip: { borderRadius: 14, paddingHorizontal: 9, paddingVertical: 7, backgroundColor: colors.surfaceMuted },
   quickText: { color: colors.primary, fontSize: 11, fontWeight: '700' },
   composeRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  input: { flex: 1, minHeight: 44, borderWidth: 1, borderColor: colors.border, borderRadius: 18, paddingHorizontal: 13, color: colors.text, fontSize: 14, backgroundColor: '#FFFFFF' },
-  sendButton: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primary },
+  input: { flex: 1, minHeight: 44, borderWidth: 1, borderColor: colors.border, borderRadius: radii.lg, paddingHorizontal: 13, color: colors.text, fontSize: 14, backgroundColor: colors.surface },
+  sendButton: { width: 44, height: 44, borderRadius: radii.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primary },
   disabled: { opacity: 0.5 },
-  error: { color: colors.danger, fontSize: 12, lineHeight: 17, marginTop: 8 },
+  errorRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8 },
+  error: { flex: 1, color: colors.danger, fontSize: 12, lineHeight: 17 },
+  retryButton: { minHeight: 34, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, borderRadius: 17, backgroundColor: colors.dangerSoft },
+  retryText: { color: colors.danger, fontSize: 12, fontWeight: '800' },
+  pressed: { transform: [{ scale: 0.98 }] },
 });

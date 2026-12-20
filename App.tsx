@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Image, Platform, Pressable, SafeAreaView, ScrollView, StyleSheet, TextInput as NativeTextInput, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, AppState, BackHandler, Image, Platform, SafeAreaView, ScrollView, StyleSheet, TextInput as NativeTextInput, View, useWindowDimensions } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import Constants from 'expo-constants';
 import * as Device from 'expo-device';
@@ -39,9 +39,13 @@ import Text from './components/AppText';
 import AppTextInput from './components/AppTextInput';
 import { fetchProfile, FarmLocation, updateProfile, updateTractorLocation, UserProfile } from './api/profile';
 import { API_URL } from './api/requests';
-import { fetchFarmerAlerts, type FarmerAlert } from './api/workers';
+import { fetchWithTimeout } from './api/http';
+import { fetchFarmerAlerts, type FarmerAlert, type WorkerProfile } from './api/workers';
 import { registerExpoPushToken, unregisterExpoPushToken } from './api/push-notifications';
-import { colors, screenBackgroundGradient } from './theme';
+import { colors, radii, screenBackgroundGradient, shadows, spacing } from './theme';
+import { MotionPressable } from './components/ui';
+
+const Pressable = MotionPressable;
 
 type NetworkTab = 'find' | 'bookings' | 'alerts' | 'workers' | 'reviews';
 type StoredSession = { userId: string; phone: string; expiresAt: number };
@@ -58,6 +62,21 @@ function generateDevelopmentOtp(): string {
 const SESSION_STORAGE_KEY = 'farmhands.session';
 const FARMER_ALERTS_SEEN_KEY = 'farmhands.alerts.seenAt';
 const SESSION_DURATION_MS = 30 * 24 * 60 * 60 * 1000;
+const AUTH_REQUEST_TIMEOUT_MS = 15000;
+const NOTIFICATION_PREFERENCE_PREFIX = 'farmhands.notification-preferences.';
+
+function authConnectionError(error: unknown, action: 'send' | 'verify'): string {
+  const message = error instanceof Error ? `${error.name} ${error.message}` : String(error);
+  if (/abort|timeout|timed out/i.test(message)) {
+    return 'The server took too long to respond. Start the backend and Docker database, then try again.';
+  }
+  if (/failed to fetch|network request failed|network error|connection refused|load failed/i.test(message)) {
+    return 'Cannot connect to Farmhands. Start the backend and Docker database, then try again.';
+  }
+  return action === 'send'
+    ? 'Could not send the code. Check the backend and try again.'
+    : 'Could not verify your number. Check the backend and try again.';
+}
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -89,6 +108,7 @@ export default function App() {
   const [farmerAlertReadError, setFarmerAlertReadError] = useState('');
   const [farmerAlertSeenAt, setFarmerAlertSeenAt] = useState<{ userId: string; timestamp: number } | null>(null);
   const [initialWorkerDates, setInitialWorkerDates] = useState<{ from: string; to: string } | null>(null);
+  const [initialWorkerToRequest, setInitialWorkerToRequest] = useState<WorkerProfile | null>(null);
   const [initialBookingBucket, setInitialBookingBucket] = useState<'upcoming' | 'pending' | 'past'>('upcoming');
   const [ratingTarget, setRatingTarget] = useState<{ requestId: string; workerId: string } | null>(null);
   const [phone, setPhone] = useState('');
@@ -116,6 +136,7 @@ export default function App() {
   const [supportScreen, setSupportScreen] = useState<'help' | 'report' | null>(null);
   const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
   const [tractorFlowOpen, setTractorFlowOpen] = useState(false);
+  const [initialTractorWorkerId, setInitialTractorWorkerId] = useState<string | null>(null);
   const [reportTarget, setReportTarget] = useState<ReportTarget>({ userId: null, name: 'Farmhands support', role: 'farmer' });
   const [pendingPushData, setPendingPushData] = useState<Record<string, unknown> | null>(null);
   const [authError, setAuthError] = useState('');
@@ -194,6 +215,12 @@ export default function App() {
     setNetworkTab(nextTab);
   }
 
+  function startSavedWorkerRequest(worker: WorkerProfile) {
+    setInitialWorkerToRequest(worker);
+    setProfileOpen(false);
+    resetNetworkTab('find');
+  }
+
   function openTractorRequests() {
     setTractorDriverInitialScreen('home');
     setTractorBookingsOpen(false);
@@ -250,14 +277,44 @@ export default function App() {
 
   function openReport(target: ReportTarget) {
     setReportTarget(target);
-    setProfileOpen(false);
     setSupportScreen('report');
   }
 
   function closeSupport() {
     setSupportScreen(null);
-    setProfileOpen(false);
   }
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') return undefined;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (supportScreen) {
+        closeSupport();
+        return true;
+      }
+      if (accountSettingsOpen) {
+        setAccountSettingsOpen(false);
+        return true;
+      }
+      if (tractorFlowOpen) {
+        setTractorFlowOpen(false);
+        return true;
+      }
+      if (ratingTarget) {
+        setRatingTarget(null);
+        return true;
+      }
+      if (profileOpen) {
+        setProfileOpen(false);
+        return true;
+      }
+      if (networkTab !== 'find') {
+        goBackNetworkTab();
+        return true;
+      }
+      return false;
+    });
+    return () => subscription.remove();
+  }, [accountSettingsOpen, networkTab, profileOpen, ratingTarget, supportScreen, tractorFlowOpen]);
 
   const routePushNotification = useCallback((rawData: Record<string, unknown>) => {
     const type = typeof rawData.type === 'string' ? rawData.type : '';
@@ -409,6 +466,15 @@ export default function App() {
     let active = true;
     let token: string | null = null;
     const registration = (async () => {
+      const savedPreferences = await AsyncStorage.getItem(`${NOTIFICATION_PREFERENCE_PREFIX}${userId}`);
+      if (savedPreferences) {
+        try {
+          const preferences = JSON.parse(savedPreferences) as { requestNotifications?: boolean; availabilityNotifications?: boolean };
+          if (preferences.requestNotifications === false && preferences.availabilityNotifications === false) return;
+        } catch {
+          // Ignore corrupt local preferences and continue registering normally.
+        }
+      }
       if (Platform.OS === 'android') {
         await Notifications.setNotificationChannelAsync('default', {
           name: 'Default',
@@ -545,8 +611,8 @@ export default function App() {
     setAuthError('');
     setAuthLoading(true);
     try {
-      const response = await fetch(`${API_URL}/auth/request-otp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: normalizedPhone }) });
-      if (!response.ok) throw new Error('Unable to send OTP');
+      const response = await fetchWithTimeout(`${API_URL}/auth/request-otp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: normalizedPhone }) }, AUTH_REQUEST_TIMEOUT_MS);
+      if (!response.ok) throw new Error(`OTP request failed with status ${response.status}`);
       setOtpRequested(true);
       if (__DEV__) {
         // Development has no SMS provider yet. Keep this branch compile-time
@@ -556,8 +622,8 @@ export default function App() {
       } else {
         setOtp('');
       }
-    } catch {
-      setAuthError('Could not reach the server. Start the backend and try again.');
+    } catch (error: unknown) {
+      setAuthError(authConnectionError(error, 'send'));
     } finally {
       setAuthLoading(false);
     }
@@ -572,8 +638,8 @@ export default function App() {
     setAuthLoading(true);
     try {
       const normalizedPhone = normalizePhoneInput(phone);
-      const response = await fetch(`${API_URL}/auth/verify-otp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: normalizedPhone, otp: otp.trim() }) });
-      if (!response.ok) throw new Error('Unable to verify OTP');
+      const response = await fetchWithTimeout(`${API_URL}/auth/verify-otp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: normalizedPhone, otp: otp.trim() }) }, AUTH_REQUEST_TIMEOUT_MS);
+      if (!response.ok) throw new Error(`OTP verification failed with status ${response.status}`);
       const result = await response.json() as { user?: { id?: string; phone?: string } };
       if (!result.user?.id) throw new Error('The server did not return a user profile.');
       const verifiedPhone = result.user.phone ?? phone.trim();
@@ -586,8 +652,8 @@ export default function App() {
       setProfileLoading(true);
       setUserId(result.user.id);
       setUserPhone(verifiedPhone);
-    } catch {
-      setAuthError('Could not verify your number or save your sign-in. Check the server and try again.');
+    } catch (error: unknown) {
+      setAuthError(authConnectionError(error, 'verify'));
     } finally {
       setAuthLoading(false);
     }
@@ -615,6 +681,7 @@ export default function App() {
     setProfileOpen(false);
     resetNetworkTab('find');
     setInitialWorkerDates(null);
+    setInitialWorkerToRequest(null);
     setLabourRequestsOpen(false);
     setLabourBookingsOpen(false);
     setTractorBookingsOpen(false);
@@ -644,7 +711,7 @@ export default function App() {
         statusLabel="Farmhands is getting things ready"
       /> : !userPhone ? <ScrollView style={authStyles.authScroll} contentContainerStyle={authStyles.authScreen} keyboardShouldPersistTaps="handled">
         <View style={authStyles.authHeader}><BrandLogo /></View>
-                <LinearGradient colors={['#123A92', '#2563EB']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={authStyles.authCopy}>
+                <LinearGradient colors={[colors.primaryDark, colors.primary]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={authStyles.authCopy}>
           <View style={authStyles.heroArt} pointerEvents="none"><Icon name="sunny" size={17} color="#FDE68A" /><Icon name="leaf" size={32} color="#D1FAE5" /></View>
                     <View style={authStyles.authEyebrow}><Icon name="leaf-outline" size={17} color="#D1FAE5" /><Text style={authStyles.authEyebrowText}>FARMHANDS  ·  SIGN IN</Text></View>
           <Text style={authStyles.authHeading}>{otpRequested ? <>Enter the <Text style={authStyles.authAccent}>code</Text></> : <>Enter your <Text style={authStyles.authAccent}>mobile number</Text></>}</Text>
@@ -656,18 +723,18 @@ export default function App() {
           <Text style={authStyles.formLabel}>{otpRequested ? 'VERIFICATION CODE' : 'MOBILE NUMBER'}</Text>
                     {!otpRequested ? <View style={authStyles.phoneInputRow}>
             <Text style={authStyles.countryCode}>+91</Text>
-            <AppTextInput style={authStyles.phoneInput} value={phone} onChangeText={(value) => setPhone(normalizePhoneInput(value))} keyboardType="number-pad" maxLength={10} placeholder="10-digit mobile number" placeholderTextColor="#64748B" accessibilityLabel="10-digit mobile number" />
+            <AppTextInput style={authStyles.phoneInput} value={phone} onChangeText={(value) => { setPhone(normalizePhoneInput(value)); setAuthError(''); }} keyboardType="number-pad" maxLength={10} placeholder="10-digit mobile number" placeholderTextColor="#64748B" accessibilityLabel="10-digit mobile number" />
           </View> : <>
-            <View style={authStyles.otpRow}>{Array.from({ length: 6 }, (_, index) => <AppTextInput key={index} ref={(ref) => { otpRefs.current[index] = ref; }} style={[authStyles.otpCell, !!otp[index] && authStyles.otpCellFilled, !!authError && authStyles.otpCellError]} value={otp[index] ?? ''} onChangeText={(value) => { const digit = value.replace(/\D/g, '').slice(-1); const nextOtp = otp.split(''); nextOtp[index] = digit; setOtp(nextOtp.join('').slice(0, 6)); if (digit && index < 5) otpRefs.current[index + 1]?.focus(); }} onKeyPress={({ nativeEvent }) => { if (nativeEvent.key === 'Backspace' && !otp[index] && index > 0) otpRefs.current[index - 1]?.focus(); }} keyboardType="number-pad" maxLength={1} autoFocus={index === 0} accessibilityLabel={`Code digit ${index + 1}`} />)}</View>
-            {!!authError && <Text style={authStyles.authError} accessibilityRole="alert">{authError}</Text>}
+            <View style={authStyles.otpRow}>{Array.from({ length: 6 }, (_, index) => <AppTextInput key={index} ref={(ref) => { otpRefs.current[index] = ref; }} style={[authStyles.otpCell, !!otp[index] && authStyles.otpCellFilled, !!authError && authStyles.otpCellError]} value={otp[index] ?? ''} onChangeText={(value) => { const digit = value.replace(/\D/g, '').slice(-1); const nextOtp = otp.split(''); nextOtp[index] = digit; setOtp(nextOtp.join('').slice(0, 6)); setAuthError(''); if (digit && index < 5) otpRefs.current[index + 1]?.focus(); }} onKeyPress={({ nativeEvent }) => { if (nativeEvent.key === 'Backspace' && !otp[index] && index > 0) otpRefs.current[index - 1]?.focus(); }} keyboardType="number-pad" maxLength={1} autoFocus={index === 0} accessibilityLabel={`Code digit ${index + 1}`} />)}</View>
             <Pressable style={authStyles.resendRow} onPress={requestOtp} accessibilityRole="button"><Text style={authStyles.authLink}>Resend code</Text></Pressable>
           </>}
         </View>
+        {!!authError && <Text style={authStyles.authError} accessibilityRole="alert">{authError}</Text>}
         <Text style={authStyles.privacy}><Icon name="information-circle-outline" size={17} color="#64748B" /> {otpRequested ? 'Development sign-in accepts any six-digit code.' : 'Find farm workers and drivers in one place. SMS verification is not enabled yet.'}</Text>
         <View style={authStyles.authFooter}>
           <Pressable style={[authStyles.publishButton, authLoading && authStyles.disabled]} onPress={otpRequested ? verifyOtp : requestOtp} disabled={authLoading} accessibilityRole="button">
             {authLoading && <ActivityIndicator color="#FFFFFF" />}
-            <Text style={authStyles.publishText}>{authLoading ? 'Please wait…' : otpRequested ? 'Verify' : 'Continue'}</Text>
+            <Text style={authStyles.publishText}>{authLoading ? 'Please wait…' : authError ? 'Try again' : otpRequested ? 'Verify' : 'Continue'}</Text>
           </Pressable>
         </View>
       </ScrollView> : profileLoading ? <FullScreenLoader
@@ -683,11 +750,12 @@ export default function App() {
         onProfileChange={(nextProfile) => { setProfile(nextProfile); setReturningToWorkSelection(false); }}
         initialStep={returningToWorkSelection ? 'role' : undefined}
         onBack={() => { void signOut(); }}
-      /> : accountSettingsOpen && userId ? <AccountSettingsScreen userId={userId} onBack={() => setAccountSettingsOpen(false)} onDeleted={signOut}             /> : profile?.roles.includes('labour') && profile.tractorServiceMode ? supportScreen === 'help' ? <HelpSupportScreen onBack={closeSupport} /> : supportScreen === 'report' && userId ? <ReportBlockScreen reporterId={userId} target={reportTarget} onBack={closeSupport} /> : tractorBookingsOpen && userId ? <LabourRequestsScreen
+      /> : accountSettingsOpen && userId ? <AccountSettingsScreen userId={userId} onBack={() => setAccountSettingsOpen(false)} onDeleted={signOut}             /> : profile?.roles.includes('labour') && profile.tractorServiceMode ? supportScreen === 'help' && userId ? <HelpSupportScreen userId={userId} onBack={closeSupport} /> : supportScreen === 'report' && userId ? <ReportBlockScreen reporterId={userId} target={reportTarget} onBack={closeSupport} /> : tractorBookingsOpen && userId ? <LabourRequestsScreen
         key={`tractor-bookings-${userId}`}
         workerId={userId}
         initialRequestId={tractorBookingFocusId ?? undefined}
         bookingsMode
+        tractorMode
         showBookingTabs
         onBackToHome={closeTractorList}
         onOpenBookings={openTractorBookings}
@@ -697,6 +765,7 @@ export default function App() {
       /> : labourRequestsOpen && userId ? <LabourRequestsScreen
         key={`tractor-requests-${userId}`}
         workerId={userId}
+        tractorMode
         showBookingTabs
         onBackToHome={closeTractorList}
         onOpenBookings={openTractorBookings}
@@ -712,10 +781,11 @@ export default function App() {
         onOpenRequests={openTractorRequests}
         onOpenHelpSupport={() => setSupportScreen('help')}
         onSignOut={() => { void signOut(); }}
-      /> : profile?.roles.includes('labour') && userId ? supportScreen === 'help' ? <HelpSupportScreen onBack={closeSupport} /> : supportScreen === 'report' ? <ReportBlockScreen reporterId={userId} target={reportTarget} onBack={closeSupport} /> : labourGroupOpen ? <MakeGroupScreen
+      /> : profile?.roles.includes('labour') && userId ? supportScreen === 'help' ? <HelpSupportScreen userId={userId} onBack={closeSupport} /> : supportScreen === 'report' ? <ReportBlockScreen reporterId={userId} target={reportTarget} onBack={closeSupport} /> : labourGroupOpen ? <MakeGroupScreen
         key={`group-${userId}`}
         leaderId={userId}
         leaderName={`${profile.firstName} ${profile.lastName}`.trim()}
+        leaderArea={profile.labourArea || profile.homeAddress}
         onBack={() => setLabourGroupOpen(false)}
       /> : labourReviewsOpen ? <ReviewsScreen
         userId={userId}
@@ -775,15 +845,16 @@ export default function App() {
           </Pressable>
         </View>}
 
-        {supportScreen === 'help' && <HelpSupportScreen onBack={closeSupport} />}
+        {supportScreen === 'help' && userId && <HelpSupportScreen userId={userId} onBack={closeSupport} />}
         {supportScreen === 'report' && userId && <ReportBlockScreen reporterId={userId} target={reportTarget} onBack={closeSupport} />}
         {supportScreen === null && accountSettingsOpen && userId && <AccountSettingsScreen userId={userId} onBack={() => setAccountSettingsOpen(false)} onDeleted={signOut} />}
         {supportScreen === null && tractorFlowOpen && userId ? <TractorJobFlowScreen
           farmerId={userId}
           farms={profile?.farms ?? []}
           homeLocation={{ address: profile?.homeAddress ?? '', latitude: profile?.homeLatitude ?? null, longitude: profile?.homeLongitude ?? null }}
-          onBack={() => setTractorFlowOpen(false)}
-          onOpenBookings={() => { setTractorFlowOpen(false); setInitialBookingBucket('pending'); resetNetworkTab('bookings'); }}
+          initialWorkerId={initialTractorWorkerId}
+          onBack={() => { setInitialTractorWorkerId(null); setTractorFlowOpen(false); }}
+          onOpenBookings={() => { setInitialTractorWorkerId(null); setTractorFlowOpen(false); setInitialBookingBucket('pending'); resetNetworkTab('bookings'); }}
         /> : supportScreen === null && ratingTarget && userId ? <RateWorkerFlowScreen
           requestId={ratingTarget.requestId}
           workerId={ratingTarget.workerId}
@@ -812,7 +883,7 @@ export default function App() {
           onOpenHelpSupport={() => setSupportScreen('help')}
           onOpenReportSupport={() => openReport({ userId: null, name: 'Farmhands support', role: 'farmer' })}
           onOpenAccountSettings={() => setAccountSettingsOpen(true)}
-        /> : <>
+        /> : supportScreen === null && !accountSettingsOpen ? <>
           {networkTab === 'find' && <FindWorkersScreen
             farmerId={userId ?? ''}
             farms={profile?.farms ?? []}
@@ -830,9 +901,14 @@ export default function App() {
               navigateNetworkTab('bookings');
             }}
             onOpenAlerts={() => navigateNetworkTab('alerts')}
-            onOpenTractorFlow={() => setTractorFlowOpen(true)}
+            onOpenTractorFlow={(initialWorkerId) => {
+              setInitialTractorWorkerId(initialWorkerId ?? null);
+              setTractorFlowOpen(true);
+            }}
             latestAlert={latestFarmerAlert}
             initialSearchDates={initialWorkerDates}
+            initialWorkerToRequest={initialWorkerToRequest}
+            onInitialWorkerRequestConsumed={() => setInitialWorkerToRequest(null)}
           />}
           {networkTab === 'bookings' && userId && <BookingsScreen
             farmerId={userId}
@@ -845,7 +921,7 @@ export default function App() {
             onOpenProfile={openFarmerProfile}
             onReportUser={(target) => openReport(target)}
           />}
-          {networkTab === 'alerts' && userId && farmerAlertSeenAt?.userId === userId && <AlertsScreen
+          {networkTab === 'alerts' && userId && <AlertsScreen
             farmerId={userId}
             onAlertsViewed={markFarmerAlertsSeen}
             onBack={() => goBackNetworkTab()}
@@ -870,120 +946,121 @@ export default function App() {
           {networkTab === 'workers' && userId && <MyWorkersScreen
             farmerId={userId}
             onBack={() => goBackNetworkTab()}
+            onStartRequest={startSavedWorkerRequest}
           />}
           {networkTab === 'reviews' && userId && <ReviewsScreen
             userId={userId}
             role="farmer"
             onBack={() => goBackNetworkTab()}
           />}
-        </>}
+        </> : null}
       </View>}
     </SafeAreaView>
   );
 }
 
 const authStyles = StyleSheet.create({
-  authEyebrow: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 7, backgroundColor: 'rgba(255,255,255,0.14)', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 7, marginBottom: 40 },
+  authEyebrow: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 7, backgroundColor: 'rgba(255,255,255,0.14)', borderRadius: radii.pill, paddingHorizontal: 12, paddingVertical: 7, marginBottom: 40 },
   heroArt: { position: 'absolute', top: 20, right: 20, width: 64, height: 64, borderRadius: 32, backgroundColor: 'rgba(255,255,255,0.14)', flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
-    authEyebrowText: { color: '#E0F2FE', fontSize: 11, fontWeight: '800', letterSpacing: 1.1 },
-  formLabel: { color: '#475569', fontSize: 11, fontWeight: '800', letterSpacing: 0.7, marginBottom: 10 },
+  authEyebrowText: { color: '#E0F2FE', fontSize: 11, fontWeight: '800', letterSpacing: 1.1 },
+  formLabel: { color: colors.muted, fontSize: 11, fontWeight: '800', letterSpacing: 0.7, marginBottom: 10 },
   authScroll: { flex: 1, backgroundColor: 'transparent' },
   restoringSession: { flex: 1, backgroundColor: 'transparent', alignItems: 'center', justifyContent: 'center', gap: 10 },
-  restoringText: { color: '#64748B', fontSize: 14, fontWeight: '600' },
-  authScreen: { width: '100%', maxWidth: 560, alignSelf: 'center', flexGrow: 1, paddingHorizontal: 20, paddingTop: 24, paddingBottom: 20 },
+  restoringText: { color: colors.muted, fontSize: 14, fontWeight: '600' },
+  authScreen: { width: '100%', maxWidth: 560, alignSelf: 'center', flexGrow: 1, paddingHorizontal: spacing.xl, paddingTop: 24, paddingBottom: spacing.xl },
   authHeader: { minHeight: 48, justifyContent: 'center', marginBottom: 28 },
-  authCopy: { marginBottom: 24, borderRadius: 28, padding: 22, borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)', overflow: 'hidden' },
+  authCopy: { marginBottom: 24, borderRadius: radii.xl, padding: 22, borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)', overflow: 'hidden', ...shadows.card },
   authHeading: { color: '#FFFFFF', fontSize: 34, lineHeight: 42, fontWeight: '800', letterSpacing: -0.8 },
   authAccent: { color: '#D1FAE5' },
   authSubheading: { color: '#DBEAFE', fontSize: 16, lineHeight: 23, marginTop: 7 },
   authLink: { color: '#FFFFFF', fontWeight: '700', textDecorationLine: 'underline' },
     authForm: { backgroundColor: 'transparent' },
-  phoneInputRow: { minHeight: 56, backgroundColor: colors.surface, borderRadius: 16, borderWidth: 1, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 15, marginBottom: 16 },
+  phoneInputRow: { minHeight: 56, backgroundColor: colors.surface, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 15, marginBottom: 16, ...shadows.card },
   countryCode: { color: colors.text, fontSize: 16, fontWeight: '700', paddingRight: 13, borderRightWidth: 1, borderRightColor: colors.border },
   phoneInput: { flex: 1, height: 54, paddingHorizontal: 13, color: colors.text, fontSize: 16, fontWeight: '600' },
   otpRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 7, marginTop: 2 },
-  otpCell: { flex: 1, minWidth: 0, height: 56, textAlign: 'center', color: colors.text, fontSize: 22, fontWeight: '800', backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 14 },
+  otpCell: { flex: 1, minWidth: 0, height: 56, textAlign: 'center', color: colors.text, fontSize: 22, fontWeight: '800', backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, ...shadows.card },
   otpCellFilled: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
   otpCellError: { borderColor: colors.danger },
   resendRow: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', paddingVertical: 8 },
   privacy: { flexDirection: 'row', alignItems: 'center', gap: 10, color: colors.muted, fontSize: 13, lineHeight: 19, marginTop: 16 },
   authError: { color: colors.danger, fontSize: 14, lineHeight: 20, marginTop: 8 },
   authFooter: { marginTop: 'auto', paddingTop: 24 },
-  publishButton: { minHeight: 54, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, backgroundColor: colors.primary, borderRadius: 27, paddingHorizontal: 18 },
+  publishButton: { minHeight: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, backgroundColor: colors.primary, borderRadius: radii.xl, paddingHorizontal: 18, ...shadows.card },
   publishText: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
   disabled: { opacity: 0.65 },
 });
 
 const styles = StyleSheet.create({
   fontLoading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background },
-  authError: { color: '#B91C1C', fontSize: 13, lineHeight: 18, textAlign: 'center', marginTop: 14 },
+  authError: { color: colors.danger, fontSize: 13, lineHeight: 18, textAlign: 'center', marginTop: 14 },
   safe: { flex: 1, backgroundColor: 'transparent' },
   shell: { flex: 1, backgroundColor: 'transparent' },
   shellWide: { maxWidth: 920, alignSelf: 'center', width: '100%' },
-  header: { minHeight: 78, paddingHorizontal: 24, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: 1, borderBottomColor: '#E2E8F0', backgroundColor: '#FFFFFF' },
+  header: { minHeight: 78, paddingHorizontal: 24, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface },
   brandRow: { flexDirection: 'row', alignItems: 'center' },
-  profileButton: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#EFF6FF', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  profileButton: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.primarySoft, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   profileImage: { width: 44, height: 44 },
-  profileInitial: { color: '#0F172A', fontSize: 16, fontWeight: '700' },
+  profileInitial: { color: colors.primaryDark, fontSize: 16, fontWeight: '800' },
   content: { paddingHorizontal: 24, paddingTop: 34, paddingBottom: 38 },
   greeting: { marginBottom: 24 },
-  eyebrow: { color: '#2563EB', fontSize: 12, letterSpacing: 1.5, fontWeight: '800', marginBottom: 8 },
-  heading: { color: '#0F172A', fontSize: 32, lineHeight: 38, fontWeight: '800', letterSpacing: -0.8 },
-  subheading: { color: '#64748B', fontSize: 15, lineHeight: 22, marginTop: 8, maxWidth: 560 },
-  primaryCta: { backgroundColor: '#2563EB', borderRadius: 26, padding: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 32 },
+  eyebrow: { color: colors.primary, fontSize: 12, letterSpacing: 1.5, fontWeight: '800', marginBottom: 8 },
+  heading: { color: colors.text, fontSize: 32, lineHeight: 38, fontWeight: '800', letterSpacing: -0.8 },
+  subheading: { color: colors.muted, fontSize: 15, lineHeight: 22, marginTop: 8, maxWidth: 560 },
+  primaryCta: { backgroundColor: colors.primary, borderRadius: radii.xl, padding: spacing.xl, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.xxxl, ...shadows.card },
   ctaLabel: { color: '#FFFFFF', fontSize: 19, fontWeight: '800' },
-  ctaSub: { color: '#EFF6FF', fontSize: 13, marginTop: 5 },
-  ctaIcon: { width: 48, height: 48, borderRadius: 24, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
+  ctaSub: { color: colors.primarySoft, fontSize: 13, marginTop: 5 },
+  ctaIcon: { width: 48, height: 48, borderRadius: radii.pill, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
   sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 14, marginTop: 4 },
-  sectionTitle: { color: '#0F172A', fontSize: 19, fontWeight: '800' },
-  sectionMeta: { color: '#64748B', fontSize: 13, marginTop: 4 },
-  link: { color: '#2563EB', fontWeight: '700', fontSize: 14, paddingBottom: 2 },
-  requestCard: { backgroundColor: '#FFFFFF', borderRadius: 24, padding: 17, marginBottom: 12, borderWidth: 1, borderColor: '#E2E8F0' },
+  sectionTitle: { color: colors.text, fontSize: 19, fontWeight: '800' },
+  sectionMeta: { color: colors.muted, fontSize: 13, marginTop: 4 },
+  link: { color: colors.primary, fontWeight: '700', fontSize: 14, paddingBottom: 2 },
+  requestCard: { backgroundColor: colors.surface, borderRadius: radii.xl, padding: spacing.lg, marginBottom: spacing.md, borderWidth: 1, borderColor: colors.border, ...shadows.card },
   requestTop: { flexDirection: 'row', alignItems: 'center' },
-  cropMark: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#EFF6FF', alignItems: 'center', justifyContent: 'center', marginRight: 12 },
+  cropMark: { width: 44, height: 44, borderRadius: radii.pill, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center', marginRight: spacing.md },
   requestTitle: { flex: 1 },
-  cardTitle: { color: '#0F172A', fontSize: 16, fontWeight: '800' },
-  cardMeta: { color: '#64748B', fontSize: 13, marginTop: 4 },
-  openBadge: { backgroundColor: '#ECFDF5', borderRadius: 12, paddingVertical: 5, paddingHorizontal: 8 },
-  openText: { color: '#047857', fontSize: 10, letterSpacing: 0.4, fontWeight: '800' },
-  requestDetails: { flexDirection: 'row', gap: 14, borderTopWidth: 1, borderTopColor: '#E2E8F0', marginTop: 15, paddingTop: 12, alignItems: 'center' },
-  detail: { color: '#64748B', fontSize: 12 },
-  detailStrong: { color: '#0F172A', fontSize: 12, fontWeight: '800', marginLeft: 'auto' },
-  interest: { color: '#2563EB', fontSize: 12, marginTop: 12, fontWeight: '700' },
+  cardTitle: { color: colors.text, fontSize: 16, fontWeight: '800' },
+  cardMeta: { color: colors.muted, fontSize: 13, marginTop: 4 },
+  openBadge: { backgroundColor: colors.successSoft, borderRadius: radii.sm, paddingVertical: 5, paddingHorizontal: 8 },
+  openText: { color: colors.success, fontSize: 10, letterSpacing: 0.4, fontWeight: '800' },
+  requestDetails: { flexDirection: 'row', gap: spacing.md, borderTopWidth: 1, borderTopColor: colors.border, marginTop: 15, paddingTop: spacing.md, alignItems: 'center' },
+  detail: { color: colors.muted, fontSize: 12 },
+  detailStrong: { color: colors.text, fontSize: 12, fontWeight: '800', marginLeft: 'auto' },
+  interest: { color: colors.primary, fontSize: 12, marginTop: spacing.md, fontWeight: '700' },
   groupScroll: { gap: 12, paddingBottom: 4 },
-  groupCard: { backgroundColor: '#FFFFFF', borderRadius: 24, padding: 16, marginBottom: 12, borderWidth: 1, borderColor: '#E2E8F0', flexDirection: 'row', alignItems: 'flex-start' },
+  groupCard: { backgroundColor: colors.surface, borderRadius: radii.xl, padding: spacing.lg, marginBottom: spacing.md, borderWidth: 1, borderColor: colors.border, flexDirection: 'row', alignItems: 'flex-start', ...shadows.card },
   groupCardCompact: { width: 310, marginBottom: 0 },
   groupAvatar: { width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', marginRight: 12 },
   groupBody: { flex: 1 },
   groupNameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   availabilityDot: { width: 8, height: 8, borderRadius: 4 },
-  skills: { color: '#2563EB', fontSize: 12, marginTop: 7 },
-  availability: { color: '#047857', fontSize: 12, fontWeight: '700', marginTop: 8 },
-  unavailable: { color: '#64748B' },
+  skills: { color: colors.primary, fontSize: 12, marginTop: 7 },
+  availability: { color: colors.success, fontSize: 12, fontWeight: '700', marginTop: 8 },
+  unavailable: { color: colors.muted },
   chevron: { padding: 4 },
-  formCard: { backgroundColor: '#FFFFFF', borderRadius: 24, padding: 20, borderWidth: 1, borderColor: '#E2E8F0' },
-  formLabel: { color: '#64748B', fontSize: 13, fontWeight: '800', marginBottom: 8, marginTop: 6 },
-  input: { minHeight: 54, borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 22, paddingHorizontal: 16, color: '#0F172A', fontSize: 16, backgroundColor: '#FFFFFF', marginBottom: 12 },
+  formCard: { backgroundColor: colors.surface, borderRadius: radii.xl, padding: spacing.xl, borderWidth: 1, borderColor: colors.border, ...shadows.card },
+  formLabel: { color: colors.muted, fontSize: 13, fontWeight: '800', marginBottom: spacing.sm, marginTop: 6 },
+  input: { minHeight: 54, borderWidth: 1, borderColor: colors.border, borderRadius: radii.xl, paddingHorizontal: spacing.lg, color: colors.text, fontSize: 16, backgroundColor: colors.surface, marginBottom: spacing.md },
   formRow: { flexDirection: 'row', gap: 12 },
   formHalf: { flex: 1 },
-  inputButton: { minHeight: 54, borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 22, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 9, marginBottom: 17, backgroundColor: '#FFFFFF' },
-  inputButtonText: { flex: 1, color: '#64748B', fontSize: 15 },
-  selectedDate: { color: '#0F172A', fontWeight: '700' },
+  inputButton: { minHeight: 54, borderWidth: 1, borderColor: colors.border, borderRadius: radii.xl, paddingHorizontal: spacing.lg, flexDirection: 'row', alignItems: 'center', gap: 9, marginBottom: spacing.lg, backgroundColor: colors.surface },
+  inputButtonText: { flex: 1, color: colors.muted, fontSize: 15 },
+  selectedDate: { color: colors.text, fontWeight: '700' },
   datePickerBackdrop: { flex: 1, backgroundColor: 'rgba(17, 26, 46, 0.38)', justifyContent: 'flex-end' },
-  datePickerSheet: { backgroundColor: '#FFFFFF', paddingHorizontal: 20, paddingTop: 18, paddingBottom: 26, borderTopLeftRadius: 28, borderTopRightRadius: 28 },
+  datePickerSheet: { backgroundColor: colors.surface, paddingHorizontal: spacing.xl, paddingTop: spacing.lg, paddingBottom: spacing.xxl, borderTopLeftRadius: radii.xl, borderTopRightRadius: radii.xl },
   datePickerHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  datePickerAction: { color: '#64748B', fontSize: 15, fontWeight: '700' },
-  datePickerActionText: { color: '#2563EB' },
-  publishButton: { backgroundColor: '#2563EB', minHeight: 58, borderRadius: 29, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, marginTop: 4 },
+  datePickerAction: { color: colors.muted, fontSize: 15, fontWeight: '700' },
+  datePickerActionText: { color: colors.primary },
+  publishButton: { backgroundColor: colors.primary, minHeight: 58, borderRadius: radii.pill, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, marginTop: 4, ...shadows.card },
   publishText: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
-  formHint: { color: '#64748B', fontSize: 12, lineHeight: 18, textAlign: 'center', marginTop: 13 },
-  filterRow: { minHeight: 54, borderTopWidth: 1, borderBottomWidth: 1, borderColor: '#E2E8F0', flexDirection: 'row', alignItems: 'center', marginBottom: 16 },
-  checkbox: { width: 22, height: 22, borderRadius: 7, borderWidth: 1.5, borderColor: '#94A3B8', alignItems: 'center', justifyContent: 'center', marginRight: 9 },
-  checkboxOn: { backgroundColor: '#2563EB', borderColor: '#2563EB' },
-  filterText: { color: '#0F172A', fontSize: 14, fontWeight: '700' },
-  filterCount: { color: '#64748B', fontSize: 13, marginLeft: 'auto' },
-  tabBar: { minHeight: 78, backgroundColor: '#FFFFFF', borderTopWidth: 1, borderTopColor: '#E2E8F0', flexDirection: 'row', justifyContent: 'space-around', paddingTop: 10 },
+  formHint: { color: colors.muted, fontSize: 12, lineHeight: 18, textAlign: 'center', marginTop: 13 },
+  filterRow: { minHeight: 54, borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', marginBottom: spacing.lg },
+  checkbox: { width: 22, height: 22, borderRadius: radii.sm, borderWidth: 1.5, borderColor: colors.muted, alignItems: 'center', justifyContent: 'center', marginRight: spacing.sm },
+  checkboxOn: { backgroundColor: colors.primary, borderColor: colors.primary },
+  filterText: { color: colors.text, fontSize: 14, fontWeight: '700' },
+  filterCount: { color: colors.muted, fontSize: 13, marginLeft: 'auto' },
+  tabBar: { minHeight: 78, backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.border, flexDirection: 'row', justifyContent: 'space-around', paddingTop: spacing.sm },
   tab: { alignItems: 'center', minWidth: 78 },
-  tabLabel: { color: '#64748B', fontSize: 12, fontWeight: '700', marginTop: 5 },
-  tabLabelActive: { color: '#2563EB' }
+  tabLabel: { color: colors.muted, fontSize: 12, fontWeight: '700', marginTop: 5 },
+  tabLabelActive: { color: colors.primary }
 });

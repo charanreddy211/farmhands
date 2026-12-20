@@ -20,6 +20,7 @@ import { NotificationsModule } from './notifications/notifications.module';
 import { BookingMessage } from './requests/booking-message.entity';
 import { SupportModule } from './support/support.module';
 import { SupportReport } from './support/support-report.entity';
+import { SupportTicket } from './support/support-ticket.entity';
 import { USE_LOCAL_SERVICES } from './environment';
 
 const isProduction = process.env.NODE_ENV === 'production';
@@ -46,7 +47,7 @@ if (!USE_LOCAL_SERVICES && !databaseUrl) {
             database: 'farmhands',
           }
         : { url: databaseUrl! }),
-      entities: [User, RequestEntity, RequestRecipient, Booking, BookingMessage, WorkerReview, FarmerReview, WorkerSearchAlert, SavedWorker, LabourGroup, ExpoPushToken, SupportReport],
+      entities: [User, RequestEntity, RequestRecipient, Booking, BookingMessage, WorkerReview, FarmerReview, WorkerSearchAlert, SavedWorker, LabourGroup, ExpoPushToken, SupportReport, SupportTicket],
       migrations: [__dirname + '/**/migrations/*{.js,.ts}'],
       migrationsRun: isProduction,
       synchronize: !isProduction,

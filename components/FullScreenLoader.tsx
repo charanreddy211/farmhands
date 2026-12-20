@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { Animated, Easing, Platform, StyleSheet, View } from 'react-native';
 import Svg, { Circle, Defs, Ellipse, LinearGradient, Line, Path, Stop } from 'react-native-svg';
 import Text from './AppText';
+import { colors, radii, shadows } from '../theme';
 
 type Props = {
   title?: string;
@@ -191,22 +192,22 @@ export default function FullScreenLoader({
 }
 
 const styles = StyleSheet.create({
-  page: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, backgroundColor: '#FFFFFF' },
-  content: { width: '100%', maxWidth: 420, alignItems: 'center', justifyContent: 'center', gap: 30 },
+  page: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, backgroundColor: colors.background },
+  content: { width: '100%', maxWidth: 420, alignItems: 'center', justifyContent: 'center', gap: 30, padding: 28, borderRadius: radii.xl, backgroundColor: colors.surface, ...shadows.card },
   illustration: { width: 160, height: 160, alignItems: 'center', justifyContent: 'center' },
-  glow: { position: 'absolute', width: 110, height: 110, borderRadius: 55, backgroundColor: '#60A5FA', shadowColor: '#3B82F6', shadowOpacity: 0.4, shadowRadius: 28, shadowOffset: { width: 0, height: 0 }, elevation: 5 },
+  glow: { position: 'absolute', width: 110, height: 110, borderRadius: 55, backgroundColor: colors.primary, shadowColor: colors.primary, shadowOpacity: 0.4, shadowRadius: 28, shadowOffset: { width: 0, height: 0 }, elevation: 5 },
   seed: { position: 'absolute', top: 12, left: 74, width: 12, height: 12 },
   orbit: { position: 'absolute', width: 136, height: 136, alignItems: 'center' },
-  orbitDot: { width: 5, height: 5, borderRadius: 3, marginTop: -2, backgroundColor: '#2563EB', shadowColor: '#2563EB', shadowOpacity: 0.8, shadowRadius: 5, elevation: 3 },
+  orbitDot: { width: 5, height: 5, borderRadius: 3, marginTop: -2, backgroundColor: colors.primary, shadowColor: colors.primary, shadowOpacity: 0.8, shadowRadius: 5, elevation: 3 },
   copy: { width: '100%', alignItems: 'center', gap: 16 },
-  statusPill: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 15, borderWidth: 1, borderColor: '#DBEAFE', borderRadius: 20, backgroundColor: '#F4F8FF' },
-  statusDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#2563EB' },
-  statusText: { color: '#2563EB', fontSize: 11, fontWeight: '700', letterSpacing: 0.6, textTransform: 'uppercase' },
+  statusPill: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 15, borderWidth: 1, borderColor: colors.border, borderRadius: radii.pill, backgroundColor: colors.primarySoft },
+  statusDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.primary },
+  statusText: { color: colors.primary, fontSize: 11, fontWeight: '700', letterSpacing: 0.6, textTransform: 'uppercase' },
   titleArea: { width: '100%', minHeight: 80, alignItems: 'center', justifyContent: 'flex-start' },
   messageLayer: { position: 'absolute', top: 0, left: 0, right: 0, alignItems: 'center', gap: 10 },
   slowMessage: { position: 'absolute' },
-  title: { color: '#131B2E', fontSize: 23, lineHeight: 30, fontWeight: '800', textAlign: 'center', letterSpacing: -0.5 },
-  subtitle: { maxWidth: 310, color: '#64748B', fontSize: 15, lineHeight: 23, fontWeight: '400', textAlign: 'center' },
+  title: { color: colors.text, fontSize: 23, lineHeight: 30, fontWeight: '800', textAlign: 'center', letterSpacing: -0.5 },
+  subtitle: { maxWidth: 310, color: colors.muted, fontSize: 15, lineHeight: 23, fontWeight: '400', textAlign: 'center' },
   dots: { flexDirection: 'row', alignItems: 'center', gap: 9, marginTop: 1 },
-  progressDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#2563EB' },
+  progressDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.primary },
 });

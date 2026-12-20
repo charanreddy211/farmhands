@@ -7,7 +7,7 @@ import { ExpoPushToken } from './expo-push-token.entity';
 type PushNotification = {
   title: string;
   body: string;
-  data: { type: string; requestId: string };
+  data: { type: string; requestId?: string; [key: string]: unknown };
   channelId?: string;
   priority?: 'default' | 'normal' | 'high';
 };

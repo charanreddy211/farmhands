@@ -16,6 +16,12 @@ export async function fetchLabourGroup(leaderId: string): Promise<LabourGroup | 
   return readApiResponse<LabourGroup | null>(response, 'Could not load your work group. Please try again.');
 }
 
+export async function fetchSuggestedLabourGroupName(leaderId: string): Promise<string> {
+  const response = await fetch(`${API_URL}/groups/${encodeURIComponent(leaderId)}/suggested-name`);
+  const result = await readApiResponse<{ name: string }>(response, 'Could not suggest a unique group name.');
+  return result.name;
+}
+
 export async function saveLabourGroup(leaderId: string, input: Pick<LabourGroup, 'name' | 'memberNames' | 'availableMemberNames' | 'workAsGroup'>): Promise<LabourGroup> {
   const response = await fetch(`${API_URL}/groups/${encodeURIComponent(leaderId)}`, {
     method: 'PUT',

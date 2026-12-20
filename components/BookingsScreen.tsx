@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Image, Linking, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, AppState, Image, Linking, Modal, ScrollView, StyleSheet, View } from 'react-native';
 import Text from './AppText';
 import { Ionicons } from '@expo/vector-icons';
 import {
@@ -14,11 +14,13 @@ import {
 } from '../api/requests';
 import { BookingWorkerReview, fetchBookingWorkerReview } from '../api/workers';
 import RateWorkerScreen from './RateWorkerScreen';
-import { colors } from '../theme';
+import { appHeader, appHeaderButton, colors, radii, shadows, spacing } from '../theme';
 import BookingChat from './BookingChat';
 import TractorLiveLocationCard from './TractorLiveLocationCard';
 import type { ReportTarget } from './supportTypes';
-import { PrimaryButton as SharedPrimaryButton, SecondaryButton as SharedSecondaryButton } from './ui';
+import { MotionPressable, PrimaryButton as SharedPrimaryButton, SecondaryButton as SharedSecondaryButton, StatusBadge, statusToneFor } from './ui';
+
+const Pressable = MotionPressable;
 
 type Props = {
   farmerId: string;
@@ -87,6 +89,31 @@ function countdown(expiresAt: string): string {
   const hours = Math.floor(remaining / 3600000);
   const minutes = Math.floor((remaining % 3600000) / 60000);
   return hours ? `Reply due in ${hours}h` : `Reply due in ${minutes}m`;
+}
+
+function humanStatus(value: string): string {
+  return value === 'pending' ? 'Waiting for reply'
+    : value === 'confirmed' ? 'Confirmed'
+      : value === 'completed' ? 'Completed'
+        : value === 'cancelled' ? 'Cancelled'
+          : value === 'declined' ? 'Declined'
+            : value === 'expired' ? 'Expired'
+              : value.charAt(0).toUpperCase() + value.slice(1);
+}
+
+function bookingItemStatus(item: BookingListItem, bucket: BookingBucket): string {
+  if (item.type === 'expired') return 'Expired';
+  if (item.booking?.status) return humanStatus(item.booking.status);
+  if (bucket === 'pending') return 'Waiting for reply';
+  return humanStatus(item.responseStatus);
+}
+
+function statusAccent(status: string): string {
+  const tone = statusToneFor(status);
+  if (tone === 'success') return colors.success;
+  if (tone === 'warning') return colors.warning;
+  if (tone === 'danger') return colors.danger;
+  return colors.primary;
 }
 
 export default function BookingsScreen({
@@ -313,17 +340,9 @@ export default function BookingsScreen({
       </Pressable>
       <View style={styles.headerCopy}>
         <Text style={styles.heading}>{selectedItem?.type === 'expired' ? 'Request expired' : selectedItem ? 'Booking details' : 'Bookings'}</Text>
-        <Text style={styles.subtitle}>{selectedItem ? 'Dates, work details, and contact.' : 'మీ బుకింగ్‌లు'}</Text>
+        {selectedItem && <Text style={styles.subtitle}>Dates, work details, and contact.</Text>}
       </View>
-      {!selectedItem && <Pressable
-        style={styles.refreshButton}
-        onPress={() => { void loadBookings(); }}
-        disabled={loading}
-        accessibilityRole="button"
-        accessibilityLabel="Refresh bookings"
-      >
-        <Icon name="refresh-outline" color={colors.primary} />
-      </Pressable>}
+      <View style={styles.headerEndSpacer} />
     </View>
 
     {!selectedItem ? <>
@@ -396,7 +415,12 @@ export default function BookingsScreen({
           : <View style={styles.avatar}><Text style={styles.avatarText}>{selectedName.charAt(0).toUpperCase() || '?'}</Text></View>}
         <View style={styles.personCopy}>
           <Text style={styles.personName}>{selectedName}</Text>
-          <Text style={styles.personMeta}>{selectedItem.type === 'booking' ? (selectedItem.booking?.status ?? 'confirmed').toUpperCase() : selectedItem.responseStatus.toUpperCase()}</Text>
+          {(() => {
+            const status = selectedType === 'booking'
+              ? humanStatus(selectedItem.booking?.status ?? 'confirmed')
+              : humanStatus(selectedItem.responseStatus);
+            return <StatusBadge label={status} tone={statusToneFor(status)} icon={status === 'Confirmed' || status === 'Completed' ? 'checkmark-circle-outline' : status === 'Waiting for reply' ? 'time-outline' : status === 'Cancelled' || status === 'Declined' || status === 'Expired' ? 'close-circle-outline' : 'information-circle-outline'} />;
+          })()}
         </View>
       </View>}
 
@@ -508,23 +532,19 @@ function BookingCard({ item, bucket, onOpen, onCall, onCancel, responding }: {
   responding: boolean;
 }) {
   const name = item.worker?.name || 'Worker profile unavailable';
-  const badge = item.type === 'expired' ? 'EXPIRED'
-    : item.booking?.status === 'cancelled' ? 'CANCELLED'
-      : item.booking?.status === 'completed' ? 'DONE'
-        : bucket === 'pending' ? 'WAITING'
-          : item.booking?.status === 'confirmed' ? 'CONFIRMED' : item.responseStatus.toUpperCase();
+  const badge = bookingItemStatus(item, bucket);
   const dateAndPeople = item.request.serviceType === 'tractor'
     ? `${formatTractorStart(item.request.startAt)} · ${item.request.durationHours ?? 0} hours`
     : `${formatDateRange(item.request.startDate, item.request.endDate)} · ${item.booking
       ? `${item.booking.peopleCount ?? item.request.peopleNeeded} of ${item.request.peopleNeeded} people confirmed`
       : `${item.request.peopleNeeded} people requested`}`;
-  return <View style={styles.bookingCard}>
+  return <View style={[styles.bookingCard, { borderLeftColor: statusAccent(badge) }]}>
     <Pressable style={styles.cardMain} onPress={onOpen} accessibilityRole="button" accessibilityLabel={`View ${badge.toLowerCase()} booking with ${name}`}>
       {item.worker?.profileImageUrl
         ? <Image source={{ uri: item.worker.profileImageUrl }} style={styles.avatarImage} />
         : <View style={styles.avatar}><Text style={styles.avatarText}>{name.charAt(0).toUpperCase() || '?'}</Text></View>}
       <View style={styles.cardCopy}>
-        <View style={styles.nameAndBadge}><Text style={styles.personName}>{name}</Text><View style={[styles.statusBadge, bucket === 'pending' && styles.pendingBadge]}><Text style={[styles.statusText, bucket === 'pending' && styles.pendingText]}>{badge}</Text></View></View>
+        <View style={styles.nameAndBadge}><Text style={styles.personName}>{name}</Text><StatusBadge label={badge} tone={statusToneFor(badge)} /></View>
         <Text style={styles.requestLabel}>WORK REQUEST</Text>
         <Text style={styles.cardMeta}>{item.request.workType} · {item.request.crop}</Text>
         <Text style={styles.cardMeta}>{dateAndPeople}</Text>
@@ -580,25 +600,25 @@ function SecondaryButton({ label, icon, danger, onPress, disabled = false }: {
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: 'transparent' },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 12, backgroundColor: 'transparent' },
-  backButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border, borderRadius: 24, backgroundColor: colors.surface },
+  header: { ...appHeader },
+  backButton: { ...appHeaderButton },
   headerCopy: { flex: 1 },
-  heading: { color: colors.text, fontSize: 28, lineHeight: 34, fontWeight: '800', letterSpacing: -0.6 },
+  heading: { color: colors.text, fontSize: 30, lineHeight: 36, fontWeight: '800', letterSpacing: -0.8 },
   subtitle: { color: colors.muted, fontSize: 14, lineHeight: 20, marginTop: 2 },
-  refreshButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22, backgroundColor: colors.surface },
+  headerEndSpacer: { width: 44, height: 44 },
   tabs: { flexDirection: 'row', gap: 4, marginHorizontal: 20, marginBottom: 4, padding: 4, borderRadius: 17, backgroundColor: colors.surfaceMuted },
   tab: { minHeight: 46, flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, borderRadius: 13 },
   tabSelected: { backgroundColor: colors.surface },
   tabText: { color: colors.muted, fontSize: 15 },
   tabTextSelected: { color: colors.text, fontWeight: '700' },
   tabCount: { color: colors.muted, fontSize: 14 },
-  listContent: { width: '100%', maxWidth: 760, alignSelf: 'center', gap: 14, paddingHorizontal: 20, paddingTop: 10, paddingBottom: 28 },
+  listContent: { width: '100%', maxWidth: 760, alignSelf: 'center', gap: 14, paddingHorizontal: spacing.xl, paddingTop: 6, paddingBottom: 32 },
   loadingState: { minHeight: 200, alignItems: 'center', justifyContent: 'center', gap: 12 },
   emptyState: { flex: 1, minHeight: 430, alignItems: 'center', justifyContent: 'center', gap: 16, paddingHorizontal: 16 },
   emptyIcon: { width: 112, height: 112, alignItems: 'center', justifyContent: 'center', borderRadius: 56, backgroundColor: colors.primarySoft },
   emptyTitle: { color: colors.text, fontSize: 24, fontWeight: '800', textAlign: 'center' },
   emptyText: { color: colors.muted, fontSize: 16, lineHeight: 23, textAlign: 'center' },
-  bookingCard: { gap: 12, padding: 16, borderWidth: 1, borderColor: colors.border, borderRadius: 22, backgroundColor: colors.surface },
+  bookingCard: { gap: 12, padding: 16, borderWidth: 1, borderLeftWidth: 4, borderColor: colors.border, borderRadius: radii.xl, backgroundColor: colors.surface, ...shadows.card },
   cardMain: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   avatar: { width: 56, height: 56, alignItems: 'center', justifyContent: 'center', borderRadius: 28, backgroundColor: colors.surfaceMuted },
   avatarImage: { width: 56, height: 56, borderRadius: 28, backgroundColor: colors.surfaceMuted },
@@ -624,9 +644,9 @@ const styles = StyleSheet.create({
   cancelButton: { minHeight: 46, alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-start', paddingHorizontal: 17, borderWidth: 1, borderColor: '#FECACA', borderRadius: 23, backgroundColor: '#FFF7F7' },
   cancelButtonText: { color: colors.danger, fontSize: 14, fontWeight: '700' },
   detailContent: { width: '100%', maxWidth: 760, alignSelf: 'center', gap: 16, padding: 20, paddingBottom: 34 },
-  personCard: { minHeight: 88, flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderWidth: 1, borderColor: colors.border, borderRadius: 24, backgroundColor: colors.surface },
+  personCard: { minHeight: 88, flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderWidth: 1, borderColor: colors.border, borderRadius: radii.xl, backgroundColor: colors.surface, ...shadows.card },
   personCopy: { flex: 1, gap: 5 },
-  detailsCard: { paddingHorizontal: 16, borderWidth: 1, borderColor: colors.border, borderRadius: 24, backgroundColor: colors.surface },
+  detailsCard: { paddingHorizontal: 16, borderWidth: 1, borderColor: colors.border, borderRadius: radii.xl, backgroundColor: colors.surface, ...shadows.card },
   detailRow: { minHeight: 62, flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomWidth: 1, borderBottomColor: colors.border },
   detailRowLast: { borderBottomWidth: 0 },
   detailLabel: { flex: 1, color: colors.muted, fontSize: 16 },
@@ -636,7 +656,7 @@ const styles = StyleSheet.create({
   costTotal: { color: colors.text, fontSize: 29, fontWeight: '800', marginTop: 4 },
   helperText: { color: colors.muted, fontSize: 15, lineHeight: 22 },
   detailActions: { gap: 12, marginTop: 8 },
-  primaryButton: { minHeight: 58, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, paddingHorizontal: 18, borderRadius: 30, backgroundColor: colors.primary },
+  primaryButton: { minHeight: 58, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, paddingHorizontal: 18, borderRadius: radii.xl, backgroundColor: colors.primary, ...shadows.card },
   primaryButtonText: { color: '#FFFFFF', fontSize: 17, fontWeight: '700' },
   secondaryButton: { minHeight: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 16, borderWidth: 1, borderColor: colors.border, borderRadius: 28, backgroundColor: colors.surface },
   secondaryButtonText: { color: colors.text, fontSize: 17, fontWeight: '600' },
@@ -646,12 +666,12 @@ const styles = StyleSheet.create({
   expiredTitle: { color: colors.text, fontSize: 27, lineHeight: 34, fontWeight: '800', textAlign: 'center' },
   expiredCopy: { color: colors.muted, fontSize: 16, lineHeight: 23, textAlign: 'center' },
   errorText: { color: colors.danger, fontSize: 14, lineHeight: 20 },
-  bottomBar: { minHeight: 72, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface },
-  bottomTab: { minWidth: 76, alignItems: 'center', justifyContent: 'center', gap: 4, paddingVertical: 8 },
+  bottomBar: { minHeight: 68, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
+  bottomTab: { minWidth: 68, alignItems: 'center', justifyContent: 'center', gap: 3, paddingVertical: 8 },
   bottomTabIcon: { position: 'relative' },
   alertBadge: { position: 'absolute', top: -7, right: -13, minWidth: 18, height: 18, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, borderRadius: 9, backgroundColor: colors.danger },
   alertBadgeText: { color: '#FFFFFF', fontSize: 10, lineHeight: 13, fontWeight: '800' },
-  bottomTabText: { color: colors.muted, fontSize: 13, fontWeight: '600' },
+  bottomTabText: { color: colors.muted, fontSize: 12, fontWeight: '600' },
   alertCountError: { color: colors.danger, fontSize: 12, textAlign: 'center', paddingHorizontal: 12, paddingVertical: 5 },
   bottomTabSelected: { color: colors.primary },
   modalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(17, 26, 46, 0.48)' },

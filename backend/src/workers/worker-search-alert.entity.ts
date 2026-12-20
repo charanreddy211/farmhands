@@ -37,4 +37,7 @@ export class WorkerSearchAlert {
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt!: Date;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  lastNotifiedAt!: Date | null;
 }

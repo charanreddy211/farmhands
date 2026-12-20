@@ -1,6 +1,11 @@
 import React, { useRef } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from 'react-native-maps';
+import { colors, radii, shadows } from '../theme';
+import Text from './AppText';
+import { MotionPressable } from './ui';
+
+const Pressable = MotionPressable;
 
 type Coordinate = { latitude: number; longitude: number };
 type Props = { driver: Coordinate; farm: Coordinate; routePoints: Coordinate[] };
@@ -12,9 +17,9 @@ export default function NativeRouteMap({ driver, farm, routePoints }: Props) {
     return (
         <View style={styles.container}>
             <MapView ref={mapRef} provider={PROVIDER_GOOGLE} style={styles.map} initialRegion={initialRegion} onMapReady={fitRoute}>
-                <Marker coordinate={driver} title="Tractor" pinColor="#EA4335" />
-                <Marker coordinate={farm} title="Farmland" pinColor="#238A54" />
-                {routePoints.length > 1 && <Polyline coordinates={routePoints} strokeColor="#246BFD" strokeWidth={5} />}
+                <Marker coordinate={driver} title="Tractor" pinColor={colors.danger} />
+                <Marker coordinate={farm} title="Farmland" pinColor={colors.success} />
+                {routePoints.length > 1 && <Polyline coordinates={routePoints} strokeColor={colors.primary} strokeWidth={5} />}
             </MapView>
             <Pressable accessibilityRole="button" accessibilityLabel="Show tractor and farmland" onPress={fitRoute} style={styles.recenter}>
                 <Text style={styles.recenterText}>Show route</Text>
@@ -26,6 +31,6 @@ export default function NativeRouteMap({ driver, farm, routePoints }: Props) {
 const styles = StyleSheet.create({
     container: { width: '100%', height: 260, borderRadius: 16, overflow: 'hidden' },
     map: { ...StyleSheet.absoluteFillObject },
-    recenter: { position: 'absolute', right: 10, bottom: 10, minHeight: 44, paddingHorizontal: 14, justifyContent: 'center', backgroundColor: '#FFFFFF', borderRadius: 10, elevation: 3 },
-    recenterText: { color: '#1A3B2A', fontSize: 13, fontWeight: '700' },
+    recenter: { position: 'absolute', right: 10, bottom: 10, minHeight: 44, paddingHorizontal: 14, justifyContent: 'center', backgroundColor: colors.surface, borderRadius: radii.sm, ...shadows.card },
+    recenterText: { color: colors.text, fontSize: 13, fontWeight: '700' },
 });

@@ -15,6 +15,9 @@ export class SavedWorker {
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt!: Date;
 
+  @Column({ type: 'timestamptz', nullable: true })
+  lastNotifiedAt!: Date | null;
+
   @ManyToOne(() => User, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'farmerId', referencedColumnName: 'id' })
   farmer!: User;

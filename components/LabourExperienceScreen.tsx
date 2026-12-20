@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, AppState, BackHandler, Image, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Text from './AppText';
 import AppTextInput from './AppTextInput';
@@ -9,9 +9,11 @@ import PlaceAutocompleteField from './PlaceAutocompleteField';
 import { ProfileDetails, updateProfile, uploadProfileImage, UserProfile } from '../api/profile';
 import { fetchWorkerRequests, respondToRequest, type RequestDeclineReason, type WorkerRequest } from '../api/requests';
 import { fetchLabourGroup } from '../api/groups';
-import { colors } from '../theme';
+import { appHeaderButton, colors, radii, shadows, spacing } from '../theme';
 import LogoutConfirmModal from './LogoutConfirmModal';
-import { PrimaryButton as SharedPrimaryButton } from './ui';
+import { FieldError, MotionPressable, PrimaryButton as SharedPrimaryButton } from './ui';
+
+const Pressable = MotionPressable;
 
 type Screen = 'home' | 'skills' | 'availability' | 'profile';
 type Props = {
@@ -151,6 +153,19 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
     setScreen('home');
   }
 
+  useEffect(() => {
+    if (Platform.OS !== 'android' || screen === 'home') return undefined;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (screen === 'setup' && screenHistory.current.length === 0) {
+        onBack?.();
+      } else {
+        goBack();
+      }
+      return true;
+    });
+    return () => subscription.remove();
+  }, [onBack, screen]);
+
   async function acceptNewRequest() {
     if (!newRequestPreview) return;
     setQuickResponding(true);
@@ -185,6 +200,7 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
   }
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   const [error, setError] = useState('');
+  const [setupErrors, setSetupErrors] = useState<Record<string, string | undefined>>({});
   function availabilityCapacity(date: string): number {
     // Turning group work off is a global safety switch. Older per-date values
     // must not make the UI look like a group is still available.
@@ -371,16 +387,23 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
     const dailyRate = Number(rate === 'other' ? customRate : rate);
     const radius = Number(travelRadius === 'other' ? customTravelRadius : travelRadius);
 
-    if (!firstName || !area.trim() || !skills.length) {
-      setError('Add your name, location, and at least one skill to continue.');
-      return;
-    }
+    const nextErrors: Record<string, string> = {};
+    if (!firstName) nextErrors.name = 'Enter your name.';
+    if (!area.trim()) nextErrors.location = 'Search and select your work location.';
+    if (!skills.length) nextErrors.skills = 'Choose at least one skill.';
     if (firstName.length > 80 || lastName.length > 80 || area.trim().length > 120) {
-      setError('Keep your name under 80 characters and location under 120 characters.');
-      return;
+      if (firstName.length > 80 || lastName.length > 80) nextErrors.name = 'Keep your name under 80 characters.';
+      if (area.trim().length > 120) nextErrors.location = 'Keep your location under 120 characters.';
     }
     if (!Number.isInteger(dailyRate) || dailyRate < 1 || dailyRate > 100000 || !Number.isInteger(radius) || radius < 1 || radius > 500) {
-      setError('Enter a valid daily rate and travel distance.');
+      if (!Number.isInteger(dailyRate) || dailyRate < 1 || dailyRate > 100000) nextErrors.rate = 'Enter a daily rate from ₹1 to ₹100,000.';
+      if (!Number.isInteger(radius) || radius < 1 || radius > 500) nextErrors.radius = 'Enter a travel distance from 1 to 500 km.';
+    }
+    setSetupErrors(nextErrors);
+    if (Object.keys(nextErrors).length) {
+      // Each setup field already renders its own actionable message. Avoid a
+      // second generic banner that stays visible after the user fixes a field.
+      setError('');
       return;
     }
 
@@ -541,8 +564,9 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
     }
   }
 
+  const editingExistingProfile = isProfileComplete(profile);
   const title = screen === 'setup'
-    ? 'Set up your profile'
+    ? editingExistingProfile ? 'Edit work profile' : 'Set up your profile'
     : screen === 'skills'
       ? 'Edit skills'
       : screen === 'availability'
@@ -552,17 +576,17 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
           : 'Ready to work?';
   const todayAvailable = canSetSameDayAvailability(now) && profile.labourAvailable;
   const subtitle = screen === 'home'
-    ? 'పని చేయడానికి సిద్ధమా?'
+    ? 'Manage your work profile and requests.'
     : screen === 'availability'
-      ? 'నా పని లభ్యత'
+      ? 'Choose the dates you can work.'
       : screen === 'skills'
-        ? 'నా పని నైపుణ్యాలు'
-        : 'మీ పని, మీ ఇష్టం.';
+        ? 'Choose the farm work you can do.'
+        : 'Update your work profile.';
   return <View style={styles.page}>
-    <ScrollView contentContainerStyle={[styles.content, screen === 'profile' && styles.profileContent]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+    <ScrollView contentContainerStyle={[styles.content, styles.footerSafeContent, screen === 'profile' && styles.profileContent]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
       {screen === 'profile' ? <View style={styles.profileHeadingRow}>
         <Pressable style={styles.profileHeaderButton} onPress={goBack} accessibilityRole="button" accessibilityLabel="Back to worker home">
-          <Icon name="chevron-back" size={22} color={colors.text} />
+          <Icon name="chevron-back" size={22} color={colors.primary} />
         </Pressable>
         <Text style={styles.profilePageHeading}>My profile</Text>
         <Pressable style={styles.profileHeaderButton} onPress={() => navigateScreen('setup')} accessibilityRole="button" accessibilityLabel="Edit work profile">
@@ -622,35 +646,40 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
       {screen === 'setup' && <>
         <Text style={styles.pageTitle}>Your work profile</Text>
         <Text style={styles.pageSubtitle}>Choose the farm work you can do so nearby farmers can find you.</Text>
-        <Field label="Your name" value={name} onChangeText={setName} placeholder="Enter your name" />
+        <Field label="Your name" value={name} onChangeText={(value) => { setName(value); setError(''); setSetupErrors((current) => ({ ...current, name: undefined })); }} placeholder="Enter your name" error={setupErrors.name} />
         <Text style={styles.fieldLabel}>Farm work you can do</Text>
         <Text style={styles.optionHint}>Choose all that apply.</Text>
         <View style={styles.optionGrid}>
-          {FARM_WORK_SKILLS.map((skill) => <OptionChip key={skill} label={skill} selected={skills.includes(skill)} onPress={() => setSkills((current) => current.includes(skill) ? current.filter((item) => item !== skill) : [...current, skill])} />)}
+          {FARM_WORK_SKILLS.map((skill) => <OptionChip key={skill} label={skill} selected={skills.includes(skill)} onPress={() => { setError(''); setSetupErrors((current) => ({ ...current, skills: undefined })); setSkills((current) => current.includes(skill) ? current.filter((item) => item !== skill) : [...current, skill]); }} />)}
         </View>
+        <FieldError>{setupErrors.skills}</FieldError>
         <PlaceAutocompleteField
           label="Location"
           value={area}
-          onChangeText={(value) => { setArea(value); setLocationCoordinates(null); setLocationDirty(true); }}
+          onChangeText={(value) => { setArea(value); setError(''); setLocationCoordinates(null); setLocationDirty(true); setSetupErrors((current) => ({ ...current, location: undefined })); }}
           onSelect={(place) => {
+            setError('');
             setArea(place.address);
             setLocationCoordinates({ latitude: place.latitude, longitude: place.longitude });
             setLocationDirty(true);
           }}
           hint="Search and select your location."
         />
+        <FieldError>{setupErrors.location}</FieldError>
         <Text style={styles.fieldLabel}>How far can you travel?</Text>
         <View style={styles.optionGrid}>
-          {TRAVEL_OPTIONS.map((option) => <OptionChip key={option} label={`${option} km`} selected={travelRadius === option} onPress={() => setTravelRadius(option)} />)}
-          <OptionChip label="Other distance" selected={travelRadius === 'other'} onPress={() => setTravelRadius('other')} />
+          {TRAVEL_OPTIONS.map((option) => <OptionChip key={option} label={`${option} km`} selected={travelRadius === option} onPress={() => { setError(''); setTravelRadius(option); setSetupErrors((current) => ({ ...current, radius: undefined })); }} />)}
+          <OptionChip label="Other distance" selected={travelRadius === 'other'} onPress={() => { setError(''); setTravelRadius('other'); setSetupErrors((current) => ({ ...current, radius: undefined })); }} />
         </View>
-        {travelRadius === 'other' && <Field label="Travel distance (km)" value={customTravelRadius} onChangeText={setCustomTravelRadius} placeholder="For example: 15" keyboardType="number-pad" />}
+        {travelRadius === 'other' && <Field label="Travel distance (km)" value={customTravelRadius} onChangeText={(value) => { setError(''); setCustomTravelRadius(value); setSetupErrors((current) => ({ ...current, radius: undefined })); }} placeholder="For example: 15" keyboardType="number-pad" error={setupErrors.radius} />}
+        {!!setupErrors.radius && travelRadius !== 'other' && <FieldError>{setupErrors.radius}</FieldError>}
         <Text style={styles.fieldLabel}>Your daily pay</Text>
         <View style={styles.optionGrid}>
-          {RATE_OPTIONS.map((option) => <OptionChip key={option} label={`₹${option}`} selected={rate === option} onPress={() => setRate(option)} />)}
-          <OptionChip label="Other amount" selected={rate === 'other'} onPress={() => setRate('other')} />
+          {RATE_OPTIONS.map((option) => <OptionChip key={option} label={`₹${option}`} selected={rate === option} onPress={() => { setError(''); setRate(option); setSetupErrors((current) => ({ ...current, rate: undefined })); }} />)}
+          <OptionChip label="Other amount" selected={rate === 'other'} onPress={() => { setError(''); setRate('other'); setSetupErrors((current) => ({ ...current, rate: undefined })); }} />
         </View>
-        {rate === 'other' && <Field label="Daily pay (₹)" value={customRate} onChangeText={setCustomRate} placeholder="For example: 550" keyboardType="number-pad" />}
+        {rate === 'other' && <Field label="Daily pay (₹)" value={customRate} onChangeText={(value) => { setError(''); setCustomRate(value); setSetupErrors((current) => ({ ...current, rate: undefined })); }} placeholder="For example: 550" keyboardType="number-pad" error={setupErrors.rate} />}
+        {!!setupErrors.rate && rate !== 'other' && <FieldError>{setupErrors.rate}</FieldError>}
       </>}
 
       {screen === 'skills' && <>
@@ -1054,18 +1083,19 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
   </View>;
 }
 
-function Field({ label, value, onChangeText, placeholder, keyboardType, onSubmitEditing }: {
+function Field({ label, value, onChangeText, placeholder, keyboardType, onSubmitEditing, error }: {
   label: string;
   value: string;
   onChangeText: (value: string) => void;
   placeholder: string;
   keyboardType?: 'default' | 'number-pad';
   onSubmitEditing?: () => void;
+  error?: string;
 }) {
   return <View style={styles.field}>
     <Text style={styles.fieldLabel}>{label}</Text>
     <AppTextInput
-      style={styles.input}
+      style={[styles.input, Boolean(error) && styles.inputError]}
       value={value}
       onChangeText={onChangeText}
       placeholder={placeholder}
@@ -1074,6 +1104,7 @@ function Field({ label, value, onChangeText, placeholder, keyboardType, onSubmit
       onSubmitEditing={onSubmitEditing}
       accessibilityLabel={label}
     />
+    <FieldError>{error}</FieldError>
   </View>;
 }
 
@@ -1133,13 +1164,14 @@ function TabButton({ label, icon, selected, badgeCount = 0, onPress }: { label: 
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: 'transparent' },
-  content: { width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: 20, paddingTop: 22, paddingBottom: 24 },
+  content: { width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: spacing.xl, paddingTop: 22, paddingBottom: 24 },
+  footerSafeContent: { paddingBottom: 116 },
   profileContent: { maxWidth: 480, paddingHorizontal: 16, paddingTop: 7, paddingBottom: 20 },
   profileHeadingRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
-  profileHeaderButton: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 15, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  profileHeaderButton: { ...appHeaderButton },
   profilePageHeading: { flex: 1, color: colors.text, fontSize: 16, fontWeight: '600', textAlign: 'center' },
   headingRow: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 24 },
-  profileBackButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginRight: 12, borderWidth: 1, borderColor: colors.border, borderRadius: 22, backgroundColor: colors.surface },
+  profileBackButton: { ...appHeaderButton, marginRight: 12 },
   headingCopy: { flex: 1 },
   heading: { color: colors.text, fontSize: 32, lineHeight: 39, fontWeight: '800', letterSpacing: -0.8 },
   headingAccent: { color: '#3477F6' },
@@ -1149,8 +1181,9 @@ const styles = StyleSheet.create({
   field: { marginBottom: 18 },
   fieldLabel: { color: colors.muted, fontSize: 15, fontWeight: '600', marginBottom: 8 },
   optionHint: { color: colors.muted, fontSize: 13, lineHeight: 19, marginTop: -3, marginBottom: 10 },
-  input: { minHeight: 56, borderWidth: 1, borderColor: colors.border, borderRadius: 20, paddingHorizontal: 17, color: colors.text, backgroundColor: colors.surface, fontSize: 17 },
-  secondaryButton: { minHeight: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 18, borderRadius: 25, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, marginBottom: 14 },
+  input: { minHeight: 56, borderWidth: 1, borderColor: colors.border, borderRadius: radii.lg, paddingHorizontal: 17, color: colors.text, backgroundColor: colors.surface, fontSize: 17 },
+  inputError: { borderColor: colors.danger, backgroundColor: colors.dangerSoft },
+  secondaryButton: { minHeight: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 18, borderRadius: radii.xl, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, marginBottom: 14, ...shadows.card },
   secondaryButtonText: { color: colors.text, fontSize: 15, fontWeight: '600' },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 18 },
   optionGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 18 },
@@ -1162,10 +1195,10 @@ const styles = StyleSheet.create({
   skillChipText: { color: colors.text, fontSize: 14, fontWeight: '600' },
   helperText: { color: colors.muted, fontSize: 14, lineHeight: 21, marginBottom: 18 },
   footer: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 12, backgroundColor: 'transparent' },
-  primaryButton: { minHeight: 58, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, borderRadius: 30, backgroundColor: colors.primary, paddingHorizontal: 18 },
+  primaryButton: { minHeight: 58, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, borderRadius: radii.xl, backgroundColor: colors.primary, paddingHorizontal: 18, ...shadows.card },
   primaryButtonText: { color: '#FFFFFF', fontSize: 18, fontWeight: '700' },
   buttonDisabled: { opacity: 0.75 },
-  tabBar: { minHeight: 74, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface },
+  tabBar: { minHeight: 74, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
   tab: { minWidth: 76, minHeight: 62, alignItems: 'center', justifyContent: 'center', gap: 4, paddingHorizontal: 8 },
   tabIcon: { position: 'relative' },
   requestBadge: { position: 'absolute', top: -7, right: -13, minWidth: 18, height: 18, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, borderRadius: 9, backgroundColor: colors.danger },
@@ -1174,7 +1207,7 @@ const styles = StyleSheet.create({
   tabLabelSelected: { color: colors.primary },
   requestCountError: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingHorizontal: 12, paddingVertical: 8, marginBottom: 12, borderRadius: 12, backgroundColor: '#FEF2F2' },
   requestCountErrorText: { flex: 1, color: colors.danger, fontSize: 13, lineHeight: 18 },
-  newRequestCard: { position: 'relative', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: 12, padding: 16, marginBottom: 14, borderWidth: 1, borderColor: '#BFD5FF', borderRadius: 22, backgroundColor: colors.primarySoft },
+  newRequestCard: { position: 'relative', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: 12, padding: 16, marginBottom: 14, borderWidth: 1, borderColor: '#BFD5FF', borderRadius: radii.xl, backgroundColor: colors.primarySoft, ...shadows.card },
   newRequestIcon: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 21, backgroundColor: colors.surface },
   newRequestCopy: { flex: 1, paddingRight: 22 },
   newRequestEyebrow: { color: colors.primary, fontSize: 11, fontWeight: '800', letterSpacing: 0.8, marginBottom: 3 },
@@ -1192,7 +1225,7 @@ const styles = StyleSheet.create({
   newRequestDeclineText: { color: colors.text, fontSize: 15, fontWeight: '700' },
   quickReason: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 15, borderWidth: 1, borderColor: colors.border, borderRadius: 16, backgroundColor: colors.surface },
   quickReasonText: { color: colors.text, fontSize: 15, fontWeight: '700' },
-  weeklySection: { padding: 16, marginBottom: 14, borderWidth: 1, borderColor: colors.border, borderRadius: 22, backgroundColor: colors.surface },
+  weeklySection: { padding: 16, marginBottom: 14, borderWidth: 1, borderColor: colors.border, borderRadius: radii.xl, backgroundColor: colors.surface, ...shadows.card },
   weeklyHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   availabilityCount: { minWidth: 82, alignItems: 'center', paddingHorizontal: 10, paddingVertical: 7, borderRadius: 13, backgroundColor: colors.primarySoft },
   availabilityCountValue: { color: colors.primary, fontSize: 14, fontWeight: '800' },
@@ -1215,7 +1248,7 @@ const styles = StyleSheet.create({
   calendarLinkRow: { minHeight: 32, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingHorizontal: 6, flexShrink: 0 },
   calendarLink: { color: colors.primary, fontSize: 12, fontWeight: '700' },
   calendarDetails: { padding: 14, marginBottom: 16, borderRadius: 16, backgroundColor: colors.primarySoft },
-  shiftCard: { padding: 18, marginBottom: 16, borderWidth: 1, borderColor: colors.border, borderRadius: 22, backgroundColor: colors.surface },
+  shiftCard: { padding: 18, marginBottom: 16, borderWidth: 1, borderColor: colors.border, borderRadius: radii.xl, backgroundColor: colors.surface, ...shadows.card },
   activeStatus: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, borderWidth: 1 },
   activeStatusOn: { backgroundColor: colors.successSoft, borderColor: '#A7F3D0' },
   activeStatusOff: { backgroundColor: colors.surfaceMuted, borderColor: colors.border },
@@ -1272,7 +1305,7 @@ const styles = StyleSheet.create({
   profileMetricValue: { color: colors.primary, fontSize: 15, fontWeight: '800' },
   profileMetricLabel: { color: colors.muted, fontSize: 9, marginTop: 1 },
   metricDot: { width: 4, height: 4, borderRadius: 2, backgroundColor: '#CBD5E1' },
-  profileSectionCard: { padding: 16, marginBottom: 14, borderWidth: 1, borderColor: colors.border, borderRadius: 22, backgroundColor: colors.surface, shadowColor: colors.text, shadowOpacity: 0.025, shadowRadius: 10, shadowOffset: { width: 0, height: 2 }, elevation: 1 },
+  profileSectionCard: { padding: 16, marginBottom: 14, borderWidth: 1, borderColor: colors.border, borderRadius: radii.xl, backgroundColor: colors.surface, ...shadows.card },
   sectionHeadingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12 },
   profileSectionTitle: { color: '#64748B', fontSize: 12, fontWeight: '600', letterSpacing: 0.8 },
   credentialRow: { minHeight: 62, flexDirection: 'row', alignItems: 'center', gap: 11, padding: 10, marginBottom: 8, borderRadius: 15, backgroundColor: colors.screenTop },

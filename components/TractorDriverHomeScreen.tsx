@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, BackHandler, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import Text from './AppText';
@@ -7,8 +7,11 @@ import AppTextInput from './AppTextInput';
 import PlaceAutocompleteField from './PlaceAutocompleteField';
 import { updateProfile, updateTractorLocation, type UpdateProfileInput, type UserProfile } from '../api/profile';
 import { fetchBookings, type BookingListItem } from '../api/requests';
-import { colors } from '../theme';
+import { appHeaderButton, colors, radii, shadows, spacing } from '../theme';
 import LogoutConfirmModal from './LogoutConfirmModal';
+import { MotionPressable, StatusBadge } from './ui';
+
+const Pressable = MotionPressable;
 
 type DriverScreen = 'home' | 'schedule' | 'profile' | 'earnings' | 'edit';
 type TractorServiceMode = 'tractor_driver' | 'driver_only';
@@ -180,6 +183,17 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
     setScreen(initialScreen);
   }, [initialScreen]);
 
+  useEffect(() => {
+    if (Platform.OS !== 'android' || screen === 'home') return undefined;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      setScreen(screen === 'edit' && !editFromHome ? 'profile' : 'home');
+      setEditFromHome(false);
+      setError('');
+      return true;
+    });
+    return () => subscription.remove();
+  }, [editFromHome, screen]);
+
   const todayKey = farmDateKey(new Date());
   const todayBookings = tractorBookings.filter((item) =>
     item.request.startAt && farmDateKey(new Date(item.request.startAt)) === todayKey);
@@ -200,7 +214,7 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
         <View style={styles.headerCopy}>
           <Text style={styles.eyebrow}>{profile.tractorServiceMode === 'driver_only' ? 'DRIVER' : 'TRACTOR DRIVER'}</Text>
           <Text style={styles.title}>{screenTitle ?? <>Ready to <Text style={styles.titleAccent}>work?</Text></>}</Text>
-          <Text style={styles.subtitle}>{screen === 'home' ? 'పని చేయడానికి సిద్ధమా?' : screen === 'schedule' ? 'Your bookings and availability.' : screen === 'earnings' ? 'Completed jobs.' : screen === 'edit' ? (editFromHome ? 'Choose how to work and set your rate.' : 'Keep your service details up to date.') : profile.tractorServiceMode === 'tractor_driver' ? 'Your tractor service details.' : 'Your driver service details.'}</Text>
+          <Text style={styles.subtitle}>{screen === 'home' ? 'Manage your availability and jobs.' : screen === 'schedule' ? 'Your bookings and availability.' : screen === 'earnings' ? 'Completed tractor jobs.' : screen === 'edit' ? (editFromHome ? 'Choose how to work and set your rate.' : 'Keep your service details up to date.') : profile.tractorServiceMode === 'tractor_driver' ? 'Your tractor service details.' : 'Your driver service details.'}</Text>
         </View>
         {screen === 'profile' && <Pressable style={styles.profileEditButton} onPress={() => { setEditFromHome(false); setScreen('edit'); }} accessibilityRole="button" accessibilityLabel="Edit profile">
           <Ionicons name="pencil" size={18} color={colors.primary} />
@@ -268,7 +282,6 @@ function HomeContent({ profile, todayBookings, bookingsError, onOpenSchedule, ra
     <View style={styles.serviceCard}>
       <View style={styles.serviceIcon}><MaterialCommunityIcons name={bringsTractor ? 'tractor-variant' : 'account-outline'} size={30} color={colors.primary} /></View>
       <View style={styles.serviceCopy}><Text style={styles.cardTitle}>{bringsTractor ? profile.tractorBrand || 'Your tractor' : 'Driver service'}</Text><Text style={styles.cardText}>{bringsTractor ? `${profile.tractorModel || 'Tractor service'} · ${profile.tractorHorsepower || 'HP not set'}` : 'Drive the farmer’s tractor'}</Text><Text style={styles.cardText}>{rateLabel}</Text></View>
-      {profile.tractorLicenceStatus === 'approved' && <View style={styles.verifiedPill}><Text style={styles.verifiedText}>LICENCE VERIFIED</Text></View>}
     </View>
     <Pressable style={styles.availabilityCard} onPress={onChangeService} disabled={profile.tractorOnline} accessibilityRole="button" accessibilityState={{ disabled: profile.tractorOnline }}><View style={styles.serviceCopy}><Text style={styles.sectionTitle}>{bringsTractor ? 'Tractor + driver' : 'Driver only'}</Text><Text style={styles.cardText}>{profile.tractorOnline ? 'Go offline to change service' : 'Change service before going online'}</Text></View><Ionicons name="chevron-forward" size={21} color={colors.muted} /></Pressable>
     <Pressable style={[styles.availabilityCard, profile.tractorOnline && styles.onlineCard, profile.tractorInRepair && styles.repairAvailabilityCard]} onPress={onToggleOnline} disabled={saving || profile.tractorInRepair} accessibilityRole="switch" accessibilityState={{ checked: profile.tractorOnline, disabled: saving || profile.tractorInRepair }}>
@@ -288,7 +301,7 @@ function HomeContent({ profile, todayBookings, bookingsError, onOpenSchedule, ra
     {todayBookings.map((item) => item.request.startAt && <View key={item.request.id} style={styles.scheduleCard}>
       <View style={styles.scheduleIcon}><Ionicons name="time-outline" size={19} color={colors.primary} /></View>
       <View style={styles.scheduleCopy}><Text style={styles.cardTitle}>{item.request.workType}</Text><Text style={styles.cardText}>{tractorTimeLabel(item.request.startAt, item.request.durationHours ?? 0)} · {item.request.durationHours} hours</Text></View>
-      <Text style={styles.scheduleOffer}>₹{item.request.payPerDay.toLocaleString('en-IN')}</Text>
+      <View style={styles.scheduleMeta}><StatusBadge label="Confirmed" icon="checkmark-circle-outline" /><Text style={styles.scheduleOffer}>₹{item.request.payPerDay.toLocaleString('en-IN')}</Text></View>
     </View>)}
     {!todayBookings.length && <View style={styles.scheduleEmpty}>
       <Text style={styles.cardText}>{bookingsError || `No ${bringsTractor ? 'tractor' : 'driver'} hours booked today. Future bookings are shown in Schedule.`}</Text>
@@ -456,7 +469,7 @@ function EarningsContent({ bookings, loading, error, onOpenBookings }: {
     {bookings.map((item) => <View key={item.request.id} style={styles.scheduleCard}>
       <View style={styles.scheduleIcon}><Ionicons name="checkmark-circle-outline" size={19} color={colors.success} /></View>
       <View style={styles.scheduleCopy}><Text style={styles.cardTitle}>{item.request.workType}</Text><Text style={styles.cardText}>{formatOfferDate(item.request.startAt)} · {item.farmer?.name || 'Farmer'}</Text></View>
-      <Text style={styles.scheduleOffer}>₹{item.request.payPerDay.toLocaleString('en-IN')}</Text>
+      <View style={styles.scheduleMeta}><StatusBadge label="Completed" icon="checkmark-circle-outline" /><Text style={styles.scheduleOffer}>₹{item.request.payPerDay.toLocaleString('en-IN')}</Text></View>
     </View>)}
     <Pressable style={styles.profileLink} onPress={() => onOpenBookings()} accessibilityRole="button"><Text style={styles.profileLinkText}>View all bookings</Text><Ionicons name="arrow-forward" size={18} color={colors.primary} /></Pressable>
   </>;
@@ -478,7 +491,7 @@ function formatOfferDate(startAt: string | null): string {
 function ProfileContent({ profile, rateLabel, onEdit, onOpenEarnings, onOpenHelpSupport, onOpenLogout }: { profile: UserProfile; rateLabel: string; onEdit: () => void; onOpenEarnings: () => void; onOpenHelpSupport?: () => void; onOpenLogout: () => void }) {
   const bringsTractor = profile.tractorServiceMode === 'tractor_driver';
   return <>
-    <View style={styles.profileHero}><View style={styles.avatar}><Text style={styles.avatarText}>{profile.firstName.charAt(0).toUpperCase() || 'D'}</Text></View><Text style={styles.profileName}>{`${profile.firstName} ${profile.lastName}`.trim() || 'Driver'}</Text><View style={styles.verifiedPill}><Text style={styles.verifiedText}>{profile.tractorLicenceStatus === 'approved' ? 'LICENCE VERIFIED' : 'LICENCE CHECKING'}</Text></View></View>
+    <View style={styles.profileHero}><View style={styles.avatar}><Text style={styles.avatarText}>{profile.firstName.charAt(0).toUpperCase() || 'D'}</Text></View><Text style={styles.profileName}>{`${profile.firstName} ${profile.lastName}`.trim() || 'Driver'}</Text></View>
     <View style={styles.detailCard}><DetailRow icon="account-outline" label="Service mode" value={bringsTractor ? 'Tractor + driver' : 'Driver only'} />{bringsTractor && <><DetailRow icon="tractor-variant" label="Tractor" value={`${profile.tractorBrand || 'Not set'}${profile.tractorModel ? ` ${profile.tractorModel}` : ''}${profile.tractorHorsepower ? ` · ${profile.tractorHorsepower}` : ''}`} /><DetailRow icon="tools" label="Attachments" value={profile.tractorAttachments.join(', ') || 'None added'} /></>}<DetailRow icon="wallet-outline" label="Rate" value={rateLabel} /><DetailRow icon="map-marker-outline" label="Work location" value={profile.homeAddress || 'Not set'} /><DetailRow icon="map-marker-outline" label="Travel up to" value={`${profile.tractorTravelRadius ?? '—'} km`} /></View>
     <Pressable style={styles.editServiceButton} onPress={onEdit} accessibilityRole="button"><Text style={styles.editServiceText}>Edit service profile</Text></Pressable>
     <Pressable style={styles.availabilityCard} onPress={onOpenEarnings} accessibilityRole="button"><Text style={styles.sectionTitle}>Earnings</Text><Ionicons name="chevron-forward" size={21} color={colors.muted} /></Pressable>
@@ -503,24 +516,47 @@ function EditProfileContent({ profile, serviceOnly, onCancel, onSaved }: { profi
   const [travelRadius, setTravelRadius] = useState(profile.tractorTravelRadius?.toString() ?? '10');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-const compactService = serviceOnly && !!profile.firstName.trim() && !!profile.homeAddress.trim() && profile.homeLatitude != null && profile.homeLongitude != null && !!profile.tractorTravelRadius;
-function chooseServiceMode(next: TractorServiceMode) { if (next !== serviceMode) { setRate(next === profile.tractorServiceMode ? profile.tractorRate?.toString() ?? '' : ''); setServiceMode(next); if (next === profile.tractorServiceMode) setRateType(profile.tractorRateType ?? 'day'); setError(''); } }
+  const [fieldError, setFieldError] = useState<{ field: string; message: string } | null>(null);
+  const compactService = serviceOnly && !!profile.firstName.trim() && !!profile.homeAddress.trim() && profile.homeLatitude != null && profile.homeLongitude != null && !!profile.tractorTravelRadius;
+
+  function clearFieldError(field: string) {
+    if (fieldError?.field === field) setFieldError(null);
+  }
+
+  function showFieldError(field: string, message: string) {
+    setError('');
+    setFieldError({ field, message });
+  }
+
+  function chooseServiceMode(next: TractorServiceMode) {
+    if (next !== serviceMode) {
+      setRate(next === profile.tractorServiceMode ? profile.tractorRate?.toString() ?? '' : '');
+      setServiceMode(next);
+      if (next === profile.tractorServiceMode) setRateType(profile.tractorRateType ?? 'day');
+      clearFieldError('serviceMode');
+      setError('');
+    }
+  }
 
   async function save() {
-    if (!firstName.trim() || !address.trim() || !coordinates || !Number(rate) || !Number(travelRadius)) {
-      setError(compactService && !Number(rate) ? 'Enter a rate for this service.' : 'Enter your name, work location, rate, and travel distance.');
-      return;
-    }
+    if (!firstName.trim()) { showFieldError('firstName', 'Enter your first name.'); return; }
+    if (!lastName.trim()) { showFieldError('lastName', 'Enter your last name.'); return; }
+    if (!address.trim() || !coordinates) { showFieldError('address', 'Search and select your work location.'); return; }
+    const rateAmount = Number(rate);
+    if (!rate.trim() || !Number.isFinite(rateAmount) || rateAmount <= 0) { showFieldError('rate', 'Enter a rate greater than ₹0.'); return; }
+    const radius = Number(travelRadius);
+    if (!travelRadius.trim() || !Number.isFinite(radius) || radius <= 0) { showFieldError('travelRadius', 'Enter a travel distance greater than 0 km.'); return; }
     if (serviceMode === 'tractor_driver' && !tractorBrand.trim()) {
-      setError('Add your tractor company before choosing Tractor + driver.');
+      showFieldError('tractorBrand', 'Add your tractor company before choosing Tractor + driver.');
       return;
     }
     if (profile.tractorOnline && serviceMode !== profile.tractorServiceMode) {
-      setError('Go offline before changing your service mode.');
+      showFieldError('serviceMode', 'Go offline before changing your service mode.');
       return;
     }
     setSaving(true);
     setError('');
+    setFieldError(null);
     try {
       const saved = await updateProfile(profile.id, {
         firstName: firstName.trim(),
@@ -547,32 +583,36 @@ function chooseServiceMode(next: TractorServiceMode) { if (next !== serviceMode)
   }
 
   return <View style={styles.editCard}>
-    {!compactService && <EditField label="First name" value={firstName} onChangeText={setFirstName} placeholder="Enter your first name" />}
-    {!compactService && <EditField label="Last name" value={lastName} onChangeText={setLastName} placeholder="Enter your last name" />}
+    {!compactService && <EditField label="First name" value={firstName} onChangeText={(value) => { clearFieldError('firstName'); setFirstName(value); }} placeholder="Enter your first name" error={fieldError?.field === 'firstName' ? fieldError.message : undefined} />}
+    {!compactService && <EditField label="Last name" value={lastName} onChangeText={(value) => { clearFieldError('lastName'); setLastName(value); }} placeholder="Enter your last name" error={fieldError?.field === 'lastName' ? fieldError.message : undefined} />}
     <Text style={styles.fieldLabel}>SERVICE MODE</Text>
     <View style={styles.serviceModeOptions} accessibilityRole="radiogroup">
       <ServiceModeOption selected={serviceMode === 'tractor_driver'} onPress={() => chooseServiceMode('tractor_driver')} title="Tractor + driver" description="I bring my tractor and drive it." icon="tractor-variant" />
       <ServiceModeOption selected={serviceMode === 'driver_only'} onPress={() => chooseServiceMode('driver_only')} title="Driver only" description="I drive the farmer’s tractor." icon="account-outline" />
     </View>
+    {fieldError?.field === 'serviceMode' && <Text style={styles.fieldError} accessibilityRole="alert">{fieldError.message}</Text>}
     {serviceMode !== profile.tractorServiceMode && <Text style={styles.modeWarning}>Enter the rate and check the unit for this service.</Text>}
     {profile.tractorOnline && serviceMode !== profile.tractorServiceMode && <Text style={styles.modeWarning}>Go offline from Home before saving a different service mode.</Text>}
     {!compactService && <PlaceAutocompleteField
       label="Work location"
       value={address}
       onChangeText={(value) => {
+        clearFieldError('address');
         setAddress(value);
         setMapLink(null);
         setCoordinates(null);
       }}
       onSelect={(place) => {
+        clearFieldError('address');
         setAddress(place.address);
         setMapLink(place.mapLink);
         setCoordinates({ latitude: place.latitude, longitude: place.longitude });
       }}
       hint={coordinates ? 'Location selected.' : 'Search and select your work location.'}
     />}
+    {fieldError?.field === 'address' && <Text style={styles.fieldError} accessibilityRole="alert">{fieldError.message}</Text>}
     {serviceMode === 'tractor_driver' && (!compactService || !tractorBrand.trim()) && <>
-      <EditField label="Tractor brand" value={tractorBrand} onChangeText={setTractorBrand} placeholder="For example: Mahindra" />
+      <EditField label="Tractor brand" value={tractorBrand} onChangeText={(value) => { clearFieldError('tractorBrand'); setTractorBrand(value); }} placeholder="For example: Mahindra" error={fieldError?.field === 'tractorBrand' ? fieldError.message : undefined} />
       <EditField label="Tractor model" value={tractorModel} onChangeText={setTractorModel} placeholder="For example: 575 DI" />
       <EditField label="Horsepower" value={tractorHorsepower} onChangeText={setTractorHorsepower} placeholder="For example: 45 HP" />
       <EditField label="Attachments" value={attachments} onChangeText={setAttachments} placeholder="Comma-separated, e.g. Plough, Rotavator" />
@@ -583,13 +623,14 @@ function chooseServiceMode(next: TractorServiceMode) { if (next !== serviceMode)
         <Text style={[styles.bufferText, rateType === value && styles.bufferTextSelected]}>Per {value}</Text>
       </Pressable>)}
     </View>
-    <EditField label={`Rate (₹ / ${rateType})`} value={rate} onChangeText={setRate} placeholder="For example: 700" keyboardType="number-pad" />
+    <EditField label={`Rate (₹ / ${rateType})`} value={rate} onChangeText={(value) => { clearFieldError('rate'); setRate(value); }} placeholder="For example: 700" keyboardType="number-pad" error={fieldError?.field === 'rate' ? fieldError.message : undefined} />
     {!compactService && <EditField
       label="Travel distance (km)"
       value={travelRadius}
-      onChangeText={setTravelRadius}
+      onChangeText={(value) => { clearFieldError('travelRadius'); setTravelRadius(value); }}
       placeholder="For example: 10"
       keyboardType="number-pad"
+      error={fieldError?.field === 'travelRadius' ? fieldError.message : undefined}
     />}
     {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
     <View style={styles.editActions}>
@@ -603,12 +644,13 @@ function chooseServiceMode(next: TractorServiceMode) { if (next !== serviceMode)
   </View>;
 }
 
-function EditField({ label, value, onChangeText, placeholder, keyboardType = 'default' }: {
+function EditField({ label, value, onChangeText, placeholder, keyboardType = 'default', error }: {
   label: string;
   value: string;
   onChangeText: (value: string) => void;
   placeholder: string;
   keyboardType?: 'default' | 'number-pad';
+  error?: string;
 }) {
   return <View style={styles.editField}>
     <Text style={styles.fieldLabel}>{label}</Text>
@@ -621,6 +663,7 @@ function EditField({ label, value, onChangeText, placeholder, keyboardType = 'de
       keyboardType={keyboardType}
       accessibilityLabel={label}
     />
+    {!!error && <Text style={styles.fieldError} accessibilityRole="alert">{error}</Text>}
   </View>;
 }
 
@@ -638,21 +681,21 @@ function TabButton({ label, icon, selected, onPress }: { label: string; icon: ke
 const styles = StyleSheet.create({
   centeredContent: { width: '100%', maxWidth: 480, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 8, paddingBottom: 28 },
   page: { flex: 1, backgroundColor: 'transparent' },
-  content: { padding: 20, paddingBottom: 28 },
+  content: { padding: spacing.xl, paddingBottom: 28 },
   header: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: 20 },
-  headerBack: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22, backgroundColor: colors.surface },
-  profileEditButton: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, shadowColor: colors.text, shadowOpacity: 0.04, shadowRadius: 7, shadowOffset: { width: 0, height: 2 }, elevation: 1 },
+  headerBack: { ...appHeaderButton },
+  profileEditButton: { ...appHeaderButton },
   headerCopy: { flex: 1 },
   eyebrow: { color: colors.primary, fontSize: 11, fontWeight: '800', letterSpacing: 1, marginTop: 3 },
   title: { color: colors.text, fontSize: 32, lineHeight: 39, fontWeight: '800', letterSpacing: -0.8 },
   titleAccent: { color: colors.primary },
   subtitle: { color: colors.muted, fontSize: 15, lineHeight: 22, marginTop: 4 },
-  serviceCard: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16, marginBottom: 14, borderRadius: 22, backgroundColor: colors.surface },
+  serviceCard: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16, marginBottom: 14, borderRadius: radii.xl, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
   serviceIcon: { width: 54, height: 54, alignItems: 'center', justifyContent: 'center', borderRadius: 18, backgroundColor: colors.primarySoft },
   serviceCopy: { flex: 1 },
   cardTitle: { color: colors.text, fontSize: 17, fontWeight: '800' },
   cardText: { color: colors.muted, fontSize: 13, lineHeight: 19, marginTop: 3 },
-  availabilityCard: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: 17, marginBottom: 14, borderRadius: 20, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  availabilityCard: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: 17, marginBottom: 14, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
   onlineCard: { borderColor: colors.success, backgroundColor: colors.successSoft },
   repairAvailabilityCard: { borderColor: colors.warning, backgroundColor: colors.warningSoft },
   switch: { width: 46, height: 26, justifyContent: 'center', padding: 3, borderRadius: 14, backgroundColor: colors.border },
@@ -671,6 +714,7 @@ const styles = StyleSheet.create({
   scheduleCard: { flexDirection: 'row', alignItems: 'center', gap: 11, padding: 13, marginBottom: 8, borderRadius: 18, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   scheduleIcon: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 13, backgroundColor: colors.primarySoft },
   scheduleCopy: { flex: 1, minWidth: 0 },
+  scheduleMeta: { alignItems: 'flex-end', gap: 6 },
   scheduleOffer: { color: colors.text, fontSize: 13, fontWeight: '800' },
   scheduleEmpty: { padding: 13, marginBottom: 12, borderRadius: 18, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
   dayTabs: { flexDirection: 'row', gap: 8, marginBottom: 12 },
@@ -728,7 +772,7 @@ const styles = StyleSheet.create({
   primaryButton: { minHeight: 56, alignItems: 'center', justifyContent: 'center', borderRadius: 28, backgroundColor: colors.primary },
   primaryButtonText: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
   disabled: { opacity: 0.6 },
-  profileHero: { alignItems: 'center', padding: 20, marginBottom: 14, borderRadius: 28, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, shadowColor: colors.primary, shadowOpacity: 0.06, shadowRadius: 18, shadowOffset: { width: 0, height: 4 }, elevation: 2 },
+  profileHero: { alignItems: 'center', padding: 20, marginBottom: 14, borderRadius: radii.xl, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
   avatar: { width: 72, height: 72, alignItems: 'center', justifyContent: 'center', borderRadius: 36, backgroundColor: colors.primarySoft },
   avatarText: { color: colors.primary, fontSize: 28, fontWeight: '800' },
   profileName: { color: colors.text, fontSize: 22, fontWeight: '800', marginTop: 10 },
@@ -746,6 +790,7 @@ const styles = StyleSheet.create({
   editCard: { padding: 15, marginBottom: 14, borderRadius: 25, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, shadowColor: colors.text, shadowOpacity: 0.035, shadowRadius: 14, shadowOffset: { width: 0, height: 3 }, elevation: 1 },
   editField: { marginBottom: 14 },
   fieldLabel: { color: colors.muted, fontSize: 12, fontWeight: '700', marginBottom: 7 },
+  fieldError: { color: colors.danger, fontSize: 12, lineHeight: 17, marginTop: 5 },
   editInput: { minHeight: 52, borderWidth: 1, borderColor: colors.border, borderRadius: 17, paddingHorizontal: 14, color: colors.text, backgroundColor: colors.surface, fontSize: 15 },
   editActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 8 },
   cancelButton: { minHeight: 46, paddingHorizontal: 15, justifyContent: 'center', borderRadius: 23 },

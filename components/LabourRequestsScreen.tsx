@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Image, Linking, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, AppState, Image, Linking, Modal, ScrollView, StyleSheet, View } from 'react-native';
 import * as Location from 'expo-location';
 import Text from './AppText';
 import { Ionicons } from '@expo/vector-icons';
@@ -23,16 +23,19 @@ import {
   fetchFarmerRatingSummary,
 } from '../api/workers';
 import RateFarmerScreen from './RateFarmerScreen';
-import { colors } from '../theme';
+import { appHeader, appHeaderButton, colors } from '../theme';
 import { updateTractorLocation } from '../api/profile';
 import BookingChat from './BookingChat';
 import type { ReportTarget } from './supportTypes';
-import { PrimaryButton as SharedPrimaryButton, SecondaryButton as SharedSecondaryButton } from './ui';
+import { MotionPressable, PrimaryButton as SharedPrimaryButton, SecondaryButton as SharedSecondaryButton, StatusBadge } from './ui';
+
+const Pressable = MotionPressable;
 
 type Props = {
   workerId: string;
   initialRequestId?: string;
   bookingsMode?: boolean;
+  tractorMode?: boolean;
   showBookingTabs?: boolean;
   onBackToHome: () => void;
   onOpenBookings?: () => void;
@@ -126,7 +129,18 @@ function distanceLabel(distanceKm: number | null | undefined, isApproximate = fa
     : 'Driving distance unavailable';
 }
 
-export default function LabourRequestsScreen({ workerId, initialRequestId, bookingsMode = false, showBookingTabs = false, onBackToHome, onOpenBookings, onOpenProfile, onOpenRequests, onReportUser }: Props) {
+function workerRequestStatusLabel(item: WorkerRequest, detail = false): string {
+  if (item.bookingStatus === 'completed') return 'Completed';
+  if (item.bookingStatus === 'cancelled') return 'Cancelled';
+  if (item.responseStatus === 'pending' && item.request.serviceType === 'tractor' && item.request.status === 'filled') return detail ? 'No longer available' : 'Unavailable';
+  if (item.responseStatus === 'pending') return detail ? 'Awaiting your response' : 'New request';
+  if (item.responseStatus === 'accepted') return item.bookingStatus === 'confirmed' ? 'Confirmed' : 'Accepted';
+  if (item.responseStatus === 'expired') return 'Expired';
+  if (item.responseStatus === 'cancelled') return 'Cancelled';
+  return 'Declined';
+}
+
+export default function LabourRequestsScreen({ workerId, initialRequestId, bookingsMode = false, tractorMode = false, showBookingTabs = false, onBackToHome, onOpenBookings, onOpenProfile, onOpenRequests, onReportUser }: Props) {
   const [bucket, setBucket] = useState<WorkerRequestBucket>(() => bookingsMode ? 'accepted' : 'new');
   const [requests, setRequests] = useState<Record<WorkerRequestBucket, WorkerRequest[]>>({
     new: [],
@@ -475,17 +489,9 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
       </Pressable>
       <View style={styles.headerCopy}>
         <Text style={styles.heading}>{detail ? bookingsMode ? 'Booking details' : 'Request details' : bookingsMode ? 'Bookings' : 'Requests'}</Text>
-        <Text style={styles.subtitle}>{detail ? 'పని వివరాలు, మీ సమాధానం.' : bookingsMode ? 'మీ ట్రాక్టర్ బుకింగ్‌లు' : 'రైతుల నుండి వచ్చిన పనులు'}</Text>
+        <Text style={styles.subtitle}>{detail ? 'Work details and your response.' : bookingsMode ? (tractorMode ? 'Your tractor bookings.' : 'Your bookings.') : 'Work requests from farmers.'}</Text>
       </View>
-      <Pressable
-        style={styles.refreshButton}
-        onPress={() => { void loadRequests(); }}
-        disabled={loading || responding}
-        accessibilityRole="button"
-        accessibilityLabel="Refresh requests"
-      >
-        <Icon name="refresh-outline" color={colors.primary} />
-      </Pressable>
+      <View style={styles.headerEndSpacer} />
     </View>
 
     {detail ? <ScrollView contentContainerStyle={styles.detailContent} showsVerticalScrollIndicator={false}>
@@ -495,13 +501,7 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
           : <View style={styles.avatar}><Text style={styles.avatarText}>{detail.farmer?.name.charAt(0).toUpperCase() || '?'}</Text></View>}
         <View style={styles.farmerCopy}>
           <Text style={styles.farmerName}>{detail.farmer?.name || 'Farmer profile unavailable'}</Text>
-          <Text style={styles.statusText}>{detail.bookingStatus === 'completed' ? 'Job completed'
-            : detail.bookingStatus === 'cancelled' ? 'Booking cancelled'
-            : detail.responseStatus === 'pending' && detail.request.serviceType === 'tractor' && detail.request.status === 'filled' ? 'Another driver accepted this offer'
-            : detail.responseStatus === 'pending' ? 'Awaiting your response'
-            : detail.responseStatus === 'accepted' ? 'You accepted this request'
-              : detail.responseStatus === 'expired' ? 'This request expired'
-                : detail.responseStatus === 'cancelled' ? 'This request was cancelled' : 'You declined this request'}</Text>
+          <StatusBadge label={workerRequestStatusLabel(detail, true)} />
           {!!farmerRatingSummary?.reviewCount && <Text style={styles.farmerRating}>
             ★ {farmerRatingSummary.averageRating?.toFixed(1) ?? '—'} · {farmerRatingSummary.reviewCount} {farmerRatingSummary.reviewCount === 1 ? 'rating' : 'ratings'}
           </Text>}
@@ -612,7 +612,7 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
           : activeRequests.length === 0 ? <View style={styles.emptyCard}>
             <Icon name={bucket === 'new' ? 'mail-open-outline' : bucket === 'accepted' ? 'checkmark-circle-outline' : 'time-outline'} size={34} color={colors.primary} />
             <Text style={styles.emptyTitle}>{bookingsMode ? bucket === 'accepted' ? 'No upcoming bookings' : 'No past bookings' : bucket === 'new' ? 'No new requests' : bucket === 'accepted' ? 'No accepted requests' : 'No past requests'}</Text>
-            <Text style={styles.emptyText}>{bookingsMode ? 'Accepted tractor jobs will appear here.' : bucket === 'new' ? 'Farmer requests appear here.' : 'Past requests appear here.'}</Text>
+            <Text style={styles.emptyText}>{bookingsMode ? (tractorMode ? 'Accepted tractor jobs will appear here.' : 'Accepted bookings will appear here.') : bucket === 'new' ? 'Farmer requests appear here.' : 'Past requests appear here.'}</Text>
           </View> : activeRequests.map((item) => <RequestCard
             key={`${item.request.id}-${item.responseStatus}`}
             item={item}
@@ -819,14 +819,7 @@ function RequestCard({ item, bucket, now, onOpen, onAccept, onCall, onDecline, r
         </Pressable>
         <Pressable style={styles.declineButton} onPress={onOpen} accessibilityRole="button"><Text style={styles.declineButtonText}>Details</Text></Pressable>
       </View>
-      : <Text style={styles.responseLabel}>
-        {item.request.serviceType === 'tractor' && item.request.status === 'filled' && item.responseStatus === 'pending'
-          ? 'Another driver accepted this offer'
-          : item.bookingStatus === 'completed' ? 'Done'
-          : item.bookingStatus === 'cancelled' ? 'Cancelled'
-          : item.responseStatus === 'accepted' ? 'Accepted' : item.responseStatus === 'declined' ? 'Declined'
-          : item.responseStatus === 'expired' ? 'Expired' : item.responseStatus === 'cancelled' ? 'Cancelled' : 'Request unavailable'}
-      </Text>}
+      : <StatusBadge label={workerRequestStatusLabel(item)} />}
     {item.responseStatus === 'declined' && declineReasonLabel(item.declineReason) && <Text style={styles.declineReasonText}>
       Reason: {declineReasonLabel(item.declineReason)}
     </Text>}
@@ -863,12 +856,12 @@ function SecondaryButton({ label, onPress, disabled }: { label: string; onPress:
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: 'transparent' },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 12, backgroundColor: 'transparent' },
-  backButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border, borderRadius: 24, backgroundColor: colors.surface },
+  header: { ...appHeader },
+  backButton: { ...appHeaderButton },
   headerCopy: { flex: 1 },
   heading: { color: colors.text, fontSize: 28, lineHeight: 34, fontWeight: '800', letterSpacing: -0.6 },
   subtitle: { color: colors.muted, fontSize: 14, lineHeight: 20, marginTop: 2 },
-  refreshButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22, backgroundColor: colors.surface },
+  headerEndSpacer: { width: 44, height: 44 },
   tabs: { flexDirection: 'row', gap: 4, marginHorizontal: 20, marginBottom: 4, padding: 4, borderRadius: 17, backgroundColor: colors.surfaceMuted },
   tab: { minHeight: 46, flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, borderRadius: 13 },
   tabSelected: { backgroundColor: colors.surface },
