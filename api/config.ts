@@ -4,3 +4,4 @@ const defaultApiUrl = process.env.NODE_ENV === 'development'
   : 'https://farmhands-73ad.onrender.com/api';
 
 export const API_URL = (configuredApiUrl?.trim() || defaultApiUrl).replace(/\/+$/, '');
+// test
