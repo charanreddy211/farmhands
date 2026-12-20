@@ -49,6 +49,14 @@ const Pressable = MotionPressable;
 
 type NetworkTab = 'find' | 'bookings' | 'alerts' | 'workers' | 'reviews';
 type StoredSession = { userId: string; phone: string; expiresAt: number };
+type TractorFlowSelection = {
+  initialWorkerId?: string;
+  scheduledDate: string;
+  tractorMode: 'with_tractor' | 'driver_only';
+  durationHours: number;
+  farmId: string | null;
+  location: { address: string; latitude: number; longitude: number } | null;
+};
 
 function normalizePhoneInput(value: string): string {
   const digits = value.replace(/\D/g, '');
@@ -136,7 +144,7 @@ export default function App() {
   const [supportScreen, setSupportScreen] = useState<'help' | 'report' | null>(null);
   const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
   const [tractorFlowOpen, setTractorFlowOpen] = useState(false);
-  const [initialTractorWorkerId, setInitialTractorWorkerId] = useState<string | null>(null);
+  const [tractorFlowSelection, setTractorFlowSelection] = useState<TractorFlowSelection | null>(null);
   const [reportTarget, setReportTarget] = useState<ReportTarget>({ userId: null, name: 'Farmhands support', role: 'farmer' });
   const [pendingPushData, setPendingPushData] = useState<Record<string, unknown> | null>(null);
   const [authError, setAuthError] = useState('');
@@ -296,6 +304,7 @@ export default function App() {
         return true;
       }
       if (tractorFlowOpen) {
+        setTractorFlowSelection(null);
         setTractorFlowOpen(false);
         return true;
       }
@@ -318,6 +327,9 @@ export default function App() {
 
   const routePushNotification = useCallback((rawData: Record<string, unknown>) => {
     const type = typeof rawData.type === 'string' ? rawData.type : '';
+    const recipientRole = rawData.recipientRole === 'farmer' || rawData.recipientRole === 'worker'
+      ? rawData.recipientRole
+      : null;
     const requestId = typeof rawData.requestId === 'string' ? rawData.requestId : '';
     const workerId = typeof rawData.workerId === 'string' ? rawData.workerId : '';
     if (!userId || !profile) {
@@ -325,7 +337,10 @@ export default function App() {
       return;
     }
     setPendingPushData(null);
-    if (profile.roles.includes('labour')) {
+    // The explicit audience matters for multi-role accounts. Without it, a
+    // farmer who also offers tractor work could receive a farmer update and
+    // have it incorrectly routed to the worker inbox.
+    if (profile.roles.includes('labour') && recipientRole !== 'farmer') {
       if (type === 'request_created' && profile.tractorServiceMode) {
         setLabourRequestsOpen(false);
         setTractorBookingsOpen(false);
@@ -465,55 +480,69 @@ export default function App() {
 
     let active = true;
     let token: string | null = null;
-    const registration = (async () => {
-      const savedPreferences = await AsyncStorage.getItem(`${NOTIFICATION_PREFERENCE_PREFIX}${userId}`);
-      if (savedPreferences) {
-        try {
-          const preferences = JSON.parse(savedPreferences) as { requestNotifications?: boolean; availabilityNotifications?: boolean };
-          if (preferences.requestNotifications === false && preferences.availabilityNotifications === false) return;
-        } catch {
-          // Ignore corrupt local preferences and continue registering normally.
+    let registering = false;
+    const register = async () => {
+      if (!active || registering) return;
+      registering = true;
+      try {
+        const savedPreferences = await AsyncStorage.getItem(`${NOTIFICATION_PREFERENCE_PREFIX}${userId}`);
+        if (savedPreferences) {
+          try {
+            const preferences = JSON.parse(savedPreferences) as { requestNotifications?: boolean; availabilityNotifications?: boolean };
+            if (preferences.requestNotifications === false && preferences.availabilityNotifications === false) return;
+          } catch {
+            // Ignore corrupt local preferences and continue registering normally.
+          }
         }
-      }
-      if (Platform.OS === 'android') {
-        await Notifications.setNotificationChannelAsync('default', {
-          name: 'Default',
-          importance: Notifications.AndroidImportance.MAX,
-          vibrationPattern: [0, 250, 250, 250],
-          lightColor: '#1B52BC',
-        });
-        await Notifications.setNotificationChannelAsync('tractor-offers', {
-          name: 'Tractor offers',
-          importance: Notifications.AndroidImportance.MAX,
-          vibrationPattern: [0, 500, 250, 500, 250, 750],
-          lightColor: '#1B52BC',
-          sound: 'default',
-        });
-      }
+        if (Platform.OS === 'android') {
+          await Notifications.setNotificationChannelAsync('default', {
+            name: 'Default',
+            importance: Notifications.AndroidImportance.MAX,
+            vibrationPattern: [0, 250, 250, 250],
+            lightColor: '#1B52BC',
+          });
+          await Notifications.setNotificationChannelAsync('tractor-offers', {
+            name: 'Tractor offers',
+            importance: Notifications.AndroidImportance.MAX,
+            vibrationPattern: [0, 500, 250, 500, 250, 750],
+            lightColor: '#1B52BC',
+            sound: 'default',
+          });
+        }
 
-      let permission = await Notifications.getPermissionsAsync();
-      if (permission.status !== 'granted') {
-        permission = await Notifications.requestPermissionsAsync();
+        let permission = await Notifications.getPermissionsAsync();
+        if (permission.status !== 'granted') {
+          permission = await Notifications.requestPermissionsAsync();
+        }
+        if (permission.status !== 'granted') return;
+
+        const projectId = Constants.easConfig?.projectId ?? Constants.expoConfig?.extra?.eas?.projectId;
+        if (!projectId) throw new Error('Expo project ID is missing from the app configuration.');
+
+        const pushToken = (await Notifications.getExpoPushTokenAsync({ projectId })).data;
+        if (!active) return;
+        token = pushToken;
+        await registerExpoPushToken(userId, pushToken);
+      } catch (error: unknown) {
+        if (active) console.error('[Farmhands] Could not register push notifications.', error);
+      } finally {
+        registering = false;
       }
-      if (permission.status !== 'granted') return;
+    };
 
-      const projectId = Constants.easConfig?.projectId ?? Constants.expoConfig?.extra?.eas?.projectId;
-      if (!projectId) throw new Error('Expo project ID is missing from the app configuration.');
-
-      const pushToken = (await Notifications.getExpoPushTokenAsync({ projectId })).data;
-      if (!active) return;
-      token = pushToken;
-      await registerExpoPushToken(userId, pushToken);
-    })().catch((error: unknown) => {
-      if (active) console.error('[Farmhands] Could not register push notifications.', error);
+    void register();
+    const appStateSubscription = AppState.addEventListener('change', (state) => {
+      // A user may grant notification permission from phone settings while the
+      // app is backgrounded. Retry when it becomes active again.
+      if (state === 'active') void register();
     });
 
     return () => {
       active = false;
+      appStateSubscription.remove();
       const registeredToken = token;
       if (registeredToken) {
-        void registration
-          .then(() => unregisterExpoPushToken(userId, registeredToken))
+        void unregisterExpoPushToken(userId, registeredToken)
           .catch((error: unknown) => console.error('[Farmhands] Could not unregister push notifications.', error));
       }
     };
@@ -852,9 +881,14 @@ export default function App() {
           farmerId={userId}
           farms={profile?.farms ?? []}
           homeLocation={{ address: profile?.homeAddress ?? '', latitude: profile?.homeLatitude ?? null, longitude: profile?.homeLongitude ?? null }}
-          initialWorkerId={initialTractorWorkerId}
-          onBack={() => { setInitialTractorWorkerId(null); setTractorFlowOpen(false); }}
-          onOpenBookings={() => { setInitialTractorWorkerId(null); setTractorFlowOpen(false); setInitialBookingBucket('pending'); resetNetworkTab('bookings'); }}
+          initialWorkerId={tractorFlowSelection?.initialWorkerId ?? null}
+          initialScheduledDate={tractorFlowSelection?.scheduledDate ?? null}
+          initialTractorMode={tractorFlowSelection?.tractorMode ?? 'with_tractor'}
+          initialDurationHours={tractorFlowSelection?.durationHours}
+          initialFarmId={tractorFlowSelection?.farmId}
+          initialSearchLocation={tractorFlowSelection?.location}
+          onBack={() => { setTractorFlowSelection(null); setTractorFlowOpen(false); }}
+          onOpenBookings={() => { setTractorFlowSelection(null); setTractorFlowOpen(false); setInitialBookingBucket('pending'); resetNetworkTab('bookings'); }}
         /> : supportScreen === null && ratingTarget && userId ? <RateWorkerFlowScreen
           requestId={ratingTarget.requestId}
           workerId={ratingTarget.workerId}
@@ -901,8 +935,8 @@ export default function App() {
               navigateNetworkTab('bookings');
             }}
             onOpenAlerts={() => navigateNetworkTab('alerts')}
-            onOpenTractorFlow={(initialWorkerId) => {
-              setInitialTractorWorkerId(initialWorkerId ?? null);
+            onOpenTractorFlow={(selection) => {
+              setTractorFlowSelection(selection);
               setTractorFlowOpen(true);
             }}
             latestAlert={latestFarmerAlert}

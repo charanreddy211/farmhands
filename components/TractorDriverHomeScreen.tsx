@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, BackHandler, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, AppState, BackHandler, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import Text from './AppText';
 import AppTextInput from './AppTextInput';
 import PlaceAutocompleteField from './PlaceAutocompleteField';
 import { updateProfile, updateTractorLocation, type UpdateProfileInput, type UserProfile } from '../api/profile';
-import { fetchBookings, type BookingListItem } from '../api/requests';
+import { fetchBookings, fetchWorkerRequests, type BookingListItem, type WorkerRequest } from '../api/requests';
 import { appHeaderButton, colors, radii, shadows, spacing } from '../theme';
 import LogoutConfirmModal from './LogoutConfirmModal';
 import { MotionPressable, StatusBadge } from './ui';
@@ -63,6 +63,8 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
   const [error, setError] = useState('');
   const [logoutVisible, setLogoutVisible] = useState(false);
   const [editFromHome, setEditFromHome] = useState(false);
+  const [newRequestCount, setNewRequestCount] = useState(0);
+  const [newRequestPreview, setNewRequestPreview] = useState<WorkerRequest | null>(null);
   const rateLabel = profile.tractorRate && profile.tractorRateType
     ? `₹${profile.tractorRate.toLocaleString('en-IN')} per ${profile.tractorRateType}`
     : 'Rate not set';
@@ -159,6 +161,37 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
   }, [profile.id]);
 
   useEffect(() => {
+    let active = true;
+    let refreshing = false;
+    const refreshRequests = async () => {
+      if (!active || refreshing || AppState.currentState !== 'active') return;
+      refreshing = true;
+      try {
+        const requests = await fetchWorkerRequests(profile.id, 'new');
+        if (active) {
+          setNewRequestCount(requests.length);
+          setNewRequestPreview(requests[0] ?? null);
+        }
+      } catch {
+        // The Requests screen owns the full error state. Keep the home screen
+        // quiet when a background badge refresh is temporarily unavailable.
+      } finally {
+        refreshing = false;
+      }
+    };
+    void refreshRequests();
+    const interval = setInterval(() => { void refreshRequests(); }, 30000);
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void refreshRequests();
+    });
+    return () => {
+      active = false;
+      clearInterval(interval);
+      subscription.remove();
+    };
+  }, [profile.id]);
+
+  useEffect(() => {
     if (screen !== 'earnings') return undefined;
     let active = true;
     setEarningsLoading(true);
@@ -206,24 +239,35 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
         : screen === 'edit'
           ? (editFromHome ? 'Change service' : 'Edit profile')
           : null;
+  const subtitle = screen === 'home'
+    ? 'Manage your availability and jobs.'
+    : screen === 'schedule'
+      ? 'Your bookings and availability.'
+      : screen === 'earnings'
+        ? 'Completed tractor jobs.'
+        : screen === 'edit'
+          ? (editFromHome ? 'Choose how to work and set your rate.' : 'Keep your service details up to date.')
+          : '';
 
   return <View style={styles.page}>
     <ScrollView contentContainerStyle={[styles.content, styles.centeredContent]} showsVerticalScrollIndicator={false}>
       <View style={styles.header}>
-        {screen !== 'home' && <Pressable style={styles.headerBack} onPress={() => setScreen('home')} accessibilityRole="button" accessibilityLabel="Back to home"><Ionicons name="chevron-back" size={22} color={colors.primary} /></Pressable>}
-        <View style={styles.headerCopy}>
-          <Text style={styles.eyebrow}>{profile.tractorServiceMode === 'driver_only' ? 'DRIVER' : 'TRACTOR DRIVER'}</Text>
-          <Text style={styles.title}>{screenTitle ?? <>Ready to <Text style={styles.titleAccent}>work?</Text></>}</Text>
-          <Text style={styles.subtitle}>{screen === 'home' ? 'Manage your availability and jobs.' : screen === 'schedule' ? 'Your bookings and availability.' : screen === 'earnings' ? 'Completed tractor jobs.' : screen === 'edit' ? (editFromHome ? 'Choose how to work and set your rate.' : 'Keep your service details up to date.') : profile.tractorServiceMode === 'tractor_driver' ? 'Your tractor service details.' : 'Your driver service details.'}</Text>
+        {screen !== 'home' && <Pressable style={styles.headerBack} onPress={() => setScreen('home')} accessibilityRole="button" accessibilityLabel="Back to tractor home"><Ionicons name="chevron-back" size={22} color={colors.primary} /></Pressable>}
+        <View style={[styles.headerCopy, screen === 'profile' && styles.profileHeaderCopy]}>
+          <Text style={[styles.title, screen === 'profile' && styles.profileTitle]}>{screenTitle ?? <>Ready to <Text style={styles.titleAccent}>work?</Text></>}</Text>
+          {!!subtitle && <Text style={styles.subtitle}>{subtitle}</Text>}
         </View>
-        {screen === 'profile' && <Pressable style={styles.profileEditButton} onPress={() => { setEditFromHome(false); setScreen('edit'); }} accessibilityRole="button" accessibilityLabel="Edit profile">
+        {screen === 'profile' && <Pressable style={({ pressed }) => [styles.profileEditButton, pressed && styles.pressed]} onPress={() => { setEditFromHome(false); setScreen('edit'); }} accessibilityRole="button" accessibilityLabel="Edit profile">
           <Ionicons name="pencil" size={18} color={colors.primary} />
+          <Text style={styles.profileEditText}>Edit</Text>
         </Pressable>}
       </View>
 
       {screen === 'home' && <HomeContent
         profile={profile}
         todayBookings={todayBookings}
+        newRequest={newRequestPreview}
+        newRequestCount={newRequestCount}
         bookingsError={bookingsError}
         onOpenSchedule={() => setScreen('schedule')}
         rateLabel={rateLabel}
@@ -231,6 +275,7 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
         error={error}
         onToggleOnline={() => { void toggleOnline(); }}
         onChangeService={() => { setEditFromHome(true); setScreen('edit'); }}
+        onOpenRequests={onOpenRequests}
       />}
       {screen === 'schedule' && <ScheduleContent
         profile={profile}
@@ -240,13 +285,13 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
         onCancel={() => { setError(''); setScreen('home'); }}
         onSave={(settings) => { void saveSchedule(settings); }}
       />}
-      {screen === 'profile' && <ProfileContent profile={profile} rateLabel={rateLabel} onEdit={() => { setEditFromHome(false); setScreen('edit'); }} onOpenEarnings={() => setScreen('earnings')} onOpenHelpSupport={onOpenHelpSupport} onOpenLogout={() => setLogoutVisible(true)} />}
+      {screen === 'profile' && <ProfileContent profile={profile} rateLabel={rateLabel} onOpenEarnings={() => setScreen('earnings')} onOpenHelpSupport={onOpenHelpSupport} onOpenLogout={() => setLogoutVisible(true)} />}
       {screen === 'earnings' && <EarningsContent bookings={earningsBookings} loading={earningsLoading} error={earningsError} onOpenBookings={onOpenBookings} />}
       {screen === 'edit' && <EditProfileContent profile={profile} serviceOnly={editFromHome} onCancel={() => { setScreen(editFromHome ? 'home' : 'profile'); setEditFromHome(false); }} onSaved={(saved) => { onProfileChange(saved); setScreen(editFromHome ? 'home' : 'profile'); setEditFromHome(false); }} />}
             </ScrollView>
     <View style={styles.tabBar} accessibilityRole="tablist">
       <TabButton label="Home" icon="home-outline" selected={screen === 'home'} onPress={() => setScreen('home')} />
-      <TabButton label="Requests" icon="notifications-outline" selected={false} onPress={onOpenRequests} />
+      <TabButton label="Requests" icon="notifications-outline" selected={false} badgeCount={newRequestCount} onPress={onOpenRequests} />
       <TabButton label="Bookings" icon="reader-outline" selected={false} onPress={() => onOpenBookings()} />
       <TabButton label="Profile" icon="person-outline" selected={screen === 'profile'} onPress={() => setScreen('profile')} />
     </View>
@@ -254,9 +299,11 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
   </View>;
 }
 
-function HomeContent({ profile, todayBookings, bookingsError, onOpenSchedule, rateLabel, saving, error, onToggleOnline, onChangeService }: {
+function HomeContent({ profile, todayBookings, newRequest, newRequestCount, bookingsError, onOpenSchedule, rateLabel, saving, error, onToggleOnline, onChangeService, onOpenRequests }: {
   profile: UserProfile;
   todayBookings: BookingListItem[];
+  newRequest: WorkerRequest | null;
+  newRequestCount: number;
   bookingsError: string;
   onOpenSchedule: () => void;
   rateLabel: string;
@@ -264,6 +311,7 @@ function HomeContent({ profile, todayBookings, bookingsError, onOpenSchedule, ra
   error: string;
   onToggleOnline: () => void;
   onChangeService: () => void;
+  onOpenRequests: () => void;
 }) {
   const bringsTractor = profile.tractorServiceMode === 'tractor_driver';
   const bookedToday = todayBookings.reduce((total, item) => total + item.request.payPerDay, 0);
@@ -279,6 +327,15 @@ function HomeContent({ profile, todayBookings, bookingsError, onOpenSchedule, ra
     : '—';
 
   return <>
+    {newRequest && <Pressable style={styles.newRequestCard} onPress={onOpenRequests} accessibilityRole="button" accessibilityLabel="Open new farmer request">
+      <View style={styles.newRequestIcon}><Ionicons name="notifications" size={21} color={colors.primary} /></View>
+      <View style={styles.newRequestCopy}>
+        <View style={styles.newRequestTitleRow}><Text style={styles.newRequestTitle}>{newRequestCount} new request{newRequestCount === 1 ? '' : 's'}</Text><StatusBadge label="New" icon="sparkles-outline" /></View>
+        <Text style={styles.cardText}>{newRequest.farmer?.name || 'A farmer'} needs {newRequest.request.serviceType === 'tractor' ? 'your tractor service' : 'your help'}.</Text>
+        <Text style={styles.cardText}>{newRequest.request.workType} · {newRequest.request.crop}</Text>
+      </View>
+      <Ionicons name="chevron-forward" size={20} color={colors.primary} />
+    </Pressable>}
     <View style={styles.serviceCard}>
       <View style={styles.serviceIcon}><MaterialCommunityIcons name={bringsTractor ? 'tractor-variant' : 'account-outline'} size={30} color={colors.primary} /></View>
       <View style={styles.serviceCopy}><Text style={styles.cardTitle}>{bringsTractor ? profile.tractorBrand || 'Your tractor' : 'Driver service'}</Text><Text style={styles.cardText}>{bringsTractor ? `${profile.tractorModel || 'Tractor service'} · ${profile.tractorHorsepower || 'HP not set'}` : 'Drive the farmer’s tractor'}</Text><Text style={styles.cardText}>{rateLabel}</Text></View>
@@ -488,12 +545,11 @@ function formatOfferDate(startAt: string | null): string {
     : 'Start time unavailable';
 }
 
-function ProfileContent({ profile, rateLabel, onEdit, onOpenEarnings, onOpenHelpSupport, onOpenLogout }: { profile: UserProfile; rateLabel: string; onEdit: () => void; onOpenEarnings: () => void; onOpenHelpSupport?: () => void; onOpenLogout: () => void }) {
+function ProfileContent({ profile, rateLabel, onOpenEarnings, onOpenHelpSupport, onOpenLogout }: { profile: UserProfile; rateLabel: string; onOpenEarnings: () => void; onOpenHelpSupport?: () => void; onOpenLogout: () => void }) {
   const bringsTractor = profile.tractorServiceMode === 'tractor_driver';
   return <>
     <View style={styles.profileHero}><View style={styles.avatar}><Text style={styles.avatarText}>{profile.firstName.charAt(0).toUpperCase() || 'D'}</Text></View><Text style={styles.profileName}>{`${profile.firstName} ${profile.lastName}`.trim() || 'Driver'}</Text></View>
     <View style={styles.detailCard}><DetailRow icon="account-outline" label="Service mode" value={bringsTractor ? 'Tractor + driver' : 'Driver only'} />{bringsTractor && <><DetailRow icon="tractor-variant" label="Tractor" value={`${profile.tractorBrand || 'Not set'}${profile.tractorModel ? ` ${profile.tractorModel}` : ''}${profile.tractorHorsepower ? ` · ${profile.tractorHorsepower}` : ''}`} /><DetailRow icon="tools" label="Attachments" value={profile.tractorAttachments.join(', ') || 'None added'} /></>}<DetailRow icon="wallet-outline" label="Rate" value={rateLabel} /><DetailRow icon="map-marker-outline" label="Work location" value={profile.homeAddress || 'Not set'} /><DetailRow icon="map-marker-outline" label="Travel up to" value={`${profile.tractorTravelRadius ?? '—'} km`} /></View>
-    <Pressable style={styles.editServiceButton} onPress={onEdit} accessibilityRole="button"><Text style={styles.editServiceText}>Edit service profile</Text></Pressable>
     <Pressable style={styles.availabilityCard} onPress={onOpenEarnings} accessibilityRole="button"><Text style={styles.sectionTitle}>Earnings</Text><Ionicons name="chevron-forward" size={21} color={colors.muted} /></Pressable>
     {onOpenHelpSupport && <Pressable style={styles.availabilityCard} onPress={onOpenHelpSupport} accessibilityRole="button"><Text style={styles.sectionTitle}>Help and support</Text><Ionicons name="chevron-forward" size={21} color={colors.muted} /></Pressable>}
     <Pressable style={styles.logoutButton} onPress={onOpenLogout} accessibilityRole="button" accessibilityLabel="Log out"><Ionicons name="log-out-outline" size={19} color={colors.primary} /><Text style={styles.logoutText}>Log out</Text></Pressable>
@@ -676,7 +732,7 @@ function ServiceModeOption({ selected, onPress, title, description, icon }: { se
 }
 
 function DetailRow({ icon, label, value }: { icon: keyof typeof MaterialCommunityIcons.glyphMap; label: string; value: string }) { return <View style={styles.detailRow}><MaterialCommunityIcons name={icon} size={20} color={colors.primary} /><Text style={styles.cardText}>{label}</Text><Text style={styles.detailValue}>{value}</Text></View>; }
-function TabButton({ label, icon, selected, onPress }: { label: string; icon: keyof typeof Ionicons.glyphMap; selected: boolean; onPress: () => void }) { return <Pressable style={styles.tabButton} onPress={onPress} accessibilityRole="tab" accessibilityState={{ selected }}><Ionicons name={icon} size={22} color={selected ? colors.primary : colors.muted} /><Text style={[styles.tabLabel, selected && styles.tabLabelSelected]}>{label}</Text></Pressable>; }
+function TabButton({ label, icon, selected, onPress, badgeCount = 0 }: { label: string; icon: keyof typeof Ionicons.glyphMap; selected: boolean; onPress: () => void; badgeCount?: number }) { return <Pressable style={styles.tabButton} onPress={onPress} accessibilityRole="tab" accessibilityState={{ selected }}><View style={styles.tabIconWrap}><Ionicons name={icon} size={22} color={selected ? colors.primary : colors.muted} />{badgeCount > 0 && <View style={styles.tabBadge}><Text style={styles.tabBadgeText}>{badgeCount > 9 ? '9+' : badgeCount}</Text></View>}</View><Text style={[styles.tabLabel, selected && styles.tabLabelSelected]}>{label}</Text></Pressable>; }
 
 const styles = StyleSheet.create({
   centeredContent: { width: '100%', maxWidth: 480, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 8, paddingBottom: 28 },
@@ -684,13 +740,21 @@ const styles = StyleSheet.create({
   content: { padding: spacing.xl, paddingBottom: 28 },
   header: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: 20 },
   headerBack: { ...appHeaderButton },
-  profileEditButton: { ...appHeaderButton },
+  profileEditButton: { ...appHeaderButton, minWidth: 84, height: 42, flexDirection: 'row', gap: 6, paddingHorizontal: 12, backgroundColor: colors.primarySoft },
+  profileEditText: { color: colors.primary, fontSize: 13, fontWeight: '800' },
+  pressed: { transform: [{ scale: 0.98 }] },
   headerCopy: { flex: 1 },
-  eyebrow: { color: colors.primary, fontSize: 11, fontWeight: '800', letterSpacing: 1, marginTop: 3 },
   title: { color: colors.text, fontSize: 32, lineHeight: 39, fontWeight: '800', letterSpacing: -0.8 },
+  profileHeaderCopy: { alignItems: 'center' },
+  profileTitle: { fontSize: 30, lineHeight: 37, textAlign: 'center' },
   titleAccent: { color: colors.primary },
   subtitle: { color: colors.muted, fontSize: 15, lineHeight: 22, marginTop: 4 },
   serviceCard: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16, marginBottom: 14, borderRadius: radii.xl, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
+  newRequestCard: { flexDirection: 'row', alignItems: 'center', gap: 11, padding: 14, marginBottom: 14, borderRadius: radii.xl, borderWidth: 1, borderColor: '#BFD5FF', backgroundColor: colors.primarySoft, ...shadows.card },
+  newRequestIcon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 15, backgroundColor: colors.surface },
+  newRequestCopy: { flex: 1, minWidth: 0 },
+  newRequestTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  newRequestTitle: { flex: 1, color: colors.text, fontSize: 15, fontWeight: '800' },
   serviceIcon: { width: 54, height: 54, alignItems: 'center', justifyContent: 'center', borderRadius: 18, backgroundColor: colors.primarySoft },
   serviceCopy: { flex: 1 },
   cardTitle: { color: colors.text, fontSize: 17, fontWeight: '800' },
@@ -717,8 +781,8 @@ const styles = StyleSheet.create({
   scheduleMeta: { alignItems: 'flex-end', gap: 6 },
   scheduleOffer: { color: colors.text, fontSize: 13, fontWeight: '800' },
   scheduleEmpty: { padding: 13, marginBottom: 12, borderRadius: 18, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
-  dayTabs: { flexDirection: 'row', gap: 8, marginBottom: 12 },
-  dayTab: { minHeight: 36, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 13, borderRadius: 18, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  dayTabs: { flexDirection: 'row', gap: 8, paddingHorizontal: 1, marginBottom: 12 },
+  dayTab: { flexShrink: 0, minWidth: 76, minHeight: 52, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 13, borderRadius: 18, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   dayTabAvailable: { borderColor: colors.success, backgroundColor: colors.successSoft },
   dayTabSelected: { borderColor: colors.primary, backgroundColor: colors.primary },
   dayTabText: { color: colors.text, fontSize: 12, fontWeight: '700' },
@@ -767,8 +831,6 @@ const styles = StyleSheet.create({
   emptyCard: { alignItems: 'center', padding: 25, marginBottom: 14, borderRadius: 22, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   profileLink: { minHeight: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   profileLinkText: { color: colors.primary, fontWeight: '800' },
-  editServiceButton: { minHeight: 48, alignItems: 'center', justifyContent: 'center', marginBottom: 14, borderRadius: 24, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  editServiceText: { color: colors.text, fontSize: 13, fontWeight: '700' },
   primaryButton: { minHeight: 56, alignItems: 'center', justifyContent: 'center', borderRadius: 28, backgroundColor: colors.primary },
   primaryButtonText: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
   disabled: { opacity: 0.6 },
@@ -783,6 +845,9 @@ const styles = StyleSheet.create({
   detailValue: { flex: 1, color: colors.text, fontSize: 13, fontWeight: '800', textAlign: 'right' },
   tabBar: { minHeight: 74, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface },
   tabButton: { alignItems: 'center', gap: 4 },
+  tabIconWrap: { position: 'relative' },
+  tabBadge: { position: 'absolute', top: -8, right: -5, minWidth: 17, height: 17, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, borderRadius: 9, backgroundColor: colors.danger, borderWidth: 2, borderColor: colors.surface },
+  tabBadgeText: { color: colors.surface, fontSize: 9, lineHeight: 11, fontWeight: '800' },
   tabLabel: { color: colors.muted, fontSize: 12 },
   tabLabelSelected: { color: colors.primary, fontWeight: '800' },
   errorText: { color: colors.danger, fontSize: 13, marginBottom: 12 },

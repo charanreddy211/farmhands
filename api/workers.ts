@@ -63,6 +63,7 @@ export type WorkerSearchResponse = {
   bookedWorkerIds: string[];
   suggestions: Array<{ date: string; workerCount: number; peopleCount: number }>;
   skills: string[];
+  tractorSearchMode?: 'live' | 'scheduled';
   distanceExclusions?: {
     farmerRadius: number;
     driverTravelRadius: number;

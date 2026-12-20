@@ -458,6 +458,7 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
   const visibleBuckets = bookingsMode ? bookingBuckets : requestBuckets;
   const activeRequests = visibleRequests[bucket];
   const detail = selectedRequest;
+  const homeBackLabel = tractorMode ? 'Back to tractor home' : 'Back to worker home';
   const acceptingPeopleCount = selectedRequest?.maxAcceptingPeople ?? 0;
   const tractorStartsOnFutureDate = detail?.request.serviceType === 'tractor'
     && detail.responseStatus === 'accepted'
@@ -483,7 +484,7 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
         style={styles.backButton}
         onPress={detail ? () => setSelectedRequest(null) : onBackToHome}
         accessibilityRole="button"
-        accessibilityLabel={detail ? 'Back to requests' : 'Back to worker home'}
+        accessibilityLabel={detail ? bookingsMode ? 'Back to bookings' : 'Back to requests' : homeBackLabel}
       >
         <Icon name="chevron-back" size={22} />
       </Pressable>
@@ -631,7 +632,7 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
 
     {!detail && <View style={styles.bottomBar}>
       {showBookingTabs ? <>
-        <Pressable style={styles.bottomTab} onPress={onBackToHome} accessibilityRole="button">
+        <Pressable style={styles.bottomTab} onPress={onBackToHome} accessibilityRole="tab" accessibilityState={{ selected: false }}>
           <Icon name="home-outline" color={colors.muted} />
           <Text style={styles.bottomTabText}>Home</Text>
         </Pressable>
@@ -643,12 +644,12 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
           <Icon name="reader-outline" color={bookingsMode ? colors.primary : colors.muted} />
           <Text style={[styles.bottomTabText, bookingsMode && styles.bottomTabSelected]}>Bookings</Text>
         </Pressable>
-        <Pressable style={styles.bottomTab} onPress={onOpenProfile} accessibilityRole="button">
+        <Pressable style={styles.bottomTab} onPress={onOpenProfile} accessibilityRole="tab" accessibilityState={{ selected: false }}>
           <Icon name="person-outline" color={colors.muted} />
           <Text style={styles.bottomTabText}>Profile</Text>
         </Pressable>
       </> : <>
-      <Pressable style={styles.bottomTab} onPress={onBackToHome} accessibilityRole="button">
+      <Pressable style={styles.bottomTab} onPress={onBackToHome} accessibilityRole="tab" accessibilityState={{ selected: false }}>
         <Icon name="home-outline" color={colors.muted} />
         <Text style={styles.bottomTabText}>Home</Text>
       </Pressable>
@@ -656,7 +657,7 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
         <Icon name="notifications-outline" color={colors.primary} />
         <Text style={[styles.bottomTabText, styles.bottomTabSelected]}>Requests</Text>
       </View>
-      <Pressable style={styles.bottomTab} onPress={onOpenProfile} accessibilityRole="button">
+      <Pressable style={styles.bottomTab} onPress={onOpenProfile} accessibilityRole="tab" accessibilityState={{ selected: false }}>
         <Icon name="person-outline" color={colors.muted} />
         <Text style={styles.bottomTabText}>Profile</Text>
       </Pressable>

@@ -183,7 +183,7 @@ export default function TractorLiveLocationCard({ requestId, workerId, userId }:
     : currentProgress === 'on_the_way' ? `${driverName || 'Your driver'} is on the way`
       : currentProgress === 'arrived' ? `${driverName || 'Your driver'} has arrived`
         : currentProgress === 'working' ? 'Work is in progress'
-          : 'Tractor booking confirmed';
+          : `${driverName || 'Tractor booking'} confirmed`;
   const isFarmer = userId !== workerId;
   const routeSeconds = liveLocation?.routeDurationSeconds;
   const routeMinutes = typeof routeSeconds === 'number' && Number.isFinite(routeSeconds) && routeSeconds >= 0 ? Math.max(1, Math.ceil(routeSeconds / 60)) : null;

@@ -96,7 +96,7 @@ export type BookingCancellationReason =
 export type TractorBookingProgress = 'accepted' | 'on_the_way' | 'arrived' | 'working' | 'done';
 export type BookingListItem = {
   type: 'booking' | 'request' | 'expired';
-  request: Pick<LabourRequest, 'id' | 'title' | 'workType' | 'crop' | 'area' | 'farmLocationId' | 'startDate' | 'endDate' | 'peopleNeeded' | 'payPerDay' | 'status' | 'expiresAt' | 'serviceType' | 'startAt' | 'durationHours'>;
+  request: Pick<LabourRequest, 'id' | 'title' | 'workType' | 'crop' | 'area' | 'farmLocationId' | 'startDate' | 'endDate' | 'peopleNeeded' | 'payPerDay' | 'status' | 'expiresAt' | 'serviceType' | 'tractorServiceMode' | 'startAt' | 'durationHours'>;
   booking?: {
     requestId: string;
     workerId: string;
