@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, Req, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { randomUUID } from 'node:crypto';
 import { rename } from 'node:fs/promises';
@@ -11,6 +11,7 @@ import { CancelBookingDto } from './dto/cancel-booking.dto';
 import { RepeatRequestDto, RequestPartyDto } from './dto/request-party.dto';
 import { SendBookingMessageDto } from './dto/send-booking-message.dto';
 import { UpdateTractorBookingProgressDto } from './dto/update-tractor-booking-progress.dto';
+import { AuthenticatedRequest } from '../auth/auth.guard';
 
 function isWorkerRequestBucket(value: string): value is WorkerRequestBucket {
   return workerRequestBuckets.some((bucket) => bucket === value);
@@ -29,13 +30,13 @@ export class RequestsController {
   constructor(private readonly requestsService: RequestsService) {}
 
   @Get()
-  findAll(@Query('status') status?: RequestStatus) {
-    return this.requestsService.findAll(status);
+  findAll(@Query('status') status: RequestStatus | undefined, @Req() request: AuthenticatedRequest) {
+    return this.requestsService.findAll(status, request.user.id);
   }
 
   @Get('options')
-  getOptions(@Query('farmerId', new ParseUUIDPipe()) farmerId: string) {
-    return this.requestsService.getOptions(farmerId);
+  getOptions(@Req() request: AuthenticatedRequest) {
+    return this.requestsService.getOptions(request.user.id);
   }
 
   @Get('bookings/:userId')
@@ -43,29 +44,32 @@ export class RequestsController {
     @Param('userId', new ParseUUIDPipe()) userId: string,
     @Query('role') role?: string,
     @Query('bucket') bucket?: string,
+    @Req() request?: AuthenticatedRequest,
   ) {
     if (!role || !isBookingPartyRole(role)) throw new BadRequestException('Choose farmer or labour as the booking role.');
     const selectedBucket = bucket ?? 'upcoming';
     if (!isBookingBucket(selectedBucket)) throw new BadRequestException('Choose upcoming, pending, or past bookings.');
-    return this.requestsService.listBookings(userId, role, selectedBucket);
+    return this.requestsService.listBookings(request!.user.id, role, selectedBucket);
   }
 
   @Get('bookings/:requestId/:workerId')
   bookingDetails(
     @Param('requestId', new ParseUUIDPipe()) requestId: string,
     @Param('workerId', new ParseUUIDPipe()) workerId: string,
-    @Query('userId', new ParseUUIDPipe()) userId: string,
+    @Query('userId', new ParseUUIDPipe()) _userId: string,
+    @Req() request: AuthenticatedRequest,
   ) {
-    return this.requestsService.getBookingDetails(requestId, workerId, userId);
+    return this.requestsService.getBookingDetails(requestId, workerId, request.user.id);
   }
 
   @Get('bookings/:requestId/:workerId/messages')
   bookingMessages(
     @Param('requestId', new ParseUUIDPipe()) requestId: string,
     @Param('workerId', new ParseUUIDPipe()) workerId: string,
-    @Query('userId', new ParseUUIDPipe()) userId: string,
+    @Query('userId', new ParseUUIDPipe()) _userId: string,
+    @Req() request: AuthenticatedRequest,
   ) {
-    return this.requestsService.listBookingMessages(requestId, workerId, userId);
+    return this.requestsService.listBookingMessages(requestId, workerId, request.user.id);
   }
 
   @Post('bookings/:requestId/:workerId/messages')
@@ -73,8 +77,9 @@ export class RequestsController {
     @Param('requestId', new ParseUUIDPipe()) requestId: string,
     @Param('workerId', new ParseUUIDPipe()) workerId: string,
     @Body() input: SendBookingMessageDto,
+    @Req() request: AuthenticatedRequest,
   ) {
-    return this.requestsService.sendBookingMessage(requestId, workerId, input.userId, input.message);
+    return this.requestsService.sendBookingMessage(requestId, workerId, request.user.id, input.message);
   }
 
   @Post('bookings/:requestId/:workerId/cancel')
@@ -82,8 +87,9 @@ export class RequestsController {
     @Param('requestId', new ParseUUIDPipe()) requestId: string,
     @Param('workerId', new ParseUUIDPipe()) workerId: string,
     @Body() input: CancelBookingDto,
+    @Req() request: AuthenticatedRequest,
   ) {
-    return this.requestsService.cancelBooking(requestId, workerId, input.userId, input.reason);
+    return this.requestsService.cancelBooking(requestId, workerId, request.user.id, input.reason);
   }
 
   @Post('bookings/:requestId/:workerId/progress')
@@ -91,54 +97,59 @@ export class RequestsController {
     @Param('requestId', new ParseUUIDPipe()) requestId: string,
     @Param('workerId', new ParseUUIDPipe()) workerId: string,
     @Body() input: UpdateTractorBookingProgressDto,
+    @Req() request: AuthenticatedRequest,
   ) {
     return this.requestsService.updateTractorBookingProgress(
       requestId,
       workerId,
-      input.userId,
+      request.user.id,
       input.progress,
     );
   }
 
   @Get('worker/:workerId')
   findForWorker(
-    @Param('workerId', new ParseUUIDPipe()) workerId: string,
+    @Param('workerId', new ParseUUIDPipe()) _workerId: string,
     @Query('bucket') bucket?: string,
+    @Req() request?: AuthenticatedRequest,
   ) {
     const selectedBucket = bucket ?? 'new';
     if (!isWorkerRequestBucket(selectedBucket)) {
       throw new BadRequestException('Choose new, accepted, or past requests.');
     }
-    return this.requestsService.findForWorker(workerId, selectedBucket);
+    return this.requestsService.findForWorker(request!.user.id, selectedBucket);
   }
 
   @Post()
-  create(@Body() input: CreateRequestDto) {
-    return this.requestsService.create(input);
+  create(@Body() input: CreateRequestDto, @Req() request: AuthenticatedRequest) {
+    return this.requestsService.create({ ...input, farmerId: request.user.id });
   }
 
   @Post(':requestId/cancel')
   cancelRequest(
     @Param('requestId', new ParseUUIDPipe()) requestId: string,
     @Body() input: RequestPartyDto,
+    @Req() request: AuthenticatedRequest,
   ) {
-    return this.requestsService.cancelRequest(requestId, input.userId, input.reason);
+    return this.requestsService.cancelRequest(requestId, request.user.id, input.reason);
   }
 
   @Post(':requestId/repeat')
   repeatRequest(
     @Param('requestId', new ParseUUIDPipe()) requestId: string,
     @Body() input: RepeatRequestDto,
+    @Req() request: AuthenticatedRequest,
   ) {
-    return this.requestsService.repeatRequest(requestId, input.farmerId, input.workerId);
+    return this.requestsService.repeatRequest(requestId, request.user.id, input.workerId);
   }
 
   @Post(':requestId/respond')
   respond(
     @Param('requestId', new ParseUUIDPipe()) requestId: string,
     @Body() input: RespondToRequestDto,
+    @Req() request: AuthenticatedRequest,
   ) {
-    return this.requestsService.respond(requestId, input.workerId, input.status, input.declineReason);
+    return this.requestsService.respond(requestId, request.user.id, input.status, input.declineReason);
   }
 
   @Post('image')

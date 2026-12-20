@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { User } from '../users/user.entity';
+import { createSessionToken } from './auth-token';
 
 @Injectable()
 export class AuthService {
@@ -35,7 +36,7 @@ export class AuthService {
 
     return {
       user: { id: user.id, phone: user.phone },
-      token: `dev-${user.id}`,
+      token: createSessionToken(user.id),
     };
   }
 }

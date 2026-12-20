@@ -118,9 +118,9 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
     if (this.offerExpiryTimer) clearInterval(this.offerExpiryTimer);
   }
 
-  async findAll(status?: RequestStatus): Promise<RequestEntity[]> {
+  async findAll(status?: RequestStatus, farmerId?: string): Promise<RequestEntity[]> {
     const requests = await this.requests.find({
-      where: status ? { status } : undefined,
+      where: status ? { status, ...(farmerId ? { farmerId } : {}) } : (farmerId ? { farmerId } : undefined),
       order: { createdAt: 'DESC' },
     });
     return requests.map((request) => request.serviceType === 'tractor'
@@ -738,7 +738,13 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
     const recipient = await this.recipients.findOne({ where: { requestId, workerId } });
     if (!recipient) throw new BadRequestException('This worker was not part of the original request.');
     if (request.serviceType === 'tractor' && !request.tractorServiceMode) throw new BadRequestException('This older request did not record the service. Please create a new request and choose a service.');
-    const repeatedStartAt = request.serviceType === 'tractor' ? new Date() : null;
+    const repeatedStartAt = request.serviceType === 'tractor'
+      ? (() => {
+        const nextMorning = new Date(Date.now() + 24 * 60 * 60 * 1000);
+        nextMorning.setHours(8, 0, 0, 0);
+        return nextMorning;
+      })()
+      : null;
     const repeatedDurationHours = request.serviceType === 'tractor' ? request.durationHours : null;
     if (request.serviceType === 'tractor' && !repeatedDurationHours) {
       throw new BadRequestException('This tractor request is missing its booking duration.');

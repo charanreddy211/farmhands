@@ -1,4 +1,6 @@
-import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { AuthenticatedRequest } from '../auth/auth.guard';
+import { assertSelf } from '../auth/authorization';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { randomUUID } from 'node:crypto';
 import { rename } from 'node:fs/promises';
@@ -32,23 +34,27 @@ export class UsersController {
   }
 
   @Get(':id')
-  async findProfile(@Param('id') id: string) {
+  async findProfile(@Param('id') id: string, @Req() request: AuthenticatedRequest) {
+    assertSelf(request.user.id, id);
     return this.toProfileResponse(await this.usersService.findProfile(id));
   }
 
   @Patch(':id')
-  async updateProfile(@Param('id') id: string, @Body() input: UpdateProfileDto) {
+  async updateProfile(@Param('id') id: string, @Body() input: UpdateProfileDto, @Req() request: AuthenticatedRequest) {
+    assertSelf(request.user.id, id);
     return this.toProfileResponse(await this.usersService.updateProfile(id, input));
   }
 
   @Post(':id/tractor-location')
-  async updateTractorLocation(@Param('id') id: string, @Body() input: UpdateTractorLocationDto) {
+  async updateTractorLocation(@Param('id') id: string, @Body() input: UpdateTractorLocationDto, @Req() request: AuthenticatedRequest) {
+    assertSelf(request.user.id, id);
     await this.usersService.updateTractorLocation(id, input);
     return { updated: true };
   }
 
   @Delete(':id')
-  async deleteAccount(@Param('id') id: string) {
+  async deleteAccount(@Param('id') id: string, @Req() request: AuthenticatedRequest) {
+    assertSelf(request.user.id, id);
     await this.usersService.deleteAccount(id);
     return { deleted: true };
   }
@@ -86,7 +92,12 @@ export class UsersController {
       callback(null, true);
     },
   }))
-  async uploadProfileImage(@UploadedFile() file: { path: string; mimetype: string } | undefined) {
+  async uploadProfileImage(
+    @Param('id') id: string,
+    @UploadedFile() file: { path: string; mimetype: string } | undefined,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    assertSelf(request.user.id, id);
     if (!file) throw new BadRequestException('Choose an image to upload.');
     const extension = getImageExtension(file.mimetype);
     if (!extension) throw new BadRequestException('Upload a JPEG, PNG, WebP, or HEIC image.');

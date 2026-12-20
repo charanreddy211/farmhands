@@ -13,6 +13,8 @@ function testPhone(offset) {
 const farmerPhone = testPhone(1);
 const workerPhone = testPhone(2);
 const userIds = [];
+const authTokens = new Map();
+let defaultAuthToken = null;
 const requestIds = [];
 const uploadPaths = [];
 let checks = 0;
@@ -41,8 +43,14 @@ function pass(label) {
   console.log(`PASS ${label}`);
 }
 
-async function call(route, { method = 'GET', body, expected } = {}) {
+async function call(route, { method = 'GET', body, expected, actorId } = {}) {
   const headers = {};
+  if (!route.startsWith('/auth/')) {
+    const requestText = `${route} ${JSON.stringify(body ?? '')}`;
+    const matchedUserId = actorId || userIds.find((userId) => requestText.includes(userId));
+    const token = (matchedUserId && authTokens.get(matchedUserId)) || defaultAuthToken;
+    if (token) headers.Authorization = `Bearer ${token}`;
+  }
   let payload = body;
   if (body !== undefined && !(body instanceof FormData)) {
     headers['Content-Type'] = 'application/json';
@@ -85,6 +93,8 @@ async function login(phone, label) {
   assert.ok(verified.data.user?.id);
   assert.ok(verified.data.token);
   userIds.push(verified.data.user.id);
+  authTokens.set(verified.data.user.id, verified.data.token);
+  if (!defaultAuthToken) defaultAuthToken = verified.data.token;
   pass(`${label} OTP request and development verification`);
   return verified.data.user.id;
 }
@@ -553,11 +563,12 @@ async function run() {
   const workerMessages = await call(`/requests/bookings/${acceptedRequest.id}/${workerId}/messages?userId=${workerId}`);
   assert.ok(workerMessages.data.some((item) => item.id === sentMessage.data.id));
   pass('booking chat read and send flow');
-  await call(`/requests/bookings/${acceptedRequest.id}/${workerId}?userId=${outsiderId}`, { expected: 403 });
+  await call(`/requests/bookings/${acceptedRequest.id}/${workerId}?userId=${outsiderId}`, { expected: 403, actorId: outsiderId });
   await call(`/requests/bookings/${acceptedRequest.id}/${workerId}/cancel`, {
     method: 'POST',
     body: { userId: outsiderId, reason: 'plans_changed' },
     expected: 403,
+    actorId: outsiderId,
   });
 
   const bookedDateSearch = await call(`/workers?from=${farmDate(6)}&to=${farmDate(6)}&farmerId=${farmerId}`);
@@ -700,6 +711,7 @@ async function run() {
   assert.equal(canRateFarmer.data.canRate, true);
   await call('/workers/farmer-reviews', {
     method: 'POST',
+    actorId: workerId,
     body: {
       requestId: reviewRequest.id,
       workerId,
@@ -717,7 +729,9 @@ async function run() {
   assert.ok(pastBookings.data.some((item) => item.request.id === reviewRequest.id && item.booking.status === 'completed'));
   pass('completed booking, review submission, duplicate review rejection, save worker, and past booking');
 
-  const tractorStartAt = new Date(Date.now() + 5 * 60 * 1000);
+  // Keep this deterministic even when the suite runs near midnight. A short
+  // Date.now()+5m offer can cross the driver's configured online window.
+  const tractorStartAt = new Date(`${farmDate(1)}T08:00:00+05:30`);
   const tractorEndAt = new Date(tractorStartAt.getTime() + 60 * 60 * 1000);
   const tractorRequest = await call('/requests', {
     method: 'POST',
@@ -753,6 +767,16 @@ async function run() {
   assert.equal(tractorLocation.data.updated, true);
   const tractorAcceptedDetails = await call(`/requests/bookings/${tractorRequest.data.id}/${tractorDriverId}?userId=${farmerId}`);
   assert.equal(tractorAcceptedDetails.data.booking.tractorProgress, 'accepted');
+  const tractorProgressClient = new Client({
+    host: process.env.DB_HOST || 'localhost',
+    port: Number(process.env.DB_PORT || 5432),
+    user: process.env.DB_USERNAME || 'farmhands',
+    password: process.env.DB_PASSWORD || 'farmhands',
+    database: process.env.DB_DATABASE || 'farmhands',
+  });
+  await tractorProgressClient.connect();
+  await tractorProgressClient.query('UPDATE "labour_requests" SET "startAt" = NOW() WHERE "id" = $1', [tractorRequest.data.id]);
+  await tractorProgressClient.end();
   await call(`/requests/bookings/${tractorRequest.data.id}/${tractorDriverId}/progress`, {
     method: 'POST',
     body: { userId: tractorDriverId, progress: 'on_the_way' },
@@ -783,7 +807,7 @@ async function run() {
       area: 'Akloor',
       startDate: farmDate(1),
       endDate: farmDate(1),
-      startAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+      startAt: new Date(`${farmDate(1)}T09:00:00+05:30`).toISOString(),
       durationHours: 1,
       peopleNeeded: 1,
       payPerDay: 1200,

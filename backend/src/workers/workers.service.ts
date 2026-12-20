@@ -773,6 +773,7 @@ export class WorkersService {
         .where('request.farmerId = :farmerId', { farmerId })
         .andWhere('request.startDate <= :toDate', { toDate: to.toISOString().slice(0, 10) })
         .andWhere('request.endDate >= :fromDate', { fromDate: from.toISOString().slice(0, 10) })
+        .andWhere('recipient.status IN (:...activeStatuses)', { activeStatuses: ['pending', 'queued'] })
         .getRawMany<{ workerId: string }>()).map(({ workerId }) => workerId))
       : new Set<string>();
     const workers = await this.users.createQueryBuilder('user')

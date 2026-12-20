@@ -1,5 +1,15 @@
 type ErrorPayload = { message?: string | string[]; error?: string };
 
+let apiAuthToken: string | null = null;
+
+export function setApiAuthToken(token: string | null): void {
+  apiAuthToken = token;
+}
+
+export function clearApiAuthToken(): void {
+  apiAuthToken = null;
+}
+
 export async function fetchWithTimeout(
   input: RequestInfo | URL,
   init: RequestInit = {},
@@ -16,7 +26,9 @@ export async function fetchWithTimeout(
   }
 
   try {
-    return await fetch(input, { ...init, signal: controller.signal });
+    const headers = new Headers(init.headers);
+    if (apiAuthToken) headers.set('Authorization', `Bearer ${apiAuthToken}`);
+    return await fetch(input, { ...init, headers, signal: controller.signal });
   } finally {
     clearTimeout(timeoutId);
     externalSignal?.removeEventListener('abort', abortFromCaller);

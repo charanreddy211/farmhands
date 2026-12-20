@@ -1,8 +1,8 @@
-import { readResponse } from './http';
+import { fetchWithTimeout, readResponse } from './http';
 import { API_URL } from './requests';
 
 export async function registerExpoPushToken(userId: string, token: string): Promise<void> {
-  const response = await fetch(`${API_URL}/notifications/${encodeURIComponent(userId)}/push-token`, {
+  const response = await fetchWithTimeout(`${API_URL}/notifications/${encodeURIComponent(userId)}/push-token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ token }),
@@ -11,7 +11,7 @@ export async function registerExpoPushToken(userId: string, token: string): Prom
 }
 
 export async function unregisterExpoPushToken(userId: string, token: string): Promise<void> {
-  const response = await fetch(`${API_URL}/notifications/${encodeURIComponent(userId)}/push-token`, {
+  const response = await fetchWithTimeout(`${API_URL}/notifications/${encodeURIComponent(userId)}/push-token`, {
     method: 'DELETE',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ token }),
