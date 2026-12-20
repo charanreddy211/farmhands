@@ -1,8 +1,14 @@
-import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Linking, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import Text from './AppText';
+import AppDialog from './AppDialog';
 import { deleteAccount } from '../api/profile';
-import { colors } from '../theme';
+import { appHeaderButton, colors, radii, shadows } from '../theme';
+import { MotionPressable } from './ui';
+
+const Pressable = MotionPressable;
 
 type Props = { userId: string; onBack: () => void; onDeleted: () => Promise<void> };
 
@@ -11,29 +17,79 @@ function Icon({ name, size = 20 }: { name: keyof typeof Ionicons.glyphMap; size?
 }
 
 export default function AccountSettingsScreen({ userId, onBack, onDeleted }: Props) {
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [settingsError, setSettingsError] = useState('');
+  const [settingsDialogOpen, setSettingsDialogOpen] = useState(false);
+  const [requestNotifications, setRequestNotifications] = useState(true);
+  const [availabilityNotifications, setAvailabilityNotifications] = useState(true);
+
+  const notificationPreferenceKey = `farmhands.notification-preferences.${userId}`;
+
+  useEffect(() => {
+    let active = true;
+    AsyncStorage.getItem(notificationPreferenceKey).then((value) => {
+      if (!active || !value) return;
+      try {
+        const parsed = JSON.parse(value) as { requestNotifications?: boolean; availabilityNotifications?: boolean };
+        if (typeof parsed.requestNotifications === 'boolean') setRequestNotifications(parsed.requestNotifications);
+        if (typeof parsed.availabilityNotifications === 'boolean') setAvailabilityNotifications(parsed.availabilityNotifications);
+      } catch {
+        // A corrupt local preference must not block account settings.
+      }
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [notificationPreferenceKey]);
+
+  function saveNotificationPreferences(next: { requestNotifications?: boolean; availabilityNotifications?: boolean }) {
+    const preferences = {
+      requestNotifications: next.requestNotifications ?? requestNotifications,
+      availabilityNotifications: next.availabilityNotifications ?? availabilityNotifications,
+    };
+    setRequestNotifications(preferences.requestNotifications);
+    setAvailabilityNotifications(preferences.availabilityNotifications);
+    void AsyncStorage.setItem(notificationPreferenceKey, JSON.stringify(preferences)).catch(() => {
+      setSettingsError('Your notification preference could not be saved on this phone.');
+      setSettingsDialogOpen(true);
+    });
+  }
+
+  async function openNotificationSettings() {
+    setSettingsError('');
+    try {
+      await Linking.openSettings();
+    } catch (error) {
+      setSettingsError(error instanceof Error ? error.message : 'The phone settings screen could not be opened.');
+      setSettingsDialogOpen(true);
+    }
+  }
+
   async function performDelete() {
+    if (deleting) return;
+    setDeleting(true);
+    setDeleteError('');
     try {
       await deleteAccount(userId);
       await onDeleted();
-    } catch {
-      Alert.alert('Could not delete account', 'Your account was not deleted. Check your connection and try again.');
+    } catch (deleteRequestError) {
+      const message = deleteRequestError instanceof Error
+        ? deleteRequestError.message
+        : 'Your account was not deleted. Check your connection and try again.';
+      setDeleteError(message);
+    } finally {
+      setDeleting(false);
     }
   }
 
   function removeAccount() {
-    if (Platform.OS === 'web') {
-      if (globalThis.confirm('Delete your Farmhands account? This cannot be undone.')) void performDelete();
-      return;
-    }
-    Alert.alert('Delete your account?', 'This cannot be undone. Your profile will be removed from Farmhands.', [
-      { text: 'Keep account', style: 'cancel' },
-      { text: 'Delete account', style: 'destructive', onPress: () => { void performDelete(); } },
-    ]);
+    setDeleteError('');
+    setDeleteDialogOpen(true);
   }
 
   return <ScrollView style={styles.page} contentContainerStyle={styles.content}>
     <View style={styles.header}>
-      <Pressable style={styles.back} onPress={onBack} accessibilityRole="button" accessibilityLabel="Go back"><Ionicons name="arrow-back" size={20} color={colors.text} /></Pressable>
+      <Pressable style={styles.back} onPress={onBack} accessibilityRole="button" accessibilityLabel="Go back"><Ionicons name="chevron-back" size={21} color={colors.primary} /></Pressable>
       <View><Text style={styles.eyebrow}>ACCOUNT</Text><Text style={styles.title}>Privacy & settings</Text></View>
     </View>
 
@@ -41,8 +97,16 @@ export default function AccountSettingsScreen({ userId, onBack, onDeleted }: Pro
 
     <View style={styles.card}>
       <Text style={styles.cardTitle}>Notifications</Text>
-      <Text style={styles.copy}>Allow notifications so you do not miss a worker request or booking answer.</Text>
-      <Pressable style={styles.action} onPress={() => { void Linking.openSettings(); }} accessibilityRole="button">
+      <Text style={styles.copy}>Choose which Farmhands updates should be allowed. Your phone permission still controls delivery.</Text>
+      <View style={styles.preferenceRow}>
+        <View style={styles.preferenceCopy}><Text style={styles.actionText}>Requests and booking answers</Text><Text style={styles.small}>New work requests, acceptances, and cancellations</Text></View>
+        <Switch value={requestNotifications} onValueChange={(value) => saveNotificationPreferences({ requestNotifications: value })} trackColor={{ false: colors.border, true: colors.primarySoft }} thumbColor={requestNotifications ? colors.primary : colors.surfaceMuted} accessibilityLabel="Requests and booking answer notifications" />
+      </View>
+      <View style={styles.preferenceRow}>
+        <View style={styles.preferenceCopy}><Text style={styles.actionText}>Availability updates</Text><Text style={styles.small}>Saved search and saved worker availability</Text></View>
+        <Switch value={availabilityNotifications} onValueChange={(value) => saveNotificationPreferences({ availabilityNotifications: value })} trackColor={{ false: colors.border, true: colors.primarySoft }} thumbColor={availabilityNotifications ? colors.primary : colors.surfaceMuted} accessibilityLabel="Availability notifications" />
+      </View>
+      <Pressable style={({ pressed }) => [styles.action, pressed && styles.pressed]} onPress={() => { void openNotificationSettings(); }} accessibilityRole="button" accessibilityLabel="Open phone notification settings">
         <View style={styles.icon}><Icon name="notifications-outline" /></View><Text style={styles.actionText}>Open phone notification settings</Text><Ionicons name="chevron-forward" size={18} color={colors.muted} />
       </Pressable>
     </View>
@@ -61,8 +125,31 @@ export default function AccountSettingsScreen({ userId, onBack, onDeleted }: Pro
     <View style={styles.dangerCard}>
       <Text style={styles.cardTitle}>Delete account</Text>
       <Text style={styles.copy}>This permanently removes your profile and sign-in account. Active booking records may be retained where required for safety and legal records.</Text>
-      <Pressable style={styles.deleteButton} onPress={removeAccount} accessibilityRole="button"><Text style={styles.deleteText}>Delete my account</Text></Pressable>
+      {!!deleteError && <Text style={styles.deleteError} accessibilityRole="alert">{deleteError}</Text>}
+      <Pressable style={({ pressed }) => [styles.deleteButton, deleting && styles.disabled, pressed && !deleting && styles.pressed]} onPress={removeAccount} disabled={deleting} accessibilityRole="button">
+        <Text style={styles.deleteText}>Delete my account</Text>
+      </Pressable>
     </View>
+    <AppDialog
+      visible={deleteDialogOpen}
+      title="Delete your account?"
+      message="This permanently removes your Farmhands profile and sign-in account. Active booking records may be retained for safety and legal reasons."
+      confirmLabel={deleting ? 'Deleting…' : 'Delete account'}
+      cancelLabel="Keep account"
+      tone="danger"
+      loading={deleting}
+      error={deleteError}
+      onCancel={() => { if (!deleting) setDeleteDialogOpen(false); }}
+      onConfirm={() => { void performDelete(); }}
+    />
+    <AppDialog
+      visible={settingsDialogOpen}
+      title="Notification settings"
+      message="Farmhands could not complete that settings action. You can change notification permission from your phone settings."
+      error={settingsError}
+      confirmLabel="Okay"
+      onConfirm={() => setSettingsDialogOpen(false)}
+    />
   </ScrollView>;
 }
 
@@ -70,18 +157,23 @@ const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.background },
   content: { padding: 22, paddingBottom: 40, maxWidth: 760, width: '100%', alignSelf: 'center' },
   header: { flexDirection: 'row', alignItems: 'center', gap: 13, marginBottom: 18 },
-  back: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+  back: { ...appHeaderButton },
   eyebrow: { color: colors.primary, fontSize: 11, fontWeight: '800', letterSpacing: 1.2 },
   title: { color: colors.text, fontSize: 27, fontWeight: '800', marginTop: 3 },
   intro: { color: colors.muted, fontSize: 15, lineHeight: 22, marginBottom: 18 },
-  card: { backgroundColor: colors.surface, borderRadius: 20, padding: 18, marginBottom: 14 },
-  dangerCard: { backgroundColor: colors.surface, borderColor: '#FECACA', borderWidth: 1, borderRadius: 20, padding: 18, marginTop: 4 },
+  card: { backgroundColor: colors.surface, borderRadius: radii.lg, padding: 18, marginBottom: 14, ...shadows.card },
+  dangerCard: { backgroundColor: colors.surface, borderColor: colors.dangerSoft, borderWidth: 1, borderRadius: radii.lg, padding: 18, marginTop: 4, ...shadows.card },
   cardTitle: { color: colors.text, fontSize: 17, fontWeight: '800', marginBottom: 8 },
   copy: { color: colors.muted, fontSize: 14, lineHeight: 21 },
   small: { color: colors.muted, fontSize: 12, lineHeight: 18, marginTop: 10 },
   action: { minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 14, padding: 10, borderRadius: 14, backgroundColor: colors.primarySoft },
+  preferenceRow: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.border },
+  preferenceCopy: { flex: 1, gap: 2 },
   icon: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface },
   actionText: { flex: 1, color: colors.primary, fontSize: 13, fontWeight: '800' },
-  deleteButton: { minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 24, borderWidth: 1, borderColor: '#FCA5A5', marginTop: 15 },
+  deleteButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', borderRadius: radii.pill, borderWidth: 1, borderColor: colors.danger, marginTop: 15 },
   deleteText: { color: colors.danger, fontSize: 14, fontWeight: '800' },
+  deleteError: { color: colors.danger, fontSize: 13, lineHeight: 18, marginTop: 12 },
+  disabled: { opacity: 0.6 },
+  pressed: { transform: [{ scale: 0.98 }] },
 });

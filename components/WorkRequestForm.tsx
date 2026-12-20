@@ -1,13 +1,17 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import AppTextInput from './AppTextInput';
 import Text from './AppText';
 import type { FarmLocation } from '../api/profile';
 import { createRequest, fetchRequestOptions } from '../api/requests';
 import type { LabourRequest } from '../api/requests';
 import type { WorkerProfile } from '../api/workers';
-import { colors } from '../theme';
+import { colors, radii, shadows, spacing } from '../theme';
+import { FieldError, MotionPressable, ScreenReveal } from './ui';
+
+const Pressable = MotionPressable;
 
 type Props = {
   farmerId: string;
@@ -104,9 +108,11 @@ export default function WorkRequestForm({
   const [step, setStep] = useState<'details' | 'review'>('details');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [createdRequest, setCreatedRequest] = useState<LabourRequest | null>(null);
   const [workOptions, setWorkOptions] = useState(FALLBACK_WORK_TYPES);
   const [cropOptions, setCropOptions] = useState(FALLBACK_CROPS);
+  const [showAllCrops, setShowAllCrops] = useState(false);
   const [optionsLoading, setOptionsLoading] = useState(true);
   const [optionsError, setOptionsError] = useState('');
   const effectiveWorkType = workType === 'Other farm work' ? customWorkType : workType;
@@ -116,6 +122,20 @@ export default function WorkRequestForm({
   const requestDays = dateKeysBetween(initialDates.from, initialDates.to);
   const dayCount = requestDays.length;
   const estimatedTotal = peopleNeeded * dayCount * payPerDay;
+  const initialCropOptions = cropOptions.slice(0, 8);
+  const visibleCropOptions = showAllCrops || cropOptions.length <= 8
+    ? cropOptions
+    : Array.from(new Set([...initialCropOptions, ...(crop && !initialCropOptions.includes(crop) ? [crop] : [])]));
+
+  function clearFieldError(field: string) {
+    setError('');
+    setFieldErrors((current) => {
+      if (!current[field]) return current;
+      const next = { ...current };
+      delete next[field];
+      return next;
+    });
+  }
 
   useEffect(() => {
     let active = true;
@@ -138,35 +158,42 @@ export default function WorkRequestForm({
     const work = effectiveWorkType.trim();
     const selectedCrop = effectiveCrop.trim();
     const farmArea = area.trim();
-    if (!work || !selectedCrop || !farmArea) {
-      setError('Choose the work, crop, and farm location. Select Other when you need to enter a custom value.');
-      return false;
-    }
+    const nextFieldErrors: Record<string, string> = {};
+    if (!work) nextFieldErrors.work = 'Choose the type of work.';
+    if (workType === 'Other farm work' && !customWorkType.trim()) nextFieldErrors.customWork = 'Tell us what work is needed.';
+    if (!selectedCrop) nextFieldErrors.crop = 'Choose the crop.';
+    if (crop === 'Other crop' && !customCrop.trim()) nextFieldErrors.customCrop = 'Tell us which crop you are growing.';
+    if (!farmArea) nextFieldErrors.area = 'Choose a farm or enter the farm location.';
     if (work.length > 80 || selectedCrop.length > 80 || farmArea.length > 160
       || work.length + selectedCrop.length + 1 > 160) {
-      setError('Work and crop must each be 80 characters or fewer and location 160 or fewer.');
-      return false;
+      if (work.length > 80 || work.length + selectedCrop.length + 1 > 160) nextFieldErrors.work = 'Keep the work description under 80 characters.';
+      if (selectedCrop.length > 80 || work.length + selectedCrop.length + 1 > 160) nextFieldErrors.crop = 'Keep the crop name under 80 characters.';
+      if (farmArea.length > 160) nextFieldErrors.area = 'Keep the farm location under 160 characters.';
     }
     if (dayCount < 1 || dayCount > 31) {
       setError('Choose a valid date range of 31 days or fewer from Find workers.');
+      setFieldErrors(nextFieldErrors);
       return false;
     }
-    if (!Number.isInteger(peopleNeeded) || peopleNeeded < 1 || peopleNeeded > 100) {
-      setError('People needed must be a whole number between 1 and 100.');
-      return false;
-    }
+    if (!Number.isInteger(peopleNeeded) || peopleNeeded < 1 || peopleNeeded > 100) nextFieldErrors.people = 'Enter between 1 and 100 people.';
     if (peopleNeeded > selectedCapacity) {
       setError(`The selected groups have capacity for ${selectedCapacity} people. Select more groups or lower the people needed.`);
+      setFieldErrors(nextFieldErrors);
       return false;
     }
-    if (!Number.isInteger(payPerDay) || payPerDay < 1 || payPerDay > 100000) {
-      setError('Daily pay must be a whole number between ₹1 and ₹100,000 per worker.');
-      return false;
-    }
+    if (!Number.isInteger(payPerDay) || payPerDay < 1 || payPerDay > 100000) nextFieldErrors.pay = 'Enter a whole-number daily pay from ₹1 to ₹100,000.';
     const unavailableWorker = selectedWorkers.find((worker) =>
       requestDays.some((date) => !worker.availableDates.includes(date)));
     if (unavailableWorker) {
       setError(`${unavailableWorker.name} is not available for every selected date. Go back and update the dates or workers.`);
+      setFieldErrors(nextFieldErrors);
+      return false;
+    }
+    setFieldErrors(nextFieldErrors);
+    if (Object.keys(nextFieldErrors).length) {
+      // Each invalid input renders its own message beside the field. Avoid a
+      // second generic banner that repeats the same problem on small screens.
+      setError('');
       return false;
     }
     setError('');
@@ -204,27 +231,42 @@ export default function WorkRequestForm({
 
   if (createdRequest) {
     return <View style={styles.page}>
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={[styles.content, styles.successContent]} showsVerticalScrollIndicator={false}>
+        <ScreenReveal>
         <Pressable style={styles.backButton} onPress={onBackToSearch} accessibilityRole="button" accessibilityLabel="Back to worker search">
-          <Icon name="chevron-back" />
+          <Icon name="chevron-back" color={colors.primary} />
           <Text style={styles.backText}>Find workers</Text>
         </Pressable>
-        <View style={styles.successCard}>
+        <LinearGradient colors={[colors.primaryDark, colors.primary]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.successHero}>
           <View style={styles.successIcon}><Icon name="checkmark" size={30} color={colors.success} /></View>
-          <Text style={styles.title}>Request sent</Text>
-          <Text style={styles.subtitle}>Your selected workers can now see this work request.</Text>
-          <View style={styles.summaryRow}><Text style={styles.summaryLabel}>Work</Text><Text style={styles.summaryValue}>{createdRequest.workType}</Text></View>
-          <View style={styles.summaryRow}><Text style={styles.summaryLabel}>Crop</Text><Text style={styles.summaryValue}>{createdRequest.crop}</Text></View>
-          <View style={styles.summaryRow}><Text style={styles.summaryLabel}>People</Text><Text style={styles.summaryValue}>{createdRequest.peopleNeeded}</Text></View>
-          <View style={styles.summaryRow}><Text style={styles.summaryLabel}>Dates</Text><Text style={styles.summaryValue}>{formatDate(createdRequest.startDate)} – {formatDate(createdRequest.endDate)}</Text></View>
+          <Text style={styles.successEyebrow}>REQUEST SENT</Text>
+          <Text style={styles.successTitle}>Workers have been notified</Text>
+          <Text style={styles.successSubtitle}>Your selected workers can now see the job and send their reply.</Text>
+        </LinearGradient>
+
+        <View style={styles.successCard}>
+          <View style={styles.successCardHeader}><View><Text style={styles.successCardTitle}>Your request</Text><Text style={styles.successCardHint}>Check the details you sent</Text></View><View style={styles.sentBadge}><Icon name="checkmark-circle" size={15} color={colors.success} /><Text style={styles.sentBadgeText}>Sent</Text></View></View>
+          <SuccessSummaryRow icon="hand-left-outline" label="Work" value={createdRequest.workType} />
+          <SuccessSummaryRow icon="leaf-outline" label="Crop" value={createdRequest.crop} />
+          <SuccessSummaryRow icon="people-outline" label="Workers" value={`${createdRequest.peopleNeeded} ${createdRequest.peopleNeeded === 1 ? 'person' : 'people'}`} />
+          <SuccessSummaryRow icon="calendar-outline" label="Dates" value={`${formatDate(createdRequest.startDate)}${createdRequest.startDate === createdRequest.endDate ? '' : ` – ${formatDate(createdRequest.endDate)}`}`} />
+          <SuccessSummaryRow icon="cash-outline" label="Daily pay" value={`₹${createdRequest.payPerDay} per worker`} last />
         </View>
+
+        <View style={styles.nextStepsCard}>
+          <Text style={styles.nextStepsTitle}>What happens next?</Text>
+          <View style={styles.nextStep}><View style={styles.nextStepNumber}><Text style={styles.nextStepNumberText}>1</Text></View><View style={styles.nextStepCopy}><Text style={styles.nextStepTitle}>Workers review your request</Text><Text style={styles.nextStepText}>They have up to 6 hours to accept or decline.</Text></View></View>
+          <View style={styles.nextStep}><View style={styles.nextStepNumber}><Text style={styles.nextStepNumberText}>2</Text></View><View style={styles.nextStepCopy}><Text style={styles.nextStepTitle}>You get an update</Text><Text style={styles.nextStepText}>Accepted requests will appear in your Bookings tab.</Text></View></View>
+          <View style={styles.nextStep}><View style={styles.nextStepNumber}><Text style={styles.nextStepNumberText}>3</Text></View><View style={styles.nextStepCopy}><Text style={styles.nextStepTitle}>Chat after acceptance</Text><Text style={styles.nextStepText}>Confirm the farm location and arrival time together.</Text></View></View>
+        </View>
+        </ScreenReveal>
       </ScrollView>
       <View style={styles.footer}>
-        <Pressable style={styles.primaryButton} onPress={onViewRequests} accessibilityRole="button">
-          <Text style={styles.primaryButtonText}>View request</Text>
+        <Pressable style={({ pressed }) => [styles.primaryButton, pressed && styles.buttonPressed]} onPress={onViewRequests} accessibilityRole="button">
+          <Text style={styles.primaryButtonText}>View my requests</Text>
           <Icon name="arrow-forward" color="#FFFFFF" />
         </Pressable>
-        <Pressable style={styles.secondaryButton} onPress={onBackToSearch} accessibilityRole="button">
+        <Pressable style={({ pressed }) => [styles.secondaryButton, styles.secondaryAction, pressed && styles.buttonPressed]} onPress={onBackToSearch} accessibilityRole="button">
           <Text style={styles.secondaryButtonText}>Back to workers</Text>
         </Pressable>
       </View>
@@ -242,10 +284,12 @@ export default function WorkRequestForm({
             accessibilityRole="button"
             accessibilityLabel="Edit request details"
           >
-            <Icon name="chevron-back" />
+            <Icon name="chevron-back" color={colors.primary} />
           </Pressable>
           <Text style={styles.reviewTitle}>Review request</Text>
         </View>
+        <RequestProgress current={2} />
+        <Text style={styles.reviewIntro}>Confirm the details below. The request will be sent only after you tap Send request.</Text>
 
         <View style={styles.reviewCard}>
           {selectedWorkers.map((worker, index) => {
@@ -279,7 +323,7 @@ export default function WorkRequestForm({
       </ScrollView>
       <View style={styles.footer}>
         <Pressable
-          style={[styles.primaryButton, submitting && styles.buttonDisabled]}
+          style={({ pressed }) => [styles.primaryButton, submitting && styles.buttonDisabled, pressed && !submitting && styles.buttonPressed]}
           onPress={() => { void submitRequest(); }}
           disabled={submitting}
           accessibilityRole="button"
@@ -294,14 +338,16 @@ export default function WorkRequestForm({
   return <View style={styles.page}>
     <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
       <Pressable style={styles.backButton} onPress={onBackToSearch} accessibilityRole="button" accessibilityLabel="Back to worker search">
-        <Icon name="chevron-back" />
+        <Icon name="chevron-back" color={colors.primary} />
         <Text style={styles.backText}>Find workers</Text>
       </Pressable>
+      <RequestProgress current={1} />
       <Text style={styles.title}>Work details</Text>
-      <Text style={styles.subtitle}>Send this job to {selectedWorkers.length} selected {selectedWorkers.length === 1 ? 'group' : 'groups'} · {selectedCapacity} people selected.</Text>
+      <Text style={styles.subtitle}>Tell the selected worker{selectedWorkers.length === 1 ? '' : 's'} what work you need and when.</Text>
 
       <View style={styles.sectionCard}>
-        <Text style={styles.sectionTitle}>Selected workers</Text>
+        <View style={styles.sectionTitleRow}><Text style={styles.sectionTitleCompact}>Selected workers</Text><View style={styles.countBadge}><Text style={styles.countBadgeText}>{selectedWorkers.length} {selectedWorkers.length === 1 ? 'group' : 'groups'}</Text></View></View>
+        <Text style={styles.sectionHint}>{selectedCapacity} {selectedCapacity === 1 ? 'person is' : 'people are'} available in these groups.</Text>
         {selectedWorkers.map((worker) => <View key={worker.id} style={styles.workerRow}>
           <View style={styles.workerAvatar}><Text style={styles.avatarText}>{worker.name.trim().charAt(0).toUpperCase() || '?'}</Text></View>
           <View style={styles.workerCopy}>
@@ -313,28 +359,34 @@ export default function WorkRequestForm({
 
       <View style={styles.sectionCard}>
         <Text style={styles.sectionTitle}>What work is needed?</Text>
-        <View style={styles.selectionHeader}><View style={styles.selectionIcon}><Icon name="hand-left-outline" size={17} color={colors.primary} /></View><View style={styles.selectionHeaderCopy}><Text style={styles.selectionTitle}>Work needed</Text><Text style={styles.selectionHint}>Tap one option</Text></View>{workType && <Text style={styles.selectedValue}>{friendlyWorkLabel(workType)}</Text>}</View>
+        <View style={styles.selectionHeader}><View style={styles.selectionIcon}><Icon name="hand-left-outline" size={17} color={colors.primary} /></View><View style={styles.selectionHeaderCopy}><Text style={styles.selectionTitle}>Type of work</Text><Text style={styles.selectionHint}>Choose one</Text></View>{workType && <Text style={styles.selectedValue}>{friendlyWorkLabel(workType)}</Text>}</View>
         <View style={styles.choiceRow}>
-          {workOptions.map((option) => <Pressable key={option} style={[styles.choice, workType === option && styles.choiceSelected]} onPress={() => setWorkType(option)} accessibilityRole="radio" accessibilityState={{ selected: workType === option }}>
+          {workOptions.map((option) => <Pressable key={option} style={({ pressed }) => [styles.choice, workType === option && styles.choiceSelected, pressed && styles.choicePressed]} onPress={() => { setWorkType(option); clearFieldError('work'); clearFieldError('customWork'); }} accessibilityRole="radio" accessibilityState={{ selected: workType === option }}>
             {workType === option && <Icon name="checkmark" size={14} color="#FFFFFF" />}
             <Text style={[styles.choiceText, workType === option && styles.choiceTextSelected]}>{friendlyWorkLabel(option)}</Text>
           </Pressable>)}
         </View>
-        {workType === 'Other farm work' && <Field label="Tell us the work" value={customWorkType} onChangeText={setCustomWorkType} placeholder="For example: bund repair" />}
-        <View style={styles.selectionHeader}><View style={styles.selectionIcon}><Icon name="leaf-outline" size={17} color={colors.primary} /></View><View style={styles.selectionHeaderCopy}><Text style={styles.selectionTitle}>Crop</Text><Text style={styles.selectionHint}>Tap the crop in your field</Text></View>{crop && <Text style={styles.selectedValue}>{friendlyCropLabel(crop)}</Text>}</View>
+        {!!fieldErrors.work && !workType && <FieldError>{fieldErrors.work}</FieldError>}
+        {workType === 'Other farm work' && <Field label="Tell us the work" value={customWorkType} onChangeText={(value) => { setCustomWorkType(value); clearFieldError('customWork'); }} placeholder="For example: bund repair" error={fieldErrors.customWork} />}
+        <View style={styles.selectionHeader}><View style={styles.selectionIcon}><Icon name="leaf-outline" size={17} color={colors.primary} /></View><View style={styles.selectionHeaderCopy}><Text style={styles.selectionTitle}>Crop in your field</Text><Text style={styles.selectionHint}>Choose one</Text></View>{crop && <Text style={styles.selectedValue}>{friendlyCropLabel(crop)}</Text>}</View>
         <View style={styles.choiceRow}>
-          {cropOptions.map((option) => <Pressable key={option} style={[styles.choice, crop === option && styles.choiceSelected]} onPress={() => setCrop(option)} accessibilityRole="radio" accessibilityState={{ selected: crop === option }}>
+          {visibleCropOptions.map((option) => <Pressable key={option} style={({ pressed }) => [styles.choice, crop === option && styles.choiceSelected, pressed && styles.choicePressed]} onPress={() => { setCrop(option); clearFieldError('crop'); clearFieldError('customCrop'); }} accessibilityRole="radio" accessibilityState={{ selected: crop === option }}>
             {crop === option && <Icon name="checkmark" size={14} color="#FFFFFF" />}
             <Text style={[styles.choiceText, crop === option && styles.choiceTextSelected]}>{friendlyCropLabel(option)}</Text>
           </Pressable>)}
         </View>
-        {crop === 'Other crop' && <Field label="Tell us the crop" value={customCrop} onChangeText={setCustomCrop} placeholder="For example: tomato" />}
+        {cropOptions.length > 8 && <Pressable style={({ pressed }) => [styles.showMoreButton, pressed && styles.choicePressed]} onPress={() => setShowAllCrops((value) => !value)} accessibilityRole="button" accessibilityState={{ expanded: showAllCrops }}>
+          <Text style={styles.showMoreText}>{showAllCrops ? 'Show fewer crops' : `Show all ${cropOptions.length} crops`}</Text>
+          <Icon name={showAllCrops ? 'chevron-up' : 'chevron-down'} size={17} color={colors.primary} />
+        </Pressable>}
+        {!!fieldErrors.crop && !crop && <FieldError>{fieldErrors.crop}</FieldError>}
+        {crop === 'Other crop' && <Field label="Tell us the crop" value={customCrop} onChangeText={(value) => { setCustomCrop(value); clearFieldError('customCrop'); }} placeholder="For example: tomato" error={fieldErrors.customCrop} />}
         {optionsLoading && <Text style={styles.optionsHint}>Loading your farm options…</Text>}
         {!!optionsError && <Text style={styles.optionsHint}>{optionsError}</Text>}
       </View>
 
       <View style={styles.sectionCard}>
-        <Text style={styles.sectionTitle}>Where and when?</Text>
+        <Text style={styles.sectionTitle}>Where will the work happen?</Text>
         {farms.length > 0 && <View style={styles.farmChoices}>
           {farms.map((farm) => <Pressable
             key={farm.id}
@@ -355,35 +407,39 @@ export default function WorkRequestForm({
             {farmLocationId === farm.id && <Icon name="checkmark-circle" color={colors.primary} />}
           </Pressable>)}
         </View>}
-        <Field label="Farm location" value={area} onChangeText={(value) => { setArea(value); setFarmLocationId(null); }} placeholder="Enter farm location" />
+        <Field label="Farm location" value={area} onChangeText={(value) => { setArea(value); setFarmLocationId(null); clearFieldError('area'); }} placeholder="Enter farm location" error={fieldErrors.area} />
         <View style={styles.dateCard}>
           <Icon name="calendar-outline" color={colors.primary} />
-          <Text style={styles.dateText}>{formatDate(initialDates.from)} – {formatDate(initialDates.to)}</Text>
-          <Text style={styles.dateHint}>From your search</Text>
+          <View style={styles.dateCopy}><Text style={styles.dateLabel}>Work date</Text><Text style={styles.dateText}>{formatDate(initialDates.from)}{initialDates.from === initialDates.to ? '' : ` – ${formatDate(initialDates.to)}`}</Text></View>
+          <Text style={styles.dateHint}>From search</Text>
         </View>
       </View>
 
       <View style={styles.sectionCard}>
-        <Text style={styles.sectionTitle}>People and pay</Text>
-        <Text style={styles.fieldLabel}>How many people do you need?</Text>
+        <Text style={styles.sectionTitle}>How many workers and pay?</Text>
+        <Text style={styles.fieldLabel}>Number of workers</Text>
+        <Text style={styles.fieldHint}>Choose up to {selectedCapacity} {selectedCapacity === 1 ? 'person' : 'people'} from the selected groups.</Text>
         <View style={styles.choiceRow}>
-          {Array.from({ length: Math.min(selectedCapacity, 6) }, (_, index) => String(index + 1)).map((option) => <Pressable key={option} style={[styles.choice, people === option && styles.choiceSelected]} onPress={() => setPeople(option)} accessibilityRole="radio" accessibilityState={{ selected: people === option }}>
+          {Array.from({ length: Math.min(selectedCapacity, 6) }, (_, index) => String(index + 1)).map((option) => <Pressable key={option} style={({ pressed }) => [styles.choice, people === option && styles.choiceSelected, pressed && styles.choicePressed]} onPress={() => { setPeople(option); clearFieldError('people'); }} accessibilityRole="radio" accessibilityState={{ selected: people === option }}>
             <Text style={[styles.choiceText, people === option && styles.choiceTextSelected]}>{option} {option === '1' ? 'person' : 'people'}</Text>
           </Pressable>)}
-          {selectedCapacity > 6 && <Pressable style={[styles.choice, people === String(selectedCapacity) && styles.choiceSelected]} onPress={() => setPeople(String(selectedCapacity))} accessibilityRole="radio" accessibilityState={{ selected: people === String(selectedCapacity) }}>
+          {selectedCapacity > 6 && <Pressable style={({ pressed }) => [styles.choice, people === String(selectedCapacity) && styles.choiceSelected, pressed && styles.choicePressed]} onPress={() => { setPeople(String(selectedCapacity)); clearFieldError('people'); }} accessibilityRole="radio" accessibilityState={{ selected: people === String(selectedCapacity) }}>
             <Text style={[styles.choiceText, people === String(selectedCapacity) && styles.choiceTextSelected]}>All {selectedCapacity}</Text>
           </Pressable>}
         </View>
-        <Text style={styles.fieldLabel}>Pay per worker per day</Text>
+        <Text style={styles.fieldLabel}>Daily pay for each worker</Text>
+        <Text style={styles.fieldHint}>Choose the amount you will pay each worker for one day.</Text>
         <View style={styles.choiceRow}>
-          {PAY_OPTIONS.map((option) => <Pressable key={option} style={[styles.choice, pay === option && styles.choiceSelected]} onPress={() => setPay(option)} accessibilityRole="radio" accessibilityState={{ selected: pay === option }}>
+          {PAY_OPTIONS.map((option) => <Pressable key={option} style={({ pressed }) => [styles.choice, pay === option && styles.choiceSelected, pressed && styles.choicePressed]} onPress={() => { setPay(option); clearFieldError('pay'); }} accessibilityRole="radio" accessibilityState={{ selected: pay === option }}>
             <Text style={[styles.choiceText, pay === option && styles.choiceTextSelected]}>₹{option}</Text>
           </Pressable>)}
-          <Pressable style={[styles.choice, pay === 'other' && styles.choiceSelected]} onPress={() => setPay('other')} accessibilityRole="radio" accessibilityState={{ selected: pay === 'other' }}>
+          <Pressable style={({ pressed }) => [styles.choice, pay === 'other' && styles.choiceSelected, pressed && styles.choicePressed]} onPress={() => { setPay('other'); clearFieldError('pay'); }} accessibilityRole="radio" accessibilityState={{ selected: pay === 'other' }}>
             <Text style={[styles.choiceText, pay === 'other' && styles.choiceTextSelected]}>Other amount</Text>
           </Pressable>
         </View>
-        {pay === 'other' && <Field label="Enter daily pay (₹)" value={customPay} onChangeText={setCustomPay} placeholder="For example: 550" keyboardType="number-pad" />}
+        {pay === 'other' && <Field label="Enter daily pay (₹)" value={customPay} onChangeText={(value) => { setCustomPay(value); clearFieldError('pay'); }} placeholder="For example: 550" keyboardType="number-pad" error={fieldErrors.pay} />}
+        {!!fieldErrors.people && <FieldError>{fieldErrors.people}</FieldError>}
+        {!!fieldErrors.pay && pay !== 'other' && <FieldError>{fieldErrors.pay}</FieldError>}
         {Number.isInteger(peopleNeeded) && peopleNeeded > 0 && Number.isInteger(payPerDay) && payPerDay > 0 && dayCount > 0
           && <View style={styles.totalRow}>
             <Text style={styles.totalLabel}>{peopleNeeded} people × {dayCount} {dayCount === 1 ? 'day' : 'days'} × ₹{payPerDay}</Text>
@@ -393,30 +449,66 @@ export default function WorkRequestForm({
       {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
     </ScrollView>
     <View style={styles.footer}>
-      <Pressable style={styles.primaryButton} onPress={() => { if (validateDetails()) setStep('review'); }} accessibilityRole="button">
+        <Pressable style={({ pressed }) => [styles.primaryButton, pressed && styles.buttonPressed]} onPress={() => { if (validateDetails()) setStep('review'); }} accessibilityRole="button">
         <Text style={styles.primaryButtonText}>Review request</Text>
       </Pressable>
     </View>
   </View>;
 }
 
-function Field({ label, value, onChangeText, placeholder, keyboardType }: {
+function Field({ label, value, onChangeText, placeholder, keyboardType, error }: {
   label: string;
   value: string;
   onChangeText: (value: string) => void;
   placeholder: string;
   keyboardType?: 'default' | 'number-pad';
+  error?: string;
 }) {
   return <View style={styles.field}>
     <Text style={styles.fieldLabel}>{label}</Text>
     <AppTextInput
-      style={styles.input}
+      style={[styles.input, Boolean(error) && styles.inputError]}
       value={value}
       onChangeText={(value) => { onChangeText(value); }}
       placeholder={placeholder}
       placeholderTextColor={colors.muted}
       keyboardType={keyboardType}
     />
+    <FieldError>{error}</FieldError>
+  </View>;
+}
+
+function RequestProgress({ current }: { current: 1 | 2 }) {
+  const isReview = current === 2;
+  return <View
+    style={styles.progressCard}
+    accessibilityRole="summary"
+    accessibilityLabel={`Step ${current} of 2: ${isReview ? 'review and send' : 'add work details'}`}
+  >
+    <View style={styles.progressHeader}>
+      <Text style={styles.progressEyebrow}>STEP {current} OF 2</Text>
+      <Text style={styles.progressTitle}>{isReview ? 'Review before sending' : 'Add work details'}</Text>
+    </View>
+    <View style={styles.progressTrack}>
+      <View style={[styles.progressFill, isReview && styles.progressFillComplete]} />
+    </View>
+    <View style={styles.progressLabels}>
+      <Text style={[styles.progressLabel, !isReview && styles.progressLabelActive]}>Details</Text>
+      <Text style={[styles.progressLabel, isReview && styles.progressLabelActive]}>Review & send</Text>
+    </View>
+  </View>;
+}
+
+function SuccessSummaryRow({ icon, label, value, last = false }: {
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+  value: string;
+  last?: boolean;
+}) {
+  return <View style={[styles.successSummaryRow, !last && styles.successSummaryRowBorder]}>
+    <View style={styles.successSummaryIcon}><Icon name={icon} size={16} color={colors.primary} /></View>
+    <Text style={styles.summaryLabel}>{label}</Text>
+    <Text style={styles.summaryValue} numberOfLines={2}>{value}</Text>
   </View>;
 }
 
@@ -436,13 +528,29 @@ function ReviewRow({ icon, label, value }: {
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: 'transparent' },
-  content: { width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: 20, paddingTop: 16, paddingBottom: 24 },
-  backButton: { minHeight: 40, flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 5, marginBottom: 12 },
-  backText: { color: colors.primary, fontSize: 14, fontWeight: '700' },
-  title: { color: colors.text, fontSize: 27, fontWeight: '800', letterSpacing: -0.5 },
-  subtitle: { color: colors.muted, fontSize: 14, lineHeight: 20, marginTop: 5, marginBottom: 15 },
-  sectionCard: { padding: 16, marginBottom: 12, borderWidth: 1, borderColor: colors.border, borderRadius: 20, backgroundColor: colors.surface },
-  sectionTitle: { color: colors.text, fontSize: 16, fontWeight: '800', marginBottom: 12 },
+  content: { width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.xl },
+  successContent: { flexGrow: 1, paddingBottom: 30 },
+  backButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 5, paddingRight: spacing.sm, marginBottom: spacing.md },
+  backText: { color: colors.primary, fontSize: 14, fontWeight: '800' },
+  progressCard: { padding: spacing.md, marginBottom: spacing.xl, borderWidth: 1, borderColor: colors.border, borderRadius: radii.lg, backgroundColor: colors.surface, ...shadows.card },
+  progressHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, marginBottom: spacing.md },
+  progressEyebrow: { color: colors.primary, fontSize: 10, fontWeight: '800', letterSpacing: 0.8 },
+  progressTitle: { flex: 1, color: colors.text, fontSize: 12, fontWeight: '700', textAlign: 'right' },
+  progressTrack: { height: 7, overflow: 'hidden', borderRadius: radii.pill, backgroundColor: colors.surfaceMuted },
+  progressFill: { width: '50%', height: '100%', borderRadius: radii.pill, backgroundColor: colors.primary },
+  progressFillComplete: { width: '100%' },
+  progressLabels: { flexDirection: 'row', justifyContent: 'space-between', marginTop: spacing.sm },
+  progressLabel: { color: colors.muted, fontSize: 11, fontWeight: '700' },
+  progressLabelActive: { color: colors.text },
+  title: { color: colors.text, fontSize: 28, lineHeight: 34, fontWeight: '800', letterSpacing: -0.6 },
+  subtitle: { color: colors.muted, fontSize: 14, lineHeight: 20, marginTop: 5, marginBottom: spacing.xl },
+  sectionCard: { padding: spacing.lg, marginBottom: spacing.lg, borderWidth: 1, borderColor: colors.border, borderRadius: radii.lg, backgroundColor: colors.surface, ...shadows.card },
+  sectionTitleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, marginBottom: 3 },
+  sectionTitle: { color: colors.text, fontSize: 17, lineHeight: 22, fontWeight: '800', marginBottom: spacing.md },
+  sectionTitleCompact: { flex: 1, color: colors.text, fontSize: 17, lineHeight: 22, fontWeight: '800' },
+  sectionHint: { color: colors.muted, fontSize: 12, lineHeight: 18, marginBottom: 8 },
+  countBadge: { paddingHorizontal: 9, paddingVertical: 5, borderRadius: radii.pill, backgroundColor: colors.primarySoft },
+  countBadgeText: { color: colors.primary, fontSize: 11, fontWeight: '800' },
   workerRow: { minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6 },
   workerAvatar: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: colors.surfaceMuted },
   avatarText: { color: colors.text, fontSize: 15, fontWeight: '700' },
@@ -452,6 +560,7 @@ const styles = StyleSheet.create({
   choiceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginBottom: 12 },
   choice: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 18, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceMuted },
   choiceSelected: { borderColor: colors.primary, backgroundColor: colors.primary },
+  choicePressed: { transform: [{ scale: 0.98 }] },
   choiceText: { color: colors.text, fontSize: 12, fontWeight: '600' },
   choiceTextSelected: { color: '#FFFFFF', fontWeight: '800' },
   selectionHeader: { minHeight: 46, flexDirection: 'row', alignItems: 'center', gap: 9, padding: 8, marginBottom: 9, borderRadius: 14, backgroundColor: colors.primarySoft },
@@ -460,22 +569,29 @@ const styles = StyleSheet.create({
   selectionTitle: { color: colors.text, fontSize: 14, fontWeight: '800' },
   selectionHint: { color: colors.muted, fontSize: 10, marginTop: 1 },
   selectedValue: { maxWidth: '42%', color: colors.primary, fontSize: 11, fontWeight: '800', textAlign: 'right' },
+  showMoreButton: { minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: -2, marginBottom: 6, borderRadius: radii.md, backgroundColor: colors.primarySoft },
+  showMoreText: { color: colors.primary, fontSize: 13, fontWeight: '800' },
   field: { marginBottom: 12 },
   fieldLabel: { color: colors.muted, fontSize: 12, fontWeight: '700', marginBottom: 6 },
+  fieldHint: { color: colors.muted, fontSize: 12, lineHeight: 18, marginTop: -2, marginBottom: 8 },
   optionsHint: { color: colors.muted, fontSize: 12, lineHeight: 18, marginTop: 2 },
   input: { minHeight: 48, borderWidth: 1, borderColor: colors.border, borderRadius: 14, backgroundColor: colors.surface, paddingHorizontal: 13, color: colors.text, fontSize: 15 },
+  inputError: { borderColor: colors.danger, backgroundColor: colors.dangerSoft },
   farmChoices: { gap: 7, marginBottom: 12 },
   farmChoice: { minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 11, borderWidth: 1, borderColor: colors.border, borderRadius: 14 },
   farmChoiceSelected: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
   farmCopy: { flex: 1, minWidth: 0 },
   farmName: { color: colors.text, fontSize: 13, fontWeight: '700' },
   farmAddress: { color: colors.muted, fontSize: 11, marginTop: 2 },
-  dateCard: { minHeight: 46, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, borderRadius: 13, backgroundColor: colors.primarySoft },
-  dateText: { color: colors.text, fontSize: 13, fontWeight: '700' },
+  dateCard: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, borderRadius: 13, backgroundColor: colors.primarySoft },
+  dateCopy: { flex: 1, gap: 2 },
+  dateLabel: { color: colors.muted, fontSize: 10, fontWeight: '700' },
+  dateText: { color: colors.text, fontSize: 13, fontWeight: '800' },
   dateHint: { color: colors.muted, fontSize: 11, marginLeft: 'auto' },
   reviewHeader: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 },
   reviewTitle: { color: colors.text, fontSize: 17, fontWeight: '800' },
-  reviewCard: { paddingHorizontal: 14, marginBottom: 12, borderWidth: 1, borderColor: colors.border, borderRadius: 20, backgroundColor: colors.surface },
+  reviewIntro: { color: colors.muted, fontSize: 13, lineHeight: 19, marginBottom: 14 },
+  reviewCard: { paddingHorizontal: 14, marginBottom: 12, borderWidth: 1, borderColor: colors.border, borderRadius: radii.lg, backgroundColor: colors.surface, ...shadows.card },
   reviewRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 10 },
   reviewRowDivider: { borderTopWidth: 1, borderTopColor: colors.surfaceMuted },
   reviewLabel: { flex: 1, color: colors.muted, fontSize: 14 },
@@ -496,9 +612,31 @@ const styles = StyleSheet.create({
   secondaryButton: { minHeight: 42, alignItems: 'center', justifyContent: 'center' },
   secondaryButtonText: { color: colors.primary, fontSize: 14, fontWeight: '700' },
   buttonDisabled: { opacity: 0.65 },
-  successCard: { alignItems: 'center', padding: 22, marginTop: 20, borderWidth: 1, borderColor: colors.border, borderRadius: 22, backgroundColor: colors.surface },
+  buttonPressed: { transform: [{ scale: 0.98 }] },
+  successHero: { alignItems: 'center', paddingHorizontal: 22, paddingVertical: 24, marginTop: 8, marginBottom: 14, borderRadius: radii.xl, ...shadows.card },
   successIcon: { width: 58, height: 58, alignItems: 'center', justifyContent: 'center', marginBottom: 12, borderRadius: 29, backgroundColor: colors.successSoft },
+  successEyebrow: { color: '#D7F8ED', fontSize: 11, fontWeight: '800', letterSpacing: 1.1, marginBottom: 6 },
+  successTitle: { color: '#FFFFFF', fontSize: 24, lineHeight: 30, fontWeight: '800', textAlign: 'center', letterSpacing: -0.3 },
+  successSubtitle: { color: '#E6EEFF', fontSize: 13, lineHeight: 20, textAlign: 'center', marginTop: 6 },
+  successCard: { padding: 16, marginBottom: 14, borderWidth: 1, borderColor: colors.border, borderRadius: radii.xl, backgroundColor: colors.surface, ...shadows.card },
+  successCardHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 5 },
+  successCardTitle: { color: colors.text, fontSize: 17, fontWeight: '800' },
+  successCardHint: { color: colors.muted, fontSize: 12, marginTop: 3 },
+  sentBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 9, paddingVertical: 6, borderRadius: radii.pill, backgroundColor: colors.successSoft },
+  sentBadgeText: { color: colors.success, fontSize: 11, fontWeight: '800' },
+  successSummaryRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 9 },
+  successSummaryRowBorder: { borderBottomWidth: 1, borderBottomColor: colors.surfaceMuted },
+  successSummaryIcon: { width: 30, height: 30, alignItems: 'center', justifyContent: 'center', borderRadius: radii.sm, backgroundColor: colors.primarySoft },
   summaryRow: { width: '100%', flexDirection: 'row', justifyContent: 'space-between', gap: 12, paddingVertical: 10, borderTopWidth: 1, borderTopColor: colors.border },
   summaryLabel: { color: colors.muted, fontSize: 13 },
   summaryValue: { flex: 1, color: colors.text, fontSize: 13, fontWeight: '700', textAlign: 'right' },
+  nextStepsCard: { padding: 16, marginBottom: 6, borderWidth: 1, borderColor: colors.primarySoft, borderRadius: radii.xl, backgroundColor: colors.primarySoft },
+  nextStepsTitle: { color: colors.text, fontSize: 16, fontWeight: '800', marginBottom: 12 },
+  nextStep: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginBottom: 13 },
+  nextStepNumber: { width: 25, height: 25, alignItems: 'center', justifyContent: 'center', borderRadius: radii.pill, backgroundColor: colors.primary },
+  nextStepNumberText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
+  nextStepCopy: { flex: 1, paddingTop: 1 },
+  nextStepTitle: { color: colors.text, fontSize: 13, fontWeight: '800' },
+  nextStepText: { color: colors.muted, fontSize: 12, lineHeight: 18, marginTop: 2 },
+  secondaryAction: { marginTop: 2 },
 });

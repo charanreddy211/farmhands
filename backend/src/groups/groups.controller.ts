@@ -6,6 +6,11 @@ import { GroupsService } from './groups.service';
 export class GroupsController {
   constructor(private readonly groupsService: GroupsService) {}
 
+  @Get(':leaderId/suggested-name')
+  suggestName(@Param('leaderId') leaderId: string) {
+    return this.groupsService.suggestName(leaderId);
+  }
+
   @Get(':leaderId')
   findForLeader(@Param('leaderId') leaderId: string) {
     return this.groupsService.findForLeader(leaderId);

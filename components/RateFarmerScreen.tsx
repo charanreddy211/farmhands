@@ -1,10 +1,13 @@
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Text from './AppText';
 import AppTextInput from './AppTextInput';
 import { FarmerPaymentStatus, FarmerReviewInput, FarmerReviewTag, submitFarmerReview } from '../api/workers';
-import { colors } from '../theme';
+import { appHeader, appHeaderButton, colors } from '../theme';
+import { FieldError, MotionPressable } from './ui';
+
+const Pressable = MotionPressable;
 
 const paymentOptions: Array<{ value: FarmerPaymentStatus; label: string }> = [
   { value: 'paid', label: 'Yes, paid' },
@@ -44,16 +47,22 @@ export default function RateFarmerScreen({
   const [comment, setComment] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<{ rating?: string; payment?: string }>({});
 
   async function submit() {
+    const nextErrors: { rating?: string; payment?: string } = {};
     if (!rating) {
-      setError('Choose a star rating before submitting.');
-      return;
+      nextErrors.rating = 'Choose a star rating.';
     }
     if (!paymentStatus) {
-      setError('Tell us whether you were paid before submitting.');
+      nextErrors.payment = 'Tell us whether you were paid.';
+    }
+    setFieldErrors(nextErrors);
+    if (Object.keys(nextErrors).length) {
+      setError('');
       return;
     }
+    if (!paymentStatus) return;
     setSaving(true);
     setError('');
     try {
@@ -84,7 +93,7 @@ export default function RateFarmerScreen({
   return <View style={styles.page}>
     <View style={styles.header}>
       <Pressable onPress={onBack} style={styles.backButton} accessibilityRole="button" accessibilityLabel="Back to booking">
-        <Ionicons name="chevron-back" size={23} color={colors.text} />
+        <Ionicons name="chevron-back" size={23} color={colors.primary} />
       </Pressable>
       <Text style={styles.headerTitle}>Rate farmer</Text>
     </View>
@@ -100,8 +109,8 @@ export default function RateFarmerScreen({
       <View style={styles.stars} accessibilityRole="radiogroup" accessibilityLabel="Farmer rating">
         {[1, 2, 3, 4, 5].map((value) => <Pressable
           key={value}
-          style={styles.starButton}
-          onPress={() => setRating(value)}
+          style={({ pressed }) => [styles.starButton, pressed && styles.pressed]}
+          onPress={() => { setRating(value); setFieldErrors((current) => ({ ...current, rating: undefined })); }}
           accessibilityRole="radio"
           accessibilityLabel={`${value} ${value === 1 ? 'star' : 'stars'}`}
           accessibilityState={{ selected: rating === value }}
@@ -109,6 +118,7 @@ export default function RateFarmerScreen({
           <Ionicons name={value <= rating ? 'star' : 'star-outline'} size={43} color={value <= rating ? '#F5A11A' : colors.border} />
         </Pressable>)}
       </View>
+      <FieldError>{fieldErrors.rating}</FieldError>
       <View style={styles.formSection}>
         <Text style={styles.sectionTitle}>Did the farmer pay you?</Text>
         <View style={styles.paymentOptions} accessibilityRole="radiogroup" accessibilityLabel="Payment status">
@@ -116,8 +126,8 @@ export default function RateFarmerScreen({
             const selected = paymentStatus === option.value;
             return <Pressable
               key={option.value}
-              style={[styles.paymentOption, selected && styles.paymentOptionSelected]}
-              onPress={() => setPaymentStatus(option.value)}
+              style={({ pressed }) => [styles.paymentOption, selected && styles.paymentOptionSelected, pressed && styles.pressed]}
+              onPress={() => { setPaymentStatus(option.value); setFieldErrors((current) => ({ ...current, payment: undefined })); }}
               accessibilityRole="radio"
               accessibilityLabel={option.label}
               accessibilityState={{ selected }}
@@ -127,6 +137,7 @@ export default function RateFarmerScreen({
             </Pressable>;
           })}
         </View>
+        <FieldError>{fieldErrors.payment}</FieldError>
       </View>
       <View style={styles.formSection}>
         <Text style={styles.sectionTitle}>Anything else?</Text>
@@ -135,7 +146,7 @@ export default function RateFarmerScreen({
             const selected = tags.includes(option.value);
             return <Pressable
               key={option.value}
-              style={[styles.tagOption, selected && styles.tagOptionSelected]}
+              style={({ pressed }) => [styles.tagOption, selected && styles.tagOptionSelected, pressed && styles.pressed]}
               onPress={() => toggleTag(option.value)}
               accessibilityRole="checkbox"
               accessibilityState={{ checked: selected }}
@@ -171,8 +182,8 @@ export default function RateFarmerScreen({
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: 'transparent' },
-  header: { minHeight: 76, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20 },
-  backButton: { width: 48, height: 48, borderRadius: 24, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
+  header: { ...appHeader },
+  backButton: { ...appHeaderButton },
   headerTitle: { color: colors.text, fontSize: 22, fontWeight: '800' },
   content: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 36 },
   bookingCard: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderWidth: 1, borderColor: colors.border, borderRadius: 20, backgroundColor: colors.surface },
@@ -202,4 +213,5 @@ const styles = StyleSheet.create({
   submitButton: { minHeight: 58, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, borderRadius: 30, backgroundColor: colors.primary, paddingHorizontal: 20 },
   submitButtonText: { color: '#FFFFFF', fontSize: 18, fontWeight: '800' },
   disabled: { opacity: 0.65 },
+  pressed: { transform: [{ scale: 0.98 }] },
 });

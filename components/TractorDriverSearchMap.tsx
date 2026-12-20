@@ -1,8 +1,11 @@
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Text from './AppText';
 import type { WorkerProfile } from '../api/workers';
-import { colors } from '../theme';
+import { colors, radii, shadows, spacing } from '../theme';
+import { MotionPressable } from './ui';
+
+const Pressable = MotionPressable;
 
 type MapDriver = Pick<WorkerProfile, 'id' | 'name' | 'distanceKm' | 'mapPosition' | 'tractorServiceMode'>;
 
@@ -36,7 +39,7 @@ export default function TractorDriverSearchMap({ farmName, drivers, onSelectDriv
       >
         <Text style={styles.distancePill}>{driver.distanceKm === null ? 'Nearby' : `${driver.distanceKm} km`}</Text>
         <View style={styles.tractorPin}>
-          <Ionicons name="construct-outline" size={22} color="#8A4B08" />
+          <Ionicons name="construct-outline" size={22} color={colors.warning} />
         </View>
       </Pressable> : null)}
     </View>
@@ -44,7 +47,7 @@ export default function TractorDriverSearchMap({ farmName, drivers, onSelectDriv
       <View style={styles.legend}>
         <Ionicons name="location" size={16} color={colors.primary} />
         <Text style={styles.legendText}>Your farm</Text>
-        <View style={styles.legendTractor}><Ionicons name="construct-outline" size={13} color="#8A4B08" /></View>
+        <View style={styles.legendTractor}><Ionicons name="construct-outline" size={13} color={colors.warning} /></View>
         <Text style={styles.legendText}>Drivers</Text>
       </View>
       <Text style={styles.privacy}>Approximate areas only</Text>
@@ -53,18 +56,18 @@ export default function TractorDriverSearchMap({ farmName, drivers, onSelectDriv
 }
 
 const styles = StyleSheet.create({
-  card: { marginBottom: 14, overflow: 'hidden', borderRadius: 22, borderWidth: 1, borderColor: colors.border, backgroundColor: '#E8EEF8' },
-  map: { height: 224, overflow: 'hidden', position: 'relative', backgroundColor: '#E8EEF8' },
+  card: { marginBottom: spacing.md, overflow: 'hidden', borderRadius: radii.xl, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceMuted, ...shadows.card },
+  map: { height: 224, overflow: 'hidden', position: 'relative', backgroundColor: colors.surfaceMuted },
   verticalRoad: { position: 'absolute', top: 0, bottom: 0, width: 2, backgroundColor: 'rgba(255,255,255,0.9)' },
   horizontalRoad: { position: 'absolute', left: 0, right: 0, height: 2, backgroundColor: 'rgba(255,255,255,0.9)' },
   marker: { position: 'absolute', alignItems: 'center', transform: [{ translateX: -22 }, { translateY: -20 }] },
   farmMarker: { zIndex: 2 },
   driverMarker: { zIndex: 1 },
-  distancePill: { paddingHorizontal: 9, paddingVertical: 4, marginBottom: 4, borderRadius: 14, overflow: 'hidden', backgroundColor: '#111827', color: '#FFFFFF', fontSize: 11, fontWeight: '800' },
-  tractorPin: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 16, borderWidth: 2, borderColor: '#FFFFFF', backgroundColor: '#FFF0C2', elevation: 3 },
-  footer: { minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, backgroundColor: '#FFFFFF' },
+  distancePill: { paddingHorizontal: 9, paddingVertical: 4, marginBottom: 4, borderRadius: radii.pill, overflow: 'hidden', backgroundColor: colors.text, color: '#FFFFFF', fontSize: 11, fontWeight: '800' },
+  tractorPin: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: radii.md, borderWidth: 2, borderColor: colors.surface, backgroundColor: colors.warningSoft, ...shadows.card },
+  footer: { minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.md, backgroundColor: colors.surface },
   legend: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   legendText: { color: colors.muted, fontSize: 10, fontWeight: '700' },
-  legendTractor: { width: 19, height: 19, alignItems: 'center', justifyContent: 'center', marginLeft: 7, borderRadius: 7, backgroundColor: '#FFF0C2' },
+  legendTractor: { width: 19, height: 19, alignItems: 'center', justifyContent: 'center', marginLeft: 7, borderRadius: radii.sm, backgroundColor: colors.warningSoft },
   privacy: { color: colors.muted, fontSize: 10 },
 });

@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Text from './AppText';
 import { BookingDetails, fetchBookingDetails } from '../api/requests';
 import { BookingWorkerReview, fetchBookingWorkerReview } from '../api/workers';
-import { colors } from '../theme';
+import { appHeader, appHeaderButton, colors } from '../theme';
 import RateWorkerScreen from './RateWorkerScreen';
+import { MotionPressable } from './ui';
+
+const Pressable = MotionPressable;
 
 type Props = {
   requestId: string;
@@ -71,7 +74,7 @@ export default function RateWorkerFlowScreen({ requestId, workerId, farmerId, on
   return <View style={styles.page}>
     <View style={styles.header}>
       <Pressable style={styles.backButton} onPress={onBack} accessibilityRole="button" accessibilityLabel="Back to alerts">
-        <Ionicons name="chevron-back" size={23} color={colors.text} />
+        <Ionicons name="chevron-back" size={23} color={colors.primary} />
       </Pressable>
       <Text style={styles.headerTitle}>Worker feedback</Text>
     </View>
@@ -87,8 +90,8 @@ export default function RateWorkerFlowScreen({ requestId, workerId, farmerId, on
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: 'transparent' },
-  header: { minHeight: 76, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20 },
-  backButton: { width: 48, height: 48, borderRadius: 24, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
+  header: { ...appHeader },
+  backButton: { ...appHeaderButton },
   headerTitle: { color: colors.text, fontSize: 22, fontWeight: '800' },
   state: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, paddingHorizontal: 28 },
   stateText: { color: colors.muted, fontSize: 16, lineHeight: 24, textAlign: 'center' },

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Keyboard, Linking, Platform, Pressable, StyleSheet, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Keyboard, Linking, Platform, StyleSheet, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import Text from './AppText';
@@ -7,6 +7,9 @@ import AppTextInput from './AppTextInput';
 import { autocompletePlaces, fetchPlaceDetails, PlaceDetails, PlacePrediction, reverseGeocode } from '../api/places';
 import { userFacingError } from '../api/http';
 import { colors } from '../theme';
+import { MotionPressable } from './ui';
+
+const Pressable = MotionPressable;
 
 type Props = {
   label: string;

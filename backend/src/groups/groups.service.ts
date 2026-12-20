@@ -13,6 +13,12 @@ export class GroupsService {
     @InjectRepository(User) private readonly users: Repository<User>,
   ) {}
 
+  async suggestName(leaderId: string) {
+    const leader = await this.requireLabourLeader(leaderId);
+    const baseName = this.groupNameFromProfile(leader.firstName, leader.labourArea || leader.homeAddress);
+    return { name: await this.uniqueName(baseName, leaderId) };
+  }
+
   async findForLeader(leaderId: string) {
     await this.requireLabourLeader(leaderId);
     const group = await this.groups.findOne({ where: { leaderId } });
@@ -40,14 +46,47 @@ export class GroupsService {
     }
     const availableMemberNames = memberNames.filter((memberName) =>
       activeNames.some((activeName) => activeName.trim().toLocaleLowerCase() === memberName.toLocaleLowerCase()));
+    const existingGroup = await this.groups.findOne({ where: { leaderId } });
     const group = await this.groups.save(this.groups.create({
       leaderId,
-      name: input.name.trim(),
+      // Keep an existing custom name, but make a new or colliding name unique
+      // across all labour groups (for example, hyd-group-1, hyd-group-2).
+      name: await this.uniqueName(input.name.trim(), leaderId, existingGroup?.name),
       memberNames,
       availableMemberNames,
       workAsGroup: input.workAsGroup ?? true,
     }));
     return { ...group, size: labourGroupCapacity(group) };
+  }
+
+  private groupNameFromProfile(firstName: string, area: string): string {
+    const locality = area
+      .split(',')
+      .map((part) => part.trim())
+      .find((part) => part.length >= 2 && !/[0-9+]/.test(part));
+    const source = locality || firstName.trim() || 'my';
+    const slug = source
+      .toLocaleLowerCase()
+      .replace(/[^\p{Letter}\p{Number}]+/gu, '-')
+      .replace(/^-+|-+$/g, '');
+    return `${slug || 'my'}-group`;
+  }
+
+  private async uniqueName(requestedName: string, leaderId: string, currentName?: string): Promise<string> {
+    const baseName = requestedName.trim();
+    if (currentName && currentName.trim().toLocaleLowerCase() === baseName.toLocaleLowerCase()) return currentName.trim();
+
+    const groups = await this.groups.find({ select: { leaderId: true, name: true } });
+    const usedNames = new Set(
+      groups
+        .filter((group) => group.leaderId !== leaderId)
+        .map((group) => group.name.trim().toLocaleLowerCase()),
+    );
+    if (!usedNames.has(baseName.toLocaleLowerCase())) return baseName;
+
+    let suffix = 1;
+    while (usedNames.has(`${baseName}-${suffix}`.toLocaleLowerCase())) suffix += 1;
+    return `${baseName}-${suffix}`;
   }
 
   private async requireLabourLeader(leaderId: string): Promise<User> {

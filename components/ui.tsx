@@ -1,9 +1,11 @@
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Animated, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useEffect, useRef } from 'react';
 import type { ComponentProps, ReactNode } from 'react';
+import type { StyleProp, ViewStyle } from 'react-native';
 import Text from './AppText';
 import AppTextInput from './AppTextInput';
-import { colors } from '../theme';
+import { appHeader, appHeaderButton, colors, controls, radii, shadows, spacing } from '../theme';
 
 type ButtonProps = {
   label: string;
@@ -23,7 +25,26 @@ export function ScreenContainer({ children }: { children: ReactNode }) {
     contentContainerStyle={[styles.content, { paddingHorizontal: horizontalPadding }]}
     keyboardShouldPersistTaps="handled"
     showsVerticalScrollIndicator={false}
-  >{children}</ScrollView>;
+  >
+    <ScreenReveal>{children}</ScreenReveal>
+  </ScrollView>;
+}
+
+/** A short, consistent entrance motion for every shared screen container. */
+export function ScreenReveal({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  const opacity = useRef(new Animated.Value(0)).current;
+  const offset = useRef(new Animated.Value(8)).current;
+
+  useEffect(() => {
+    const animation = Animated.parallel([
+      Animated.timing(opacity, { toValue: 1, duration: 220, useNativeDriver: true }),
+      Animated.timing(offset, { toValue: 0, duration: 220, useNativeDriver: true }),
+    ]);
+    animation.start();
+    return () => animation.stop();
+  }, [offset, opacity]);
+
+  return <Animated.View style={[{ opacity, transform: [{ translateY: offset }] }, style]}>{children}</Animated.View>;
 }
 
 export function ScreenHeader({ title, subtitle, onBack, backLabel = 'Back' }: {
@@ -33,14 +54,17 @@ export function ScreenHeader({ title, subtitle, onBack, backLabel = 'Back' }: {
   backLabel?: string;
 }) {
   return <View style={styles.header}>
-    {onBack && <BackButton onPress={onBack} label={backLabel} />}
-    <Text style={styles.title}>{title}</Text>
-    {subtitle && <Text style={styles.subtitle}>{subtitle}</Text>}
+    {onBack ? <BackButton onPress={onBack} label={backLabel} /> : <View style={styles.headerEndSpacer} />}
+    <View style={styles.headerCopy}>
+      <Text style={styles.title}>{title}</Text>
+      {subtitle && <Text style={styles.subtitle}>{subtitle}</Text>}
+    </View>
+    <View style={styles.headerEndSpacer} />
   </View>;
 }
 
 export function BackButton({ onPress, label = 'Back' }: { onPress: () => void; label?: string }) {
-  return <Pressable
+  return <MotionPressable
     style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
     onPress={onPress}
     accessibilityRole="button"
@@ -48,13 +72,12 @@ export function BackButton({ onPress, label = 'Back' }: { onPress: () => void; l
     hitSlop={6}
   >
     <Ionicons name="chevron-back" size={21} color={colors.primary} />
-    <Text style={styles.backText}>{label}</Text>
-  </Pressable>;
+  </MotionPressable>;
 }
 
 export function PrimaryButton({ label, icon, onPress, disabled = false, loading = false, accessibilityLabel }: ButtonProps) {
   const unavailable = disabled || loading;
-  return <Pressable
+  return <MotionPressable
     style={({ pressed }) => [styles.primaryButton, unavailable && styles.disabled, pressed && !unavailable && styles.pressed]}
     onPress={onPress}
     disabled={unavailable}
@@ -62,12 +85,12 @@ export function PrimaryButton({ label, icon, onPress, disabled = false, loading 
     accessibilityLabel={accessibilityLabel ?? label}
   >
     {loading ? <ActivityIndicator color="#FFFFFF" /> : <>{icon && <Ionicons name={icon} size={18} color="#FFFFFF" />}<Text style={styles.primaryButtonText}>{label}</Text></>}
-  </Pressable>;
+  </MotionPressable>;
 }
 
 export function SecondaryButton({ label, icon, danger = false, onPress, disabled = false, loading = false, accessibilityLabel }: ButtonProps) {
   const unavailable = disabled || loading;
-  return <Pressable
+  return <MotionPressable
     style={({ pressed }) => [styles.secondaryButton, unavailable && styles.disabled, pressed && !unavailable && styles.pressed]}
     onPress={onPress}
     disabled={unavailable}
@@ -75,11 +98,164 @@ export function SecondaryButton({ label, icon, danger = false, onPress, disabled
     accessibilityLabel={accessibilityLabel ?? label}
   >
     {loading ? <ActivityIndicator color={colors.primary} /> : <>{icon && <Ionicons name={icon} size={18} color={danger ? colors.danger : colors.text} />}<Text style={[styles.secondaryButtonText, danger && styles.dangerText]}>{label}</Text></>}
-  </Pressable>;
+  </MotionPressable>;
 }
 
 export function FieldLabel({ children }: { children: ReactNode }) {
   return <Text style={styles.fieldLabel}>{children}</Text>;
+}
+
+export function FieldError({ children }: { children?: ReactNode }) {
+  if (!children) return null;
+  return <Text style={styles.fieldError} accessibilityRole="alert">{children}</Text>;
+}
+
+export function FormField({ label, hint, error, children }: {
+  label: string;
+  hint?: string;
+  error?: string;
+  children: ReactNode;
+}) {
+  return <View style={styles.formField}>
+    <FieldLabel>{label}</FieldLabel>
+    {children}
+    {!!error && <FieldError>{error}</FieldError>}
+    {!!hint && !error && <Text style={styles.fieldHint}>{hint}</Text>}
+  </View>;
+}
+
+export function InlineNotice({ children, tone = 'info', style }: {
+  children: ReactNode;
+  tone?: 'info' | 'success' | 'warning' | 'danger';
+  style?: StyleProp<ViewStyle>;
+}) {
+  const toneStyle = tone === 'success'
+    ? styles.noticeSuccess
+    : tone === 'warning'
+      ? styles.noticeWarning
+      : tone === 'danger'
+        ? styles.noticeDanger
+        : styles.noticeInfo;
+  return <View style={[styles.notice, toneStyle, style]}>{children}</View>;
+}
+
+export function EmptyState({ icon = 'sparkles-outline', title, message, actionLabel, onAction, loading = false }: {
+  icon?: keyof typeof Ionicons.glyphMap;
+  title: string;
+  message: string;
+  actionLabel?: string;
+  onAction?: () => void;
+  loading?: boolean;
+}) {
+  return <View style={styles.emptyState}>
+    <View style={styles.emptyIcon}><Ionicons name={loading ? 'hourglass-outline' : icon} size={30} color={colors.primary} /></View>
+    <Text style={styles.emptyTitle}>{loading ? 'Loading…' : title}</Text>
+    <Text style={styles.emptyMessage}>{message}</Text>
+    {!!actionLabel && !!onAction && <SecondaryButton label={actionLabel} onPress={onAction} disabled={loading} />}
+  </View>;
+}
+
+export function IconButton({ icon, label, onPress, tone = 'default', disabled = false }: {
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+  onPress: () => void;
+  tone?: 'default' | 'primary' | 'danger';
+  disabled?: boolean;
+}) {
+  return <MotionPressable
+    style={({ pressed }) => [styles.iconButton, tone === 'primary' && styles.iconButtonPrimary, tone === 'danger' && styles.iconButtonDanger, disabled && styles.disabled, pressed && !disabled && styles.pressed]}
+    onPress={onPress}
+    disabled={disabled}
+    accessibilityRole="button"
+    accessibilityLabel={label}
+    hitSlop={6}
+  >
+    <Ionicons name={icon} size={20} color={tone === 'danger' ? colors.danger : tone === 'primary' ? colors.primary : colors.text} />
+  </MotionPressable>;
+}
+
+const motionLayoutKeys = [
+  'alignSelf', 'alignItems', 'alignContent', 'justifyContent', 'flex', 'flexGrow', 'flexShrink', 'flexBasis',
+  'width', 'height', 'minWidth', 'minHeight', 'maxWidth', 'maxHeight', 'aspectRatio',
+  'position', 'top', 'right', 'bottom', 'left', 'zIndex', 'overflow',
+  'margin', 'marginTop', 'marginRight', 'marginBottom', 'marginLeft', 'marginHorizontal', 'marginVertical',
+] as const;
+
+function getMotionLayoutStyle(style: ComponentProps<typeof Pressable>['style']): ViewStyle | undefined {
+  const resolved = typeof style === 'function' ? style({ pressed: false }) : style;
+  const flattened = StyleSheet.flatten(resolved) as Record<string, unknown> | undefined;
+  if (!flattened) return undefined;
+  const layout = {} as ViewStyle;
+  for (const key of motionLayoutKeys) {
+    if (flattened[key] !== undefined) (layout as Record<string, unknown>)[key] = flattened[key];
+  }
+  return layout;
+}
+
+export function MotionPressable({ disabled = false, onPressIn, onPressOut, style, ...props }: ComponentProps<typeof Pressable>) {
+  const scale = useRef(new Animated.Value(1)).current;
+  const animateTo = (value: number) => {
+    Animated.spring(scale, { toValue: value, friction: 8, tension: 180, useNativeDriver: true }).start();
+  };
+  return <Animated.View style={[getMotionLayoutStyle(style), { transform: [{ scale }] }]}>
+    <Pressable
+      {...props}
+      disabled={disabled}
+      style={(state) => [typeof style === 'function' ? style(state) : style, styles.motionPressableChild]}
+      onPressIn={(event) => {
+        if (!disabled) animateTo(0.97);
+        onPressIn?.(event);
+      }}
+      onPressOut={(event) => {
+        if (!disabled) animateTo(1);
+        onPressOut?.(event);
+      }}
+    />
+  </Animated.View>;
+}
+
+export type StatusTone = 'info' | 'success' | 'warning' | 'danger';
+
+export function statusToneFor(value: string): StatusTone {
+  const normalized = value.toLowerCase();
+  if (/pending|waiting|open|reply|review/.test(normalized)) return 'warning';
+  if (/accepted|confirmed|completed|done|sent|free|online|resolved/.test(normalized)) return 'success';
+  if (/declined|cancelled|canceled|expired|unavailable|failed|offline|repair/.test(normalized)) return 'danger';
+  if (/progress|working|arrived|way|filled|new|active/.test(normalized)) return 'info';
+  return 'info';
+}
+
+export function StatusBadge({ label, tone, icon }: {
+  label: string;
+  tone?: StatusTone;
+  icon?: keyof typeof Ionicons.glyphMap;
+}) {
+  const resolvedTone = tone ?? statusToneFor(label);
+  const toneStyle = resolvedTone === 'success'
+    ? styles.statusSuccess
+    : resolvedTone === 'warning'
+      ? styles.statusWarning
+      : resolvedTone === 'danger'
+        ? styles.statusDanger
+        : styles.statusInfo;
+  const textStyle = resolvedTone === 'success'
+    ? styles.statusSuccessText
+    : resolvedTone === 'warning'
+      ? styles.statusWarningText
+      : resolvedTone === 'danger'
+        ? styles.statusDangerText
+        : styles.statusInfoText;
+  const iconColor = resolvedTone === 'success'
+    ? colors.success
+    : resolvedTone === 'warning'
+      ? colors.warning
+      : resolvedTone === 'danger'
+        ? colors.danger
+        : colors.primary;
+  return <View style={[styles.statusBadge, toneStyle]} accessibilityRole="text">
+    {icon && <Ionicons name={icon} size={13} color={iconColor} />}
+    <Text style={[styles.statusBadgeText, textStyle]}>{label}</Text>
+  </View>;
 }
 
 export function TextField({ value, onChangeText, placeholder, keyboardType = 'default' }: Pick<ComponentProps<typeof AppTextInput>, 'value' | 'onChangeText' | 'placeholder' | 'keyboardType'>) {
@@ -93,21 +269,53 @@ export function TextField({ value, onChangeText, placeholder, keyboardType = 'de
   />;
 }
 
+export function SurfaceCard({ children, style }: { children: ReactNode; style?: object }) {
+  return <View style={[styles.surfaceCard, style]}>{children}</View>;
+}
+
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: 'transparent' },
-  content: { width: '100%', maxWidth: 760, alignSelf: 'center', paddingTop: 20, paddingBottom: 32 },
-  header: { marginBottom: 18 },
-  title: { color: colors.text, fontSize: 27, lineHeight: 34, fontWeight: '800', letterSpacing: -0.4 },
-  subtitle: { color: colors.muted, fontSize: 14, lineHeight: 20, marginTop: 4 },
-  backButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 3, marginBottom: 12, paddingHorizontal: 2 },
-  backText: { color: colors.primary, fontSize: 14, fontWeight: '800' },
-  primaryButton: { minHeight: 54, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18, borderRadius: 27, backgroundColor: colors.primary },
+  content: { width: '100%', maxWidth: controls.screenMaxWidth, alignSelf: 'center', paddingTop: spacing.lg, paddingBottom: 32 },
+  header: { ...appHeader, marginBottom: spacing.xl },
+  headerCopy: { flex: 1 },
+  headerEndSpacer: { width: 44, height: 44 },
+  title: { color: colors.text, fontSize: 29, lineHeight: 36, fontWeight: '800', letterSpacing: -0.6 },
+  subtitle: { color: colors.muted, fontSize: 14, lineHeight: 21, marginTop: 6 },
+  backButton: { ...appHeaderButton },
+  primaryButton: { minHeight: controls.buttonHeight, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 20, borderRadius: radii.lg, backgroundColor: colors.primary, ...shadows.card },
   primaryButtonText: { color: '#FFFFFF', fontSize: 15, lineHeight: 20, fontWeight: '800', textAlign: 'center' },
-  secondaryButton: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18, borderRadius: 26, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  secondaryButton: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 18, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   secondaryButtonText: { color: colors.text, fontSize: 15, lineHeight: 20, fontWeight: '700', textAlign: 'center' },
   dangerText: { color: colors.danger },
-  textField: { minHeight: 50, width: '100%', paddingHorizontal: 15, borderRadius: 16, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, color: colors.text, fontSize: 15 },
+  textField: { minHeight: controls.inputHeight, width: '100%', paddingHorizontal: 16, borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, color: colors.text, fontSize: 15 },
   fieldLabel: { color: colors.muted, fontSize: 11, lineHeight: 16, fontWeight: '800', letterSpacing: 0.7, marginBottom: 7 },
+  formField: { marginBottom: spacing.lg },
+  fieldError: { color: colors.danger, fontSize: 12, lineHeight: 18, fontWeight: '600', marginTop: 6 },
+  fieldHint: { color: colors.muted, fontSize: 12, lineHeight: 18, marginTop: 6 },
+  surfaceCard: { borderRadius: radii.xl, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
+  notice: { flexDirection: 'row', alignItems: 'flex-start', padding: spacing.md, borderRadius: radii.md, borderWidth: 1 },
+  noticeInfo: { borderColor: colors.primarySoft, backgroundColor: colors.primarySoft },
+  noticeSuccess: { borderColor: colors.successSoft, backgroundColor: colors.successSoft },
+  noticeWarning: { borderColor: colors.warningSoft, backgroundColor: colors.warningSoft },
+  noticeDanger: { borderColor: colors.dangerSoft, backgroundColor: colors.dangerSoft },
+  emptyState: { alignItems: 'center', paddingHorizontal: spacing.xl, paddingVertical: spacing.xxxl, gap: spacing.sm },
+  emptyIcon: { width: 64, height: 64, alignItems: 'center', justifyContent: 'center', borderRadius: radii.pill, borderWidth: 1.5, borderColor: colors.primary, backgroundColor: colors.primarySoft },
+  emptyTitle: { color: colors.text, fontSize: 19, lineHeight: 25, fontWeight: '800', textAlign: 'center' },
+  emptyMessage: { color: colors.muted, fontSize: 14, lineHeight: 21, textAlign: 'center' },
+  iconButton: { width: 46, height: 46, alignItems: 'center', justifyContent: 'center', borderRadius: radii.pill, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
+  iconButtonPrimary: { borderColor: colors.primarySoft, backgroundColor: colors.primarySoft },
+  iconButtonDanger: { borderColor: colors.dangerSoft, backgroundColor: colors.dangerSoft },
   disabled: { opacity: 0.55 },
-  pressed: { opacity: 0.82 },
+  pressed: { transform: [{ scale: 0.98 }] },
+  motionPressableChild: { alignSelf: 'stretch' },
+  statusBadge: { minHeight: 28, flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 5, paddingHorizontal: 9, paddingVertical: 5, borderRadius: radii.pill, borderWidth: 1 },
+  statusBadgeText: { fontSize: 11, lineHeight: 15, fontWeight: '800' },
+  statusInfo: { borderColor: colors.primarySoft, backgroundColor: colors.primarySoft },
+  statusInfoText: { color: colors.primary },
+  statusSuccess: { borderColor: colors.successSoft, backgroundColor: colors.successSoft },
+  statusSuccessText: { color: colors.success },
+  statusWarning: { borderColor: colors.warningSoft, backgroundColor: colors.warningSoft },
+  statusWarningText: { color: colors.warning },
+  statusDanger: { borderColor: colors.dangerSoft, backgroundColor: colors.dangerSoft },
+  statusDangerText: { color: colors.danger },
 });

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { BackHandler, Platform, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Text from './AppText';
 import {
@@ -12,15 +12,18 @@ import {
 } from '../api/requests';
 import { fetchWorkers, type WorkerProfile, type WorkerSearchResponse } from '../api/workers';
 import type { FarmLocation } from '../api/profile';
-import { colors } from '../theme';
+import { colors, radii, shadows, spacing } from '../theme';
 import { tractorBookingConfig } from '../api/tractor-booking-config';
 import TractorDriverSearchMap from './TractorDriverSearchMap';
-import { PrimaryButton as SharedPrimaryButton, ScreenContainer, ScreenHeader, TextField } from './ui';
+import { FieldError, MotionPressable, PrimaryButton as SharedPrimaryButton, ScreenContainer, ScreenHeader, TextField } from './ui';
+
+const Pressable = MotionPressable;
 
 type Props = {
   farmerId: string;
   farms: FarmLocation[];
   homeLocation: { address: string; latitude: number | null; longitude: number | null };
+  initialWorkerId?: string | null;
   onBack: () => void;
   onOpenBookings: () => void;
 };
@@ -53,7 +56,7 @@ function driverRateLabel(worker: WorkerProfile): string {
     : 'Rate not listed';
 }
 
-export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, onBack, onOpenBookings }: Props) {
+export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, initialWorkerId = null, onBack, onOpenBookings }: Props) {
   const [step, setStep] = useState<Step>('details');
   const [detailStep, setDetailStep] = useState<DetailStep>('start');
   const [workType, setWorkType] = useState(WORK_OPTIONS[0]);
@@ -71,7 +74,8 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
   const [result, setResult] = useState<WorkerSearchResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [selectedDriverId, setSelectedDriverId] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string | undefined>>({});
+  const [selectedDriverId, setSelectedDriverId] = useState<string | null>(initialWorkerId);
   const [reviewWorkerIds, setReviewWorkerIds] = useState<string[]>([]);
   const [sentRequest, setSentRequest] = useState<LabourRequest | null>(null);
   const [sentBooking, setSentBooking] = useState<BookingListItem | null>(null);
@@ -119,22 +123,22 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
   }
 
   async function findDrivers(searchMode: TractorMode = tractorMode) {
+    const nextErrors: Record<string, string> = {};
     if (!searchCoordinates) {
-      setError(farm
-        ? 'Add a map pin to the selected farm before searching nearby drivers.'
-        : 'Add a map location for your home before searching nearby drivers.');
-      return;
+      nextErrors.farm = farm ? 'Add a map pin to this farm before searching.' : 'Add a map location for your home before searching.';
     }
-    if (!jobName || (!unknownAcres && (!Number.isInteger(acres) || acres < 1))) {
-      setError('Choose the tractor work and field size to continue.');
-      return;
-    }
-    if (!Number.isInteger(offerAmount) || offerAmount < 1) {
-      setError('Enter a valid whole-number offer in rupees.');
-      return;
-    }
+    if (!jobName) nextErrors.work = 'Choose the tractor work.';
+    if (workType === 'Other' && !customWork.trim()) nextErrors.work = 'Tell us what tractor work is needed.';
+    if (!unknownAcres && (!Number.isInteger(acres) || acres < 1)) nextErrors.acres = 'Enter the field size or choose “I do not know the acres”.';
+    if (!Number.isInteger(offerAmount) || offerAmount < 1) nextErrors.offer = 'Enter a whole-number offer in rupees.';
     if (bookingTiming === 'later' && startAt.getTime() < Date.now() + 10 * 60 * 1000) {
       setError('Choose a future start time at least 10 minutes from now.');
+      setFieldErrors(nextErrors);
+      return;
+    }
+    setFieldErrors(nextErrors);
+    if (Object.keys(nextErrors).length) {
+      setError('Fix the highlighted fields to continue.');
       return;
     }
     setLoading(true);
@@ -155,6 +159,11 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
           startAt: startAt.toISOString(),
       });
       setResult(next);
+      if (initialWorkerId && next.workers.some((worker) => worker.id === initialWorkerId && worker.available)) {
+        setSelectedDriverId(initialWorkerId);
+      } else if (initialWorkerId) {
+        setSelectedDriverId(null);
+      }
       setStep('list');
     } catch (searchError) {
       setError(searchError instanceof Error ? searchError.message : 'Could not find tractor drivers. Please try again.');
@@ -307,14 +316,38 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
     setStep('details');
   }
 
+  useEffect(() => {
+    if (Platform.OS !== 'android') return undefined;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (openDropdown) {
+        setOpenDropdown(null);
+      } else if (step === 'details') {
+        handleDetailsBack();
+      } else if (step === 'profile') {
+        setStep('list');
+      } else if (step === 'review') {
+        setStep(selectedDriverId ? 'profile' : 'list');
+      } else if (step === 'sent') {
+        onBack();
+      } else {
+        openDetails();
+      }
+      return true;
+    });
+    return () => subscription.remove();
+  }, [detailStep, onBack, openDropdown, selectedDriverId, step]);
+
   if (step === 'details') return <Screen onBack={handleDetailsBack} title="Book a tractor" subtitle="A few quick choices, then we’ll show available services." progress={detailStepNumber} footer={
     <PrimaryButton
       label={detailStep === 'start' ? 'Continue to job details' : detailStep === 'job' ? 'Continue to offer' : 'Find available services'}
       onPress={() => {
+        setError('');
         if (detailStep === 'start') setDetailStep('job');
         else if (detailStep === 'job') setDetailStep('offer');
-        else void findDrivers();
-        setError('');
+        else if (offerChoice === 'custom' && (!Number.isInteger(Number(customOfferAmount)) || Number(customOfferAmount) < 1)) {
+          setFieldErrors({ offer: 'Enter a whole-number offer in rupees.' });
+          setError('Fix the highlighted field to continue.');
+        } else void findDrivers();
       }}
       loading={detailStep === 'offer' && loading}
     />
@@ -330,8 +363,9 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
           onSelect={(value) => { setSelectedFarmId(value); setOpenDropdown(null); }}
           open={openDropdown === 'farm'}
           onToggle={() => setOpenDropdown(openDropdown === 'farm' ? null : 'farm')}
+          error={fieldErrors.farm}
         />
-        : <><Text style={styles.label}>YOUR FARM</Text><View style={styles.locationCard}><Ionicons name="location-outline" size={20} color={colors.primary} /><View style={styles.locationCopy}><Text style={styles.cardTitle}>{farm?.name || 'Farm location'}</Text><Text style={styles.cardText}>{farm?.address || homeLocation.address || 'Farm location not set'}</Text></View></View></>}
+        : <><Text style={styles.label}>YOUR FARM</Text><View style={styles.locationCard}><Ionicons name="location-outline" size={20} color={colors.primary} /><View style={styles.locationCopy}><Text style={styles.cardTitle}>{farm?.name || 'Farm location'}</Text><Text style={styles.cardText}>{farm?.address || homeLocation.address || 'Farm location not set'}</Text></View></View><FieldError>{fieldErrors.farm}</FieldError></>}
       {farm && !searchCoordinates && <View style={styles.warningCard}><Ionicons name="warning-outline" size={19} color={colors.warning} /><Text style={styles.warningText}>This farm needs a saved map pin before we can find nearby tractor services.</Text></View>}
       <Text style={styles.label}>WHEN DO YOU NEED IT?</Text>
       <View style={styles.timingCards}>
@@ -369,11 +403,12 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
     </>}
     {detailStep === 'job' && <>
       <Text style={styles.question}>What work should the tractor do?</Text>
-      <DropdownField label="TYPE OF WORK" value={workType} options={WORK_OPTIONS.map((value) => ({ label: value, value }))} onSelect={(value) => { setWorkType(value); setOpenDropdown(null); }} open={openDropdown === 'work'} onToggle={() => setOpenDropdown(openDropdown === 'work' ? null : 'work')} />
-      {workType === 'Other' && <TextInput value={customWork} onChange={setCustomWork} placeholder="Tell us the tractor work" />}
+      <DropdownField label="TYPE OF WORK" value={workType} options={WORK_OPTIONS.map((value) => ({ label: value, value }))} onSelect={(value) => { setWorkType(value); setFieldErrors((current) => ({ ...current, work: undefined })); setOpenDropdown(null); }} open={openDropdown === 'work'} onToggle={() => setOpenDropdown(openDropdown === 'work' ? null : 'work')} error={fieldErrors.work} />
+      {workType === 'Other' && <TextInput value={customWork} onChange={(value) => { setCustomWork(value); setFieldErrors((current) => ({ ...current, work: undefined })); }} placeholder="Tell us the tractor work" error={fieldErrors.work} />}
       <Text style={styles.label}>FIELD SIZE</Text>
-      <View style={styles.acresRow}><Pressable style={styles.roundButton} onPress={() => setAcres((value) => Math.max(1, value - 1))} accessibilityLabel="Reduce acres"><Text style={styles.roundButtonText}>−</Text></Pressable><Text style={styles.acresValue}>{unknownAcres ? '—' : acres} {unknownAcres ? '' : 'acres'}</Text><Pressable style={styles.roundButton} onPress={() => setAcres((value) => value + 1)} accessibilityLabel="Increase acres"><Text style={styles.roundButtonText}>+</Text></Pressable></View>
+      <View style={styles.acresRow}><Pressable style={styles.roundButton} onPress={() => { setAcres((value) => Math.max(1, value - 1)); setFieldErrors((current) => ({ ...current, acres: undefined })); }} accessibilityLabel="Reduce acres"><Text style={styles.roundButtonText}>−</Text></Pressable><Text style={styles.acresValue}>{unknownAcres ? '—' : acres} {unknownAcres ? '' : 'acres'}</Text><Pressable style={styles.roundButton} onPress={() => { setAcres((value) => value + 1); setFieldErrors((current) => ({ ...current, acres: undefined })); }} accessibilityLabel="Increase acres"><Text style={styles.roundButtonText}>+</Text></Pressable></View>
       <Pressable style={styles.switchRow} onPress={() => setUnknownAcres((value) => !value)} accessibilityRole="switch" accessibilityState={{ checked: unknownAcres }}><Text style={styles.cardText}>I do not know the acres</Text><View style={[styles.switch, unknownAcres && styles.switchOn]}><View style={[styles.switchThumb, unknownAcres && styles.switchThumbOn]} /></View></Pressable>
+      <FieldError>{fieldErrors.acres}</FieldError>
       <Text style={styles.label}>HOW LONG?</Text>
       <DropdownField label="WORK DURATION" value={`${durationHours} ${durationHours === 1 ? 'hour' : 'hours'}`} options={tractorBookingConfig.durationHours.map((value) => ({ label: `${value} ${value === 1 ? 'hour' : 'hours'}`, value: String(value) }))} onSelect={(value) => { setDurationHours(Number(value)); setOpenDropdown(null); }} open={openDropdown === 'duration'} onToggle={() => setOpenDropdown(openDropdown === 'duration' ? null : 'duration')} />
     </>}
@@ -384,8 +419,8 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
         <View style={styles.summaryRow}><Ionicons name="construct-outline" size={18} color={colors.primary} /><Text style={styles.cardText}>{jobName} · {durationHours} {durationHours === 1 ? 'hour' : 'hours'}</Text></View>
         <View style={styles.summaryRow}><Ionicons name={bookingTiming === 'now' ? 'flash-outline' : 'calendar-outline'} size={18} color={colors.primary} /><Text style={styles.cardText}>{startLabel}</Text></View>
       </View>
-      <DropdownField label="TOTAL OFFER FOR THE WHOLE JOB" value={offerChoice === 'custom' ? 'Custom amount' : `₹${Number(offerChoice).toLocaleString('en-IN')}`} options={[...tractorBookingConfig.offerAmountsInr.map((value) => ({ label: `₹${value.toLocaleString('en-IN')}`, value: String(value) })), { label: 'Enter a different amount', value: 'custom' }]} onSelect={(value) => { setOfferChoice(value); setOpenDropdown(null); }} open={openDropdown === 'offer'} onToggle={() => setOpenDropdown(openDropdown === 'offer' ? null : 'offer')} />
-      {offerChoice === 'custom' && <TextInput value={customOfferAmount} onChange={setCustomOfferAmount} placeholder="Enter total offer in rupees" keyboardType="number-pad" />}
+      <DropdownField label="TOTAL OFFER FOR THE WHOLE JOB" value={offerChoice === 'custom' ? 'Custom amount' : `₹${Number(offerChoice).toLocaleString('en-IN')}`} options={[...tractorBookingConfig.offerAmountsInr.map((value) => ({ label: `₹${value.toLocaleString('en-IN')}`, value: String(value) })), { label: 'Enter a different amount', value: 'custom' }]} onSelect={(value) => { setOfferChoice(value); setFieldErrors((current) => ({ ...current, offer: undefined })); setOpenDropdown(null); }} open={openDropdown === 'offer'} onToggle={() => setOpenDropdown(openDropdown === 'offer' ? null : 'offer')} error={fieldErrors.offer} />
+      {offerChoice === 'custom' && <TextInput value={customOfferAmount} onChange={(value) => { setCustomOfferAmount(value); setFieldErrors((current) => ({ ...current, offer: undefined })); }} placeholder="Enter total offer in rupees" keyboardType="number-pad" error={fieldErrors.offer} />}
       <Text style={styles.hintText}>Only nearby drivers who are free for these hours will receive your offer. Your exact farm location is shared only after a driver accepts.</Text>
     </>}
     {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
@@ -451,10 +486,6 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, on
       {selectedDriver.tractorServiceMode === 'tractor_driver'
         ? <><Text style={styles.cardText}>{selectedDriver.tractorBrand ? `${selectedDriver.tractorBrand} ${selectedDriver.tractorModel || ''}` : 'Tractor service'}{selectedDriver.tractorHorsepower ? ` · ${selectedDriver.tractorHorsepower} HP` : ''}</Text>{!!selectedDriver.tractorAttachments?.length && <Text style={styles.cardText}>{selectedDriver.tractorAttachments.join(', ')}</Text>}</>
         : <Text style={styles.cardText}>Driver service · Farmer provides the tractor</Text>}
-      <View style={styles.licenseRow}>
-        <Ionicons name={selectedDriver.tractorLicenceStatus === 'approved' ? 'shield-checkmark' : 'shield-outline'} size={18} color={selectedDriver.tractorLicenceStatus === 'approved' ? colors.success : colors.muted} />
-        <Text style={styles.cardText}>{selectedDriver.tractorLicenceStatus === 'approved' ? 'Licence verified' : 'Licence not verified'}</Text>
-      </View>
       <Text style={styles.privacyNote}>Your exact farm location is shared only after the driver accepts.</Text>
     </View>
     {!!error && <Text style={styles.errorText}>{error}</Text>}
@@ -528,28 +559,29 @@ function ChoiceCard({ icon, title, description, selected, onPress }: { icon: key
     <View style={[styles.choiceRadio, selected && styles.choiceRadioSelected]}>{selected && <View style={styles.choiceRadioDot} />}</View>
   </Pressable>;
 }
-function TextInput({ value, onChange, placeholder, keyboardType = 'default' }: { value: string; onChange: (value: string) => void; placeholder: string; keyboardType?: 'default' | 'number-pad' }) { return <TextField value={value} onChangeText={onChange} placeholder={placeholder} keyboardType={keyboardType} />; }
-function DropdownField({ label, value, options, onSelect, open, onToggle }: { label: string; value: string; options: Array<{ label: string; value: string }>; onSelect: (value: string) => void; open: boolean; onToggle: () => void }) {
+function TextInput({ value, onChange, placeholder, keyboardType = 'default', error }: { value: string; onChange: (value: string) => void; placeholder: string; keyboardType?: 'default' | 'number-pad'; error?: string }) { return <View><TextField value={value} onChangeText={onChange} placeholder={placeholder} keyboardType={keyboardType} /><FieldError>{error}</FieldError></View>; }
+function DropdownField({ label, value, options, onSelect, open, onToggle, error }: { label: string; value: string; options: Array<{ label: string; value: string }>; onSelect: (value: string) => void; open: boolean; onToggle: () => void; error?: string }) {
   return <View style={styles.dropdownWrap}>
     <Text style={styles.dropdownLabel}>{label}</Text>
-    <Pressable style={styles.dropdownButton} onPress={onToggle} accessibilityRole="button" accessibilityState={{ expanded: open }}>
+    <Pressable style={[styles.dropdownButton, Boolean(error) && styles.dropdownError]} onPress={onToggle} accessibilityRole="button" accessibilityState={{ expanded: open }}>
       <Text style={styles.dropdownValue}>{value}</Text><Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={18} color={colors.primary} />
     </Pressable>
     {open && <View style={styles.dropdownOptions}>{options.map((option) => <Pressable key={option.value} style={styles.dropdownOption} onPress={() => onSelect(option.value)} accessibilityRole="button"><Text style={styles.dropdownOptionText}>{option.label}</Text></Pressable>)}</View>}
+    <FieldError>{error}</FieldError>
   </View>;
 }
 function PrimaryButton({ label, onPress, loading, disabled = false }: { label: string; onPress: () => void; loading?: boolean; disabled?: boolean }) { return <SharedPrimaryButton label={label} onPress={onPress} loading={loading} disabled={disabled} />; }
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: 'transparent' },
-  content: { width: '100%', maxWidth: 760, alignSelf: 'center', padding: 20, paddingBottom: 28 },
-  backButton: { flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 14 },
+  content: { width: '100%', maxWidth: 760, alignSelf: 'center', padding: spacing.xl, paddingBottom: 28 },
+  backButton: { flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: spacing.md },
   backText: { color: colors.primary, fontWeight: '800' },
-  title: { color: colors.text, fontSize: 29, fontWeight: '800' },
+  title: { color: colors.text, fontSize: 30, lineHeight: 37, fontWeight: '800', letterSpacing: -0.6 },
   subtitle: { color: colors.muted, fontSize: 15, lineHeight: 21, marginTop: 5, marginBottom: 18 },
   question: { color: colors.text, fontSize: 22, lineHeight: 28, fontWeight: '800', marginBottom: 16 },
   stepHeading: { color: colors.text, fontSize: 20, lineHeight: 26, fontWeight: '800', marginBottom: 8 },
-  progressBlock: { marginBottom: 18 },
+  progressBlock: { padding: spacing.md, marginBottom: 18, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
   progressHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
   progressLabel: { color: colors.primary, fontSize: 10, fontWeight: '800', letterSpacing: 1 },
   progressCount: { color: colors.muted, fontSize: 12, fontWeight: '700' },
@@ -559,7 +591,7 @@ const styles = StyleSheet.create({
   accent: { color: colors.primary },
   label: { color: colors.muted, fontSize: 11, fontWeight: '800', letterSpacing: 0.7, marginTop: 16, marginBottom: 8 },
   textInput: { minHeight: 50, justifyContent: 'center', paddingHorizontal: 15, borderRadius: 16, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  acresRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 20, padding: 14, borderRadius: 18, backgroundColor: colors.surface },
+  acresRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 20, padding: 14, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
   roundButton: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 17, borderWidth: 1, borderColor: colors.border },
   roundButtonText: { color: colors.primary, fontSize: 22 },
   acresValue: { minWidth: 90, color: colors.text, fontSize: 20, fontWeight: '800', textAlign: 'center' },
@@ -568,13 +600,13 @@ const styles = StyleSheet.create({
   switchOn: { backgroundColor: colors.primary },
   switchThumb: { width: 20, height: 20, borderRadius: 10, backgroundColor: colors.surface },
   switchThumbOn: { alignSelf: 'flex-end' },
-  infoRow: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 14, borderRadius: 16, backgroundColor: colors.surface },
-  locationCard: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderRadius: 18, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  infoRow: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 14, borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  locationCard: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
   locationCopy: { flex: 1 },
   warningCard: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, padding: 12, marginTop: 8, borderRadius: 16, borderWidth: 1, borderColor: '#FDE68A', backgroundColor: colors.warningSoft },
   warningText: { flex: 1, color: colors.warning, fontSize: 12, lineHeight: 18 },
   timingCards: { gap: 10 },
-  choiceCard: { flexDirection: 'row', alignItems: 'center', gap: 11, padding: 13, borderRadius: 18, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  choiceCard: { flexDirection: 'row', alignItems: 'center', gap: 11, padding: 13, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
   choiceCardSelected: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
   choiceIcon: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 19, backgroundColor: colors.primarySoft },
   choiceIconSelected: { backgroundColor: colors.primary },
@@ -586,7 +618,7 @@ const styles = StyleSheet.create({
   choiceRadioSelected: { borderColor: colors.primary },
   choiceRadioDot: { width: 11, height: 11, borderRadius: 6, backgroundColor: colors.primary },
   scheduleFields: { marginTop: 14 },
-  radiusPanel: { padding: 14, marginTop: 16, borderRadius: 18, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  radiusPanel: { padding: 14, marginTop: 16, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
   radiusHeading: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 },
   radiusHint: { maxWidth: 260, color: colors.muted, fontSize: 12, lineHeight: 17 },
   radiusSelected: { color: colors.primary, fontSize: 14, fontWeight: '800', marginTop: 16 },
@@ -595,15 +627,15 @@ const styles = StyleSheet.create({
   radiusChipSelected: { borderColor: colors.primary, backgroundColor: colors.primary },
   radiusChipText: { color: colors.text, fontSize: 12, fontWeight: '800' },
   radiusChipTextSelected: { color: '#FFFFFF' },
-  summaryCard: { gap: 10, padding: 14, marginBottom: 6, borderRadius: 18, backgroundColor: colors.primarySoft },
+  summaryCard: { gap: 10, padding: 14, marginBottom: 6, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.primarySoft, backgroundColor: colors.primarySoft },
   summaryRow: { flexDirection: 'row', alignItems: 'center', gap: 9 },
   errorText: { color: colors.danger, fontSize: 13, lineHeight: 18, marginTop: 12 },
   hintText: { color: colors.muted, fontSize: 12, lineHeight: 17, marginTop: 8 },
-  primaryButton: { minHeight: 56, alignItems: 'center', justifyContent: 'center', marginTop: 24, borderRadius: 28, backgroundColor: colors.primary },
+  primaryButton: { minHeight: 56, alignItems: 'center', justifyContent: 'center', marginTop: 24, borderRadius: radii.xl, backgroundColor: colors.primary, ...shadows.card },
   primaryButtonText: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
-  stickyFooter: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 12, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface },
+  stickyFooter: { paddingHorizontal: spacing.xl, paddingTop: 10, paddingBottom: 12, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface },
   disabled: { opacity: 0.6 },
-  modeTabs: { flexDirection: 'row', padding: 4, marginBottom: 14, borderRadius: 16, backgroundColor: colors.primarySoft, gap: 4 },
+  modeTabs: { flexDirection: 'row', padding: 4, marginBottom: 14, borderRadius: radii.md, backgroundColor: colors.primarySoft, gap: 4 },
   modeButton: { flex: 1, minHeight: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 12 },
   modeButtonSelected: { backgroundColor: colors.surface },
   modeButtonText: { color: colors.muted, fontWeight: '700' },
@@ -612,28 +644,29 @@ const styles = StyleSheet.create({
   summaryCopy: { flex: 1 },
   linkText: { color: colors.primary, fontWeight: '800' },
   resultLabel: { color: colors.muted, fontSize: 13, marginBottom: 10 },
-  providerCard: { flexDirection: 'row', alignItems: 'center', gap: 11, padding: 14, marginBottom: 10, borderRadius: 20, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  providerCard: { flexDirection: 'row', alignItems: 'center', gap: 11, padding: 14, marginBottom: 10, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
   avatar: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 24, backgroundColor: colors.surfaceMuted },
   avatarText: { color: colors.text, fontSize: 18, fontWeight: '800' },
   providerCopy: { flex: 1 },
   providerHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   onlineLabel: { color: colors.success, fontSize: 10, fontWeight: '800', marginTop: 4 },
-  profileCard: { padding: 18, borderRadius: 22, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  profileCard: { padding: 18, borderRadius: radii.xl, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
   profileHeading: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 8 },
   licenseRow: { flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 10 },
   privacyNote: { color: colors.muted, fontSize: 12, lineHeight: 18, marginTop: 16 },
   price: { color: colors.text, fontSize: 18, fontWeight: '800', marginTop: 5 },
-  infoCard: { padding: 16, marginTop: 12, borderRadius: 18, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  infoCard: { padding: 16, marginTop: 12, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
   emptyIcon: { width: 52, height: 52, alignItems: 'center', justifyContent: 'center', alignSelf: 'center', marginBottom: 10, borderRadius: 26, backgroundColor: colors.primarySoft },
   secondaryButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, marginTop: 14, marginBottom: 8, borderRadius: 16, borderWidth: 1, borderColor: colors.border },
   secondaryButtonText: { color: colors.text, fontSize: 14, fontWeight: '800' },
-  successCard: { alignItems: 'center', padding: 24, borderRadius: 20, backgroundColor: colors.surface },
+  successCard: { alignItems: 'center', padding: 24, borderRadius: radii.xl, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
   successTitle: { color: colors.text, fontSize: 18, fontWeight: '800', textAlign: 'center', marginTop: 10 },
   cardTitle: { color: colors.text, fontSize: 16, fontWeight: '800' },
   cardText: { color: colors.muted, fontSize: 13, lineHeight: 19, marginTop: 3 },
   dropdownWrap: { marginBottom: 10 },
   dropdownLabel: { color: colors.muted, fontSize: 11, fontWeight: '800', letterSpacing: 0.7, marginBottom: 7 },
   dropdownButton: { minHeight: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 15, borderRadius: 16, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  dropdownError: { borderColor: colors.danger, backgroundColor: colors.dangerSoft },
   dropdownValue: { color: colors.text, fontSize: 14, fontWeight: '700' },
   dropdownOptions: { marginTop: 4, overflow: 'hidden', borderRadius: 16, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   dropdownOption: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 15, borderBottomWidth: 1, borderBottomColor: colors.border },

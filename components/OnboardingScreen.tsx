@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
 import Text from './AppText';
 import AppTextInput from './AppTextInput';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
@@ -8,6 +8,10 @@ import { fetchTractorBrands, fetchTractorModels, updateProfile } from '../api/pr
 import type { ProfileDetails, TractorModelOption, UserProfile } from '../api/profile';
 import { FALLBACK_TRACTOR_MODELS, OTHER_MODEL, TRACTOR_ATTACHMENT_OPTIONS, TRACTOR_BRAND_FALLBACKS } from './onboarding/constants';
 import type { DriverMode, LabourService, OnboardingRole, SetupStep, TractorRateType } from './onboarding/types';
+import { appHeaderButton, colors, radii, shadows, spacing } from '../theme';
+import { MotionPressable } from './ui';
+
+const Pressable = MotionPressable;
 
 const RATE_OPTIONS: Array<{ key: TractorRateType; label: string }> = [
   { key: 'hour', label: 'Per hour' },
@@ -101,8 +105,14 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
       showFieldError('rateType', 'Choose how you charge.');
       return false;
     }
-    if (!rate.trim()) {
-      showFieldError('rate', 'Enter your rate amount.');
+    const rateAmount = Number(rate);
+    if (!rate.trim() || !Number.isFinite(rateAmount) || rateAmount <= 0) {
+      showFieldError('rate', 'Enter a rate greater than ₹0.');
+      return false;
+    }
+    const radius = Number(travelRadius);
+    if (!Number.isFinite(radius) || radius <= 0) {
+      showFieldError('travelRadius', 'Choose how far you can travel.');
       return false;
     }
     return true;
@@ -281,7 +291,7 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
       </Pressable>
       <View style={styles.titleBlock}>
         <Text style={styles.title}>{step === 'role'
-          ? <>How will you <Text style={styles.titleAccent}>use Farmhands?</Text></>
+          ? <>Choose your <Text style={styles.titleAccent}>role</Text></>
           : step === 'language'
             ? <>Choose your <Text style={styles.titleAccent}>language</Text></>
             : step === 'service'
@@ -294,9 +304,9 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
                       ? <>Rates and <Text style={styles.titleAccent}>area</Text></>
                       : <>Tell us about <Text style={styles.titleAccent}>your farm</Text></>}</Text>
         <Text style={styles.subtitle}>{step === 'role'
-          ? 'మీరు తర్వాత మీ ప్రొఫైల్‌లో మార్చుకోవచ్చు.'
+          ? 'You can change this later in your profile.'
           : step === 'language'
-            ? 'మీకు నచ్చిన భాషను ఎంచుకోండి.'
+            ? 'Choose the language you want to use.'
           : step === 'service'
             ? 'Choose one service to start. You can add more later.'
             : step === 'driverMode'
@@ -305,24 +315,24 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
                 ? 'Farmers will see these details on your service card.'
                   : step === 'rates'
                     ? 'Set a clear price and how far you can travel.'
-                    : 'మీ వ్యవసాయ పనికి దగ్గరలో ఉన్న కూలీలను కనుగొనండి.'}</Text>
+                    : 'Add your farm location to get started.'}</Text>
       </View>
     </View>
 
     {step === 'role' ? <>
       <Pressable style={[styles.roleCard, role === 'farmer' && styles.selectedCard]} onPress={() => { clearFieldError('role'); setRole('farmer'); }} accessibilityRole="radio" accessibilityState={{ selected: role === 'farmer' }}>
         <View style={styles.roleIcon}><Ionicons name="people-outline" size={24} color="#0F172A" /></View>
-        <View style={styles.roleCopy}><Text style={styles.roleTitle}>I need workers</Text><Text style={styles.roleDescription}>నా వ్యవసాయ పనికి కూలీలు కావాలి</Text></View>
+        <View style={styles.roleCopy}><Text style={styles.roleTitle}>I need workers</Text><Text style={styles.roleDescription}>Find workers for your farm</Text></View>
         <View style={[styles.roleCheck, role === 'farmer' && styles.roleCheckSelected]}>{role === 'farmer' && <Ionicons name="checkmark" size={20} color="#FFFFFF" />}</View>
       </Pressable>
       <Pressable style={[styles.roleCard, role === 'labour' && styles.selectedCard]} onPress={() => { clearFieldError('role'); setRole('labour'); }} accessibilityRole="radio" accessibilityState={{ selected: role === 'labour' }}>
         <View style={styles.roleIcon}><Ionicons name="hand-left-outline" size={24} color="#0F172A" /></View>
-        <View style={styles.roleCopy}><Text style={styles.roleTitle}>I want work</Text><Text style={styles.roleDescription}>నాకు వ్యవసాయ పని కావాలి</Text></View>
+        <View style={styles.roleCopy}><Text style={styles.roleTitle}>I want work</Text><Text style={styles.roleDescription}>Find farm work nearby</Text></View>
         <View style={[styles.roleCheck, role === 'labour' && styles.roleCheckSelected]}>{role === 'labour' && <Ionicons name="checkmark" size={20} color="#FFFFFF" />}</View>
       </Pressable>
       <Pressable style={[styles.roleCard, role === 'tractor' && styles.selectedCard]} onPress={() => { clearFieldError('role'); setRole('tractor'); }} accessibilityRole="radio" accessibilityState={{ selected: role === 'tractor' }}>
         <View style={styles.roleIcon}><ServiceIcon icon="tractor-variant" color="#0F172A" /></View>
-        <View style={styles.roleCopy}><Text style={styles.roleTitle}>Tractor work</Text><Text style={styles.roleDescription}>నేను ట్రాక్టర్ పని చేస్తాను</Text></View>
+        <View style={styles.roleCopy}><Text style={styles.roleTitle}>Tractor work</Text><Text style={styles.roleDescription}>Offer tractor or driver services</Text></View>
         <View style={[styles.roleCheck, role === 'tractor' && styles.roleCheckSelected]}>{role === 'tractor' && <Ionicons name="checkmark" size={20} color="#FFFFFF" />}</View>
       </Pressable>
       <FieldError message={fieldError?.field === 'role' ? fieldError.message : undefined} />
@@ -389,7 +399,8 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
       <AppTextInput style={styles.input} value={rate} onChangeText={(value) => { clearFieldError('rate'); setRate(value); }} placeholder="Enter amount" placeholderTextColor="#94A3B8" keyboardType="number-pad" editable={Boolean(rateType)} />
       <FieldError message={fieldError?.field === 'rate' ? fieldError.message : undefined} />
       <Text style={styles.fieldLabel}>HOW FAR CAN YOU TRAVEL?</Text>
-      <View style={styles.chipRow}>{['10', '15', '25'].map((value) => <OptionChip key={value} label={`${value} km`} selected={travelRadius === value} onPress={() => setTravelRadius(value)} />)}</View>
+      <View style={styles.chipRow}>{['10', '15', '25'].map((value) => <OptionChip key={value} label={`${value} km`} selected={travelRadius === value} onPress={() => { clearFieldError('travelRadius'); setTravelRadius(value); }} />)}</View>
+      <FieldError message={fieldError?.field === 'travelRadius' ? fieldError.message : undefined} />
       <PlaceAutocompleteField
         label="WORK LOCATION"
         value={address}
@@ -459,75 +470,75 @@ function FieldError({ message }: { message?: string }) {
 }
 
 const styles = StyleSheet.create({
-  page: { flexGrow: 1, width: '100%', maxWidth: 760, alignSelf: 'center', padding: 24, paddingTop: 38, paddingBottom: 26, backgroundColor: 'transparent' },
-  topBar: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: 18 },
+  page: { flexGrow: 1, width: '100%', maxWidth: 760, alignSelf: 'center', padding: spacing.xl, paddingTop: spacing.xxxl, paddingBottom: 26, backgroundColor: 'transparent' },
+  topBar: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md, marginBottom: 18 },
   titleBlock: { flex: 1 },
-  stepBackButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#DBEAFE' },
-  title: { color: '#0F172A', fontSize: 32, lineHeight: 39, fontWeight: '800', letterSpacing: -0.7 },
-  titleAccent: { color: '#3477F6' },
-  subtitle: { color: '#64748B', fontSize: 16, lineHeight: 23, marginTop: 8 },
-  roleCard: { minHeight: 96, borderRadius: 24, borderWidth: 1, borderColor: '#E2E8F0', backgroundColor: '#FFFFFF', padding: 16, marginBottom: 14, flexDirection: 'row', alignItems: 'center', gap: 12 },
-  selectedCard: { borderColor: '#2563EB', borderWidth: 2 },
-  setupChoice: { minHeight: 88, borderRadius: 22, borderWidth: 1, borderColor: '#E2E8F0', backgroundColor: '#FFFFFF', padding: 14, marginBottom: 12, flexDirection: 'row', alignItems: 'center', gap: 12 },
-  setupChoiceSelected: { borderColor: '#2563EB', borderWidth: 2, backgroundColor: '#EFF6FF' },
-  setupChoiceIcon: { width: 46, height: 46, borderRadius: 15, backgroundColor: '#DBEAFE', alignItems: 'center', justifyContent: 'center' },
+  stepBackButton: { ...appHeaderButton },
+  title: { color: colors.text, fontSize: 32, lineHeight: 39, fontWeight: '800', letterSpacing: -0.7 },
+  titleAccent: { color: colors.primary },
+  subtitle: { color: colors.muted, fontSize: 16, lineHeight: 23, marginTop: 8 },
+  roleCard: { minHeight: 96, borderRadius: radii.xl, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, padding: spacing.lg, marginBottom: 14, flexDirection: 'row', alignItems: 'center', gap: spacing.md, ...shadows.card },
+  selectedCard: { borderColor: colors.primary, borderWidth: 2, backgroundColor: colors.primarySoft },
+  setupChoice: { minHeight: 88, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, padding: 14, marginBottom: 12, flexDirection: 'row', alignItems: 'center', gap: spacing.md, ...shadows.card },
+  setupChoiceSelected: { borderColor: colors.primary, borderWidth: 2, backgroundColor: colors.primarySoft },
+  setupChoiceIcon: { width: 46, height: 46, borderRadius: radii.md, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' },
   tractorTrolleyIcon: { flexDirection: 'row', alignItems: 'center', gap: 1 },
   setupChoiceCopy: { flex: 1 },
-  setupChoiceTitle: { color: '#0F172A', fontSize: 17, fontWeight: '700' },
-  setupChoiceDescription: { color: '#64748B', fontSize: 13, lineHeight: 18, marginTop: 3 },
-  setupChoiceCheck: { width: 26, height: 26, borderRadius: 13, borderWidth: 1.5, borderColor: '#CBD5E1', alignItems: 'center', justifyContent: 'center' },
-  setupChoiceCheckSelected: { backgroundColor: '#2563EB', borderColor: '#2563EB' },
-  roleIcon: { width: 52, height: 52, borderRadius: 26, backgroundColor: '#EFF6FF', alignItems: 'center', justifyContent: 'center' },
-  roleCheck: { width: 27, height: 27, borderRadius: 8, borderWidth: 1.5, borderColor: '#CBD5E1', alignItems: 'center', justifyContent: 'center' },
-  roleCheckSelected: { backgroundColor: '#2563EB', borderColor: '#2563EB' },
+  setupChoiceTitle: { color: colors.text, fontSize: 17, fontWeight: '700' },
+  setupChoiceDescription: { color: colors.muted, fontSize: 13, lineHeight: 18, marginTop: 3 },
+  setupChoiceCheck: { width: 26, height: 26, borderRadius: 13, borderWidth: 1.5, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
+  setupChoiceCheckSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
+  roleIcon: { width: 52, height: 52, borderRadius: 26, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' },
+  roleCheck: { width: 27, height: 27, borderRadius: 8, borderWidth: 1.5, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
+  roleCheckSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
   roleCopy: { flex: 1 },
-  roleTitle: { color: '#0F172A', fontSize: 18, fontWeight: '700' },
-  roleDescription: { color: '#64748B', fontSize: 14, marginTop: 4 },
-  fieldLabel: { color: '#64748B', fontWeight: '700', fontSize: 14, letterSpacing: 0.8, marginTop: 22, marginBottom: 12 },
-  optionalLabel: { color: '#94A3B8', fontWeight: '500', letterSpacing: 0 },
+  roleTitle: { color: colors.text, fontSize: 18, fontWeight: '700' },
+  roleDescription: { color: colors.muted, fontSize: 14, marginTop: 4 },
+  fieldLabel: { color: colors.muted, fontWeight: '800', fontSize: 13, letterSpacing: 0.8, marginTop: 22, marginBottom: 12 },
+  optionalLabel: { color: '#98A2B3', fontWeight: '500', letterSpacing: 0 },
   languageRow: { flexDirection: 'column', gap: 14 },
-  languageChoice: { minHeight: 82, paddingHorizontal: 20, borderRadius: 24, borderWidth: 1, borderColor: '#E2E8F0', backgroundColor: '#FFFFFF', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  languageChoice: { minHeight: 82, paddingHorizontal: 20, borderRadius: radii.xl, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', ...shadows.card },
   languageCopy: { alignItems: 'flex-start', gap: 3 },
-  languageSelected: { borderColor: '#2563EB', borderWidth: 2 },
+  languageSelected: { borderColor: colors.primary, borderWidth: 2 },
   languageDisabled: { opacity: 0.55 },
-  languageRadio: { width: 28, height: 28, borderWidth: 2, borderColor: '#CBD5E1', borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
-  languageRadioSelected: { borderColor: '#2563EB' },
-  languageRadioDot: { width: 14, height: 14, borderRadius: 7, backgroundColor: '#2563EB' },
-  languageText: { color: '#0F172A', fontWeight: '600', fontSize: 17 },
-  languageTranslation: { color: '#64748B', fontWeight: '500', fontSize: 14 },
-  input: { minHeight: 54, borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 22, backgroundColor: '#FFFFFF', paddingHorizontal: 16, paddingVertical: 13, color: '#0F172A', fontSize: 16, marginBottom: 10 },
-  modelPicker: { minHeight: 54, borderWidth: 1, borderColor: '#D7E3F4', borderRadius: 18, backgroundColor: '#FFFFFF', paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
-  modelPickerDisabled: { backgroundColor: '#F8FAFC', borderColor: '#E2E8F0' },
-  modelPickerText: { color: '#0F172A', fontSize: 15, flex: 1 },
-  placeholderText: { color: '#94A3B8' },
-  modelOptions: { borderWidth: 1, borderColor: '#D7E3F4', borderRadius: 16, backgroundColor: '#FFFFFF', overflow: 'hidden', marginBottom: 14 },
-  modelOption: { minHeight: 48, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: 1, borderBottomColor: '#EFF6FF' },
-  modelOptionSelected: { backgroundColor: '#EFF6FF' },
+  languageRadio: { width: 28, height: 28, borderWidth: 2, borderColor: colors.border, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  languageRadioSelected: { borderColor: colors.primary },
+  languageRadioDot: { width: 14, height: 14, borderRadius: 7, backgroundColor: colors.primary },
+  languageText: { color: colors.text, fontWeight: '600', fontSize: 17 },
+  languageTranslation: { color: colors.muted, fontWeight: '500', fontSize: 14 },
+  input: { minHeight: 54, borderWidth: 1, borderColor: colors.border, borderRadius: radii.lg, backgroundColor: colors.surface, paddingHorizontal: 16, paddingVertical: 13, color: colors.text, fontSize: 16, marginBottom: 10 },
+  modelPicker: { minHeight: 54, borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, backgroundColor: colors.surface, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
+  modelPickerDisabled: { backgroundColor: colors.surfaceMuted, borderColor: colors.border },
+  modelPickerText: { color: colors.text, fontSize: 15, flex: 1 },
+  placeholderText: { color: '#98A2B3' },
+  modelOptions: { borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, backgroundColor: colors.surface, overflow: 'hidden', marginBottom: 14 },
+  modelOption: { minHeight: 48, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: 1, borderBottomColor: colors.primarySoft },
+  modelOptionSelected: { backgroundColor: colors.primarySoft },
   modelOptionCopy: { flex: 1 },
-  modelOptionText: { color: '#334155', fontSize: 13, fontWeight: '600' },
-  modelOptionTextSelected: { color: '#2563EB', fontWeight: '800' },
-  modelHorsepower: { color: '#64748B', fontSize: 11, marginTop: 3 },
-  helperText: { color: '#64748B', fontSize: 12, lineHeight: 17, marginTop: -2, marginBottom: 8 },
+  modelOptionText: { color: colors.text, fontSize: 13, fontWeight: '600' },
+  modelOptionTextSelected: { color: colors.primary, fontWeight: '800' },
+  modelHorsepower: { color: colors.muted, fontSize: 11, marginTop: 3 },
+  helperText: { color: colors.muted, fontSize: 12, lineHeight: 17, marginTop: -2, marginBottom: 8 },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 9, marginBottom: 8 },
-  rateTabs: { flexDirection: 'row', backgroundColor: '#E8F1FF', borderRadius: 15, padding: 4, gap: 4, marginBottom: 16 },
+  rateTabs: { flexDirection: 'row', backgroundColor: colors.primarySoft, borderRadius: radii.md, padding: 4, gap: 4, marginBottom: 16 },
   rateTab: { flex: 1, minHeight: 44, borderRadius: 11, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
-  rateTabSelected: { backgroundColor: '#2563EB', shadowColor: '#2563EB', shadowOpacity: 0.18, shadowRadius: 5, shadowOffset: { width: 0, height: 2 }, elevation: 2 },
+  rateTabSelected: { backgroundColor: colors.primary, ...shadows.card },
   rateTabText: { color: '#475569', fontSize: 12, fontWeight: '700' },
   rateTabTextSelected: { color: '#FFFFFF' },
-  rateUnit: { color: '#64748B', fontSize: 12, marginTop: -4, marginBottom: 8 },
-  optionChip: { borderRadius: 18, borderWidth: 1, borderColor: '#D7E3F4', backgroundColor: '#FFFFFF', paddingHorizontal: 13, paddingVertical: 10 },
-  optionChipSelected: { borderColor: '#2563EB', backgroundColor: '#2563EB' },
-  optionChipText: { color: '#334155', fontSize: 12, fontWeight: '700' },
+  rateUnit: { color: colors.muted, fontSize: 12, marginTop: -4, marginBottom: 8 },
+  optionChip: { borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, paddingHorizontal: 13, paddingVertical: 10 },
+  optionChipSelected: { borderColor: colors.primary, backgroundColor: colors.primary },
+  optionChipText: { color: colors.text, fontSize: 12, fontWeight: '700' },
   optionChipTextSelected: { color: '#FFFFFF' },
-  infoBox: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#E0F2FE', borderRadius: 14, padding: 13, marginTop: 8 },
-  infoText: { flex: 1, color: '#475569', fontSize: 12, lineHeight: 17 },
-  hint: { color: '#64748B', fontSize: 13, lineHeight: 18, marginTop: 8 },
-  error: { color: '#A0443D', fontSize: 13, marginTop: 14 },
-  fieldError: { color: '#B42318', fontSize: 12, lineHeight: 17, marginTop: -4, marginBottom: 8 },
+  infoBox: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.primarySoft, borderRadius: radii.md, padding: 13, marginTop: 8 },
+  infoText: { flex: 1, color: colors.muted, fontSize: 12, lineHeight: 17 },
+  hint: { color: colors.muted, fontSize: 13, lineHeight: 18, marginTop: 8 },
+  error: { color: colors.danger, fontSize: 13, marginTop: 14 },
+  fieldError: { color: colors.danger, fontSize: 12, lineHeight: 17, marginTop: -4, marginBottom: 8 },
   actions: { flexDirection: 'row', marginTop: 'auto', paddingTop: 30 },
-  backButton: { minHeight: 56, borderRadius: 28, paddingHorizontal: 20, justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: '#E2E8F0', backgroundColor: '#FFFFFF' },
-  backText: { color: '#0F172A', fontWeight: '700' },
-  continueButton: { flex: 1, minHeight: 58, borderRadius: 30, justifyContent: 'center', alignItems: 'center', backgroundColor: '#2563EB' },
+  backButton: { minHeight: 56, borderRadius: radii.xl, paddingHorizontal: 20, justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  backText: { color: colors.text, fontWeight: '700' },
+  continueButton: { flex: 1, minHeight: 58, borderRadius: radii.xl, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.primary, ...shadows.card },
   continueText: { color: '#FFFFFF', fontWeight: '700', fontSize: 18 },
   disabled: { opacity: 0.65 },
 });

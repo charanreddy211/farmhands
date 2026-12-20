@@ -21,6 +21,7 @@ import { PlacesService } from '../places/places.service';
 import { currentFarmDate, filterCurrentAvailabilityDates, isReviewReminderDue, isSameDayAvailabilityOpen } from '../common/farm-time';
 import { isWithinTractorOnlineHours, tractorIntervalsConflict } from '../common/tractor-availability';
 import { allowedFarmWorkSkills } from './farm-work-skills';
+import { NotificationsService } from '../notifications/notifications.service';
 
 type WorkerSearchInput = {
   from?: string;
@@ -108,7 +109,31 @@ export class WorkersService {
     @InjectRepository(LabourGroup) private readonly labourGroups: Repository<LabourGroup>,
     private readonly dataSource: DataSource,
     private readonly places: PlacesService,
+    private readonly notifications: NotificationsService,
   ) {}
+
+  private async notifySavedWorkerAvailability(farmerId: string): Promise<void> {
+    const savedWorkers = await this.savedWorkers.find({
+      where: { farmerId, notifyWhenAvailable: true },
+      relations: { worker: true },
+    });
+    const today = currentFarmDate();
+    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+    for (const saved of savedWorkers) {
+      const availableToday = saved.worker.labourAvailable
+        && filterCurrentAvailabilityDates(saved.worker.labourAvailableDates).includes(today);
+      if (!availableToday || (saved.lastNotifiedAt && saved.lastNotifiedAt.getTime() > cutoff)) continue;
+      const workerName = `${saved.worker.firstName} ${saved.worker.lastName}`.trim() || 'Your saved worker';
+      await this.notifications.sendToUsers([farmerId], {
+        title: `${workerName} is free today`,
+        body: 'A saved worker is available. Open Saved workers to check the latest status.',
+        data: { type: 'availability', workerId: saved.workerId, from: today, to: today },
+        channelId: 'default',
+      });
+      saved.lastNotifiedAt = new Date();
+      await this.savedWorkers.save(saved);
+    }
+  }
 
   async submitReview(input: CreateWorkerReviewDto) {
     await this.completePastBookings();
@@ -343,6 +368,7 @@ export class WorkersService {
     const workersById = new Map<string, User>();
     const lastBookingByWorker = new Map<string, Booking>();
     for (const booking of bookings) {
+      if (!savedByWorker.has(booking.workerId)) continue;
       workersById.set(booking.workerId, booking.worker);
       if (!lastBookingByWorker.has(booking.workerId)) lastBookingByWorker.set(booking.workerId, booking);
     }
@@ -464,6 +490,7 @@ export class WorkersService {
     const saved = await this.savedWorkers.findOne({ where: { farmerId, workerId } });
     if (!saved) throw new NotFoundException('Save this worker before changing availability alerts.');
     saved.notifyWhenAvailable = input.notifyWhenAvailable;
+    if (!input.notifyWhenAvailable) saved.lastNotifiedAt = null;
     await this.savedWorkers.save(saved);
     return { workerId, notifyWhenAvailable: saved.notifyWhenAvailable };
   }
@@ -515,6 +542,7 @@ export class WorkersService {
 
   async listAlerts(farmerId: string) {
     await this.completePastBookings();
+    await this.notifySavedWorkerAvailability(farmerId);
     const farmer = await this.users.findOne({ where: { id: farmerId } });
     if (!farmer) throw new NotFoundException('Farmer profile not found.');
     if (!farmer.roles.includes('farmer')) throw new ForbiddenException('Only farmer profiles can view alerts.');
@@ -633,6 +661,17 @@ export class WorkersService {
         from: alert.from,
         to: alert.to,
       });
+      const notificationCutoff = Date.now() - 24 * 60 * 60 * 1000;
+      if (result.availableCount > 0 && (!alert.lastNotifiedAt || alert.lastNotifiedAt.getTime() <= notificationCutoff)) {
+        await this.notifications.sendToUsers([farmerId], {
+          title: result.availableCount === 1 ? 'A worker is available' : `${result.availableCount} workers are available`,
+          body: `Your saved search has matching workers for ${alert.from} – ${alert.to}.`,
+          data: { type: 'availability', from: alert.from, to: alert.to },
+          channelId: 'default',
+        });
+        alert.lastNotifiedAt = new Date();
+        await this.alerts.save(alert);
+      }
     }
 
     return events.sort((left, right) => right.createdAt.localeCompare(left.createdAt)).slice(0, 50);
@@ -651,6 +690,7 @@ export class WorkersService {
       farmerId,
       workerId,
       notifyWhenAvailable: input.notifyWhenAvailable,
+      lastNotifiedAt: null,
       ...(saved ? { createdAt: saved.createdAt } : {}),
     }));
     return { saved: true, workerId, notifyWhenAvailable: input.notifyWhenAvailable };
@@ -922,7 +962,7 @@ export class WorkersService {
         rating: stats.averageRating === null ? null : Math.round(stats.averageRating * 10) / 10,
         reviewCount: stats.reviewCount,
         myReviewCount: workedWithCountMap.get(worker.id) ?? 0,
-        mapPosition: serviceType === 'tractor' && center && coordinates
+        mapPosition: center && coordinates
           ? approximateMapPosition(center, coordinates, maxDistanceKm ?? 20)
           : null,
         latestReview: reviewByWorker.get(worker.id) ? {

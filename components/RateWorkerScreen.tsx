@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { ActivityIndicator, Image, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import Text from './AppText';
 import { Ionicons } from '@expo/vector-icons';
 import {
@@ -8,7 +8,10 @@ import {
   WorkerReviewInput,
   WorkerReviewTag,
 } from '../api/workers';
-import { colors } from '../theme';
+import { appHeader, appHeaderButton, colors } from '../theme';
+import { FieldError, MotionPressable } from './ui';
+
+const Pressable = MotionPressable;
 
 type Props = {
   requestId: string;
@@ -66,6 +69,7 @@ export default function RateWorkerScreen({
   const [followUpOpen, setFollowUpOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<{ rating?: string; attendance?: string }>({});
 
   function chooseAttendance(value: WorkerAttendanceStatus) {
     setAttendanceStatus(value);
@@ -82,13 +86,17 @@ export default function RateWorkerScreen({
   }
 
   async function submit() {
+    const nextErrors: { rating?: string; attendance?: string } = {};
     if (!rating) {
-      setError('Choose a star rating before submitting.');
-      return;
+      nextErrors.rating = 'Choose a star rating.';
     }
     if (attendanceStatus === 'fewer_attended'
       && (peopleAttended < 1 || peopleAttended >= peopleNeeded)) {
-      setError('Set how many people attended.');
+      nextErrors.attendance = 'Tell us how many people attended.';
+    }
+    setFieldErrors(nextErrors);
+    if (Object.keys(nextErrors).length) {
+      setError('');
       return;
     }
     setSaving(true);
@@ -116,7 +124,7 @@ export default function RateWorkerScreen({
   return <View style={styles.page}>
     <View style={styles.header}>
       <Pressable onPress={onBack} style={styles.backButton} accessibilityRole="button" accessibilityLabel="Back to booking">
-        <Ionicons name="chevron-back" size={23} color={colors.text} />
+        <Ionicons name="chevron-back" size={23} color={colors.primary} />
       </Pressable>
       <Text style={styles.headerTitle}>Rate your booking</Text>
     </View>
@@ -130,8 +138,8 @@ export default function RateWorkerScreen({
       <View style={styles.stars} accessibilityRole="radiogroup" accessibilityLabel="Rating">
         {[1, 2, 3, 4, 5].map((value) => <Pressable
           key={value}
-          style={styles.starButton}
-          onPress={() => setRating(value)}
+          style={({ pressed }) => [styles.starButton, pressed && styles.pressed]}
+          onPress={() => { setRating(value); setFieldErrors((current) => ({ ...current, rating: undefined })); }}
           accessibilityRole="radio"
           accessibilityLabel={`${value} ${value === 1 ? 'star' : 'stars'}`}
           accessibilityState={{ selected: rating === value }}
@@ -139,11 +147,12 @@ export default function RateWorkerScreen({
           <Ionicons name={value <= rating ? 'star' : 'star-outline'} size={43} color={value <= rating ? '#F5A11A' : colors.border} />
         </Pressable>)}
       </View>
+      <FieldError>{fieldErrors.rating}</FieldError>
 
       <Text style={styles.sectionTitle}>Did all {peopleNeeded} come?</Text>
       <View style={styles.choiceRow}>
         <Pressable
-          style={[styles.choice, attendanceStatus !== 'fewer_attended' && styles.choiceSelected]}
+          style={({ pressed }) => [styles.choice, attendanceStatus !== 'fewer_attended' && styles.choiceSelected, pressed && styles.pressed]}
           onPress={() => chooseAttendance('all_attended')}
           accessibilityRole="radio"
           accessibilityState={{ selected: attendanceStatus !== 'fewer_attended' }}
@@ -151,7 +160,7 @@ export default function RateWorkerScreen({
           <Text style={[styles.choiceText, attendanceStatus !== 'fewer_attended' && styles.choiceTextSelected]}>Yes, all {peopleNeeded}</Text>
         </Pressable>
         <Pressable
-          style={[styles.choice, attendanceStatus === 'fewer_attended' && styles.choiceSelected]}
+          style={({ pressed }) => [styles.choice, attendanceStatus === 'fewer_attended' && styles.choiceSelected, pressed && styles.pressed]}
           onPress={() => setFollowUpOpen(true)}
           disabled={peopleNeeded <= 1}
           accessibilityRole="radio"
@@ -159,6 +168,7 @@ export default function RateWorkerScreen({
         ><Text style={[styles.choiceText, attendanceStatus === 'fewer_attended' && styles.choiceTextSelected, peopleNeeded <= 1 && styles.disabledText]}>Fewer came</Text>
         </Pressable>
       </View>
+      <FieldError>{fieldErrors.attendance}</FieldError>
       {attendanceStatus !== 'all_attended' && <Pressable style={styles.followUpButton} onPress={() => setFollowUpOpen(true)} accessibilityRole="button">
         <Text style={styles.followUpText}>
           {attendanceOptions.find((option) => option.value === attendanceStatus)?.label ?? 'What happened?'}
@@ -173,7 +183,7 @@ export default function RateWorkerScreen({
           const selected = tags.includes(tag.value);
           return <Pressable
             key={tag.value}
-            style={[styles.tag, selected && styles.tagSelected]}
+            style={({ pressed }) => [styles.tag, selected && styles.tagSelected, pressed && styles.pressed]}
             onPress={() => toggleTag(tag.value)}
             accessibilityRole="checkbox"
             accessibilityState={{ checked: selected }}
@@ -194,7 +204,7 @@ export default function RateWorkerScreen({
           trackColor={{ false: colors.border, true: colors.primary }}
           thumbColor={saveWorker ? colors.primary : colors.surfaceMuted}
           ios_backgroundColor={colors.border}
-          accessibilityLabel="Save worker to My workers"
+          accessibilityLabel="Save worker"
         />
       </View>
       {!!error && <Text style={styles.error} accessibilityRole="alert">{error}</Text>}
@@ -250,8 +260,8 @@ export default function RateWorkerScreen({
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: 'transparent' },
-  header: { minHeight: 76, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20 },
-  backButton: { width: 48, height: 48, borderRadius: 24, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
+  header: { ...appHeader },
+  backButton: { ...appHeaderButton },
   headerTitle: { color: colors.text, fontSize: 22, fontWeight: '800' },
   content: { alignItems: 'center', paddingHorizontal: 20, paddingTop: 16, paddingBottom: 36 },
   avatarImage: { width: 90, height: 90, borderRadius: 45, marginBottom: 18 },
@@ -284,6 +294,7 @@ const styles = StyleSheet.create({
   primaryButton: { minHeight: 58, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, borderRadius: 30, backgroundColor: colors.primary, paddingHorizontal: 20 },
   primaryButtonText: { color: '#FFFFFF', fontSize: 18, fontWeight: '800' },
   disabled: { opacity: 0.65 },
+  pressed: { transform: [{ scale: 0.98 }] },
   modalBackdrop: { ...StyleSheet.absoluteFillObject, justifyContent: 'flex-end', backgroundColor: 'rgba(17, 26, 46, 0.48)' },
   sheet: { gap: 11, paddingHorizontal: 20, paddingTop: 24, paddingBottom: 30, borderTopLeftRadius: 28, borderTopRightRadius: 28, backgroundColor: colors.background },
   attendanceOption: { minHeight: 60, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 15, borderWidth: 1, borderColor: colors.border, borderRadius: 19 },

@@ -1,12 +1,15 @@
 import { Platform } from 'react-native';
 import NativeRouteMap from './NativeRouteMap';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Linking, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Linking, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import Text from './AppText';
 import { fetchBookingDetails, type TractorBookingProgress } from '../api/requests';
 import { colors } from '../theme';
+import { MotionPressable } from './ui';
+
+const Pressable = MotionPressable;
 
 type Props = {
   requestId: string;
@@ -125,6 +128,7 @@ export default function TractorLiveLocationCard({ requestId, workerId, userId }:
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [mapError, setMapError] = useState('');
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -154,7 +158,7 @@ export default function TractorLiveLocationCard({ requestId, workerId, userId }:
       active = false;
       clearInterval(interval);
     };
-  }, [requestId, userId, workerId]);
+  }, [requestId, userId, workerId, retry]);
 
   async function openMap() {
     if (!liveLocation?.driverLocation || !liveLocation.farmLocation) return;
@@ -236,7 +240,12 @@ export default function TractorLiveLocationCard({ requestId, workerId, userId }:
         </View>;
       })}
     </View>}
-    {!!error && <Text style={styles.error} accessibilityRole="alert">{error}</Text>}
+    {!!error && <View style={styles.errorRow}>
+      <Text style={styles.error} accessibilityRole="alert">{error}</Text>
+      <Pressable style={styles.retryButton} onPress={() => setRetry((value) => value + 1)} disabled={loading} accessibilityRole="button">
+        <Text style={styles.retryText}>Retry</Text>
+      </Pressable>
+    </View>}
     {!!mapError && <Text style={styles.error} accessibilityRole="alert">{mapError}</Text>}
   </View>;
 }
@@ -274,5 +283,8 @@ const styles = StyleSheet.create({
   mapCaption: { color: colors.muted, fontSize: 10, lineHeight: 15, marginTop: 7 },
   disabled: { backgroundColor: colors.border },
   disabledText: { color: colors.muted },
-  error: { color: colors.danger, fontSize: 11, lineHeight: 16, marginTop: 7 },
+  errorRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 7 },
+  error: { flex: 1, color: colors.danger, fontSize: 11, lineHeight: 16 },
+  retryButton: { minHeight: 32, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 11, borderRadius: 16, backgroundColor: colors.dangerSoft },
+  retryText: { color: colors.danger, fontSize: 11, fontWeight: '800' },
 });
