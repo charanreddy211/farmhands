@@ -250,7 +250,7 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
           onPress={onBack}
           style={({ pressed }) => [styles.headerIconButton, pressed && styles.pressed]}
           accessibilityRole="button"
-          accessibilityLabel="Go back"
+          accessibilityLabel="Back to farmer app"
           hitSlop={6}
         >
           <Icon name="chevron-back" size={21} color={colors.primary} />
@@ -630,7 +630,7 @@ const styles = StyleSheet.create({
   headingRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.lg },
   headerSlot: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center' },
   headerEditSlot: { minWidth: 84, height: 42, alignItems: 'flex-end', justifyContent: 'center' },
-  heading: { flex: 1, color: colors.text, fontSize: 20, lineHeight: 26, fontWeight: '800', textAlign: 'center', letterSpacing: -0.2 },
+  heading: { flex: 1, color: colors.text, fontSize: 30, lineHeight: 37, fontWeight: '800', textAlign: 'center', letterSpacing: -0.8 },
   headerIconButton: { ...appHeaderButton },
   headerEditButton: { ...appHeaderButton, minWidth: 84, height: 42, flexDirection: 'row', gap: 6, paddingHorizontal: 12, backgroundColor: colors.primarySoft },
   headerEditText: { color: colors.primary, fontSize: 13, fontWeight: '800' },

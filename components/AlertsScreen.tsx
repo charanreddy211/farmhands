@@ -108,7 +108,7 @@ export default function AlertsScreen({ farmerId, onAlertsViewed, onBack, onFindW
 
   return <View style={styles.page}>
     <View style={styles.header}>
-      <Pressable style={({ pressed }) => [styles.backButton, pressed && styles.pressed]} onPress={onBack} accessibilityRole="button" accessibilityLabel="Back to previous screen">
+      <Pressable style={({ pressed }) => [styles.backButton, pressed && styles.pressed]} onPress={onBack} accessibilityRole="button" accessibilityLabel="Back to farmer app">
         <Ionicons name="chevron-back" size={22} color={colors.primary} />
       </Pressable>
       <View style={styles.headerCopy}><Text style={styles.heading}>Updates</Text></View>

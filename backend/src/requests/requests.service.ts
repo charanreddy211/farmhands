@@ -285,7 +285,7 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
       body: serviceType === 'tractor'
         ? `${input.title} · ₹${input.payPerDay.toLocaleString('en-IN')} total`
         : `${input.title} - ${input.peopleNeeded} worker${input.peopleNeeded === 1 ? '' : 's'} needed`,
-      data: { type: 'request_created', requestId: request.id },
+      data: { type: 'request_created', recipientRole: 'worker', requestId: request.id },
       priority: 'high',
       ...(serviceType === 'tractor' ? { channelId: 'tractor-offers' } : {}),
     });
@@ -603,6 +603,7 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
       body: `${worker.firstName} ${worker.lastName} ${status === RequestResponseAction.ACCEPT ? 'accepted' : 'declined'} "${result.requestTitle}".`.trim(),
       data: {
         type: status === RequestResponseAction.ACCEPT ? 'request_accepted' : 'request_declined',
+        recipientRole: 'farmer',
         requestId,
       },
     });
@@ -610,7 +611,7 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
       void this.notifications.sendToUsers([result.nextWorkerId], {
         title: 'New tractor offer',
         body: `${worker.firstName} ${worker.lastName} passed on "${result.requestTitle}". You have a limited time to respond.`.trim(),
-        data: { type: 'request_created', requestId },
+        data: { type: 'request_created', recipientRole: 'worker', requestId },
         priority: 'high',
         channelId: 'tractor-offers',
       });
@@ -787,7 +788,7 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
           responseStatus: recipient.status,
           declineReason: recipient.declineReason,
           expiresAt: recipient.request.expiresAt,
-          worker: this.userSummary(recipient.worker),
+          worker: this.userSummary(recipient.worker, 'Farm worker'),
           farmer: this.userSummary(user),
         }));
     }
@@ -818,7 +819,7 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
         cancelledAt: booking.cancelledAt,
       },
       responseStatus: 'accepted' as const,
-      worker: this.userSummary(booking.worker),
+      worker: this.userSummary(booking.worker, booking.request.serviceType === 'tractor' ? 'Tractor owner' : 'Farm worker'),
       farmer: this.userSummary(booking.farmer),
     }));
     if (bucket !== 'past') return bookingItems;
@@ -847,7 +848,9 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
         responseStatus: recipient.status,
         declineReason: recipient.declineReason,
         expiresAt: recipient.request.expiresAt,
-        worker: role === 'farmer' ? this.userSummary(recipient.worker) : this.userSummary(user),
+        worker: role === 'farmer'
+          ? this.userSummary(recipient.worker, recipient.request.serviceType === 'tractor' ? 'Tractor owner' : 'Farm worker')
+          : this.userSummary(user),
         farmer: role === 'farmer'
           ? this.userSummary(user)
           : recipient.request.farmerId && pastFarmerById.has(recipient.request.farmerId)
@@ -904,7 +907,10 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
         cancellationReason: booking.cancellationReason,
         cancelledAt: booking.cancelledAt,
       },
-      worker: { ...this.userSummary(booking.worker), phone: booking.status === 'cancelled' ? null : booking.worker.phone },
+      worker: {
+        ...this.userSummary(booking.worker, booking.request.serviceType === 'tractor' ? 'Tractor owner' : 'Farm worker'),
+        phone: booking.status === 'cancelled' ? null : booking.worker.phone,
+      },
       farmer: {
         ...this.userSummary(booking.farmer),
         phone: booking.status === 'cancelled' ? null : booking.farmer.phone,
@@ -972,7 +978,7 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
     void this.notifications.sendToUsers([recipientId], {
       title: 'New booking message',
       body: `${sender} sent you a message about "${booking.request.title}".`,
-      data: { type: 'booking_message', requestId },
+      data: { type: 'booking_message', recipientRole: userId === booking.workerId ? 'farmer' : 'worker', requestId },
     });
     return { id: message.id, senderId: message.senderId, message: message.message, createdAt: message.createdAt };
   }
@@ -1033,7 +1039,7 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
     void this.notifications.sendToUsers([result.booking.farmerId], {
       title: 'Tractor booking update',
       body: `Your driver ${progressLabels[progress]} for "${result.requestTitle}".`,
-      data: { type: 'booking_progress', requestId },
+      data: { type: 'booking_progress', recipientRole: 'farmer', requestId },
     });
     return {
       requestId,
@@ -1101,13 +1107,13 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
     void this.notifications.sendToUsers([recipientId], {
       title: 'Booking cancelled',
       body: `${actor} cancelled the booking for "${result.requestTitle}".`,
-      data: { type: 'booking_cancelled', requestId },
+      data: { type: 'booking_cancelled', recipientRole: userId === workerId ? 'farmer' : 'worker', requestId },
     });
     if (result.nextWorkerId) {
       void this.notifications.sendToUsers([result.nextWorkerId], {
         title: 'New tractor offer',
         body: `A tractor booking was cancelled. You have a limited time to respond to "${result.requestTitle}".`,
-        data: { type: 'request_created', requestId },
+        data: { type: 'request_created', recipientRole: 'worker', requestId },
         channelId: 'tractor-offers',
       });
     }
@@ -1166,7 +1172,7 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
           void this.notifications.sendToUsers([nextWorkerId], {
             title: 'New tractor offer',
             body: `A nearby driver did not respond to "${request.title}". You have a limited time to respond.`,
-            data: { type: 'request_created', requestId: id },
+            data: { type: 'request_created', recipientRole: 'worker', requestId: id },
             channelId: 'tractor-offers',
           });
         }
@@ -1227,10 +1233,11 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
       : summary;
   }
 
-  private userSummary(user: User) {
+  private userSummary(user: User, fallbackName?: string) {
+    const name = `${user.firstName} ${user.lastName}`.trim();
     return {
       id: user.id,
-      name: `${user.firstName} ${user.lastName}`.trim(),
+      name: name || fallbackName || (user.tractorServiceMode ? 'Tractor owner' : user.roles.includes('farmer') ? 'Farmer' : 'Farm worker'),
       profileImageUrl: user.profileImageUrl,
       area: user.labourArea || user.homeAddress,
     };

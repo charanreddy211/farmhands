@@ -118,6 +118,14 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
     return true;
   }
 
+  function validateDriverName(): boolean {
+    if (!firstName.trim()) {
+      showFieldError('firstName', 'Enter your name so farmers know who will arrive.');
+      return false;
+    }
+    return true;
+  }
+
   useEffect(() => {
     if (step !== 'tractor') return;
     let active = true;
@@ -161,7 +169,7 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
       showFieldError('service', 'Choose the work you want to offer.');
       return;
     }
-    if (isTractorSetup && (!validateTractorDetails() || !validateWorkLocation() || !validateRateDetails())) return;
+    if (isTractorSetup && (!validateDriverName() || !validateTractorDetails() || !validateWorkLocation() || !validateRateDetails())) return;
     setLoading(true);
     setError('');
     try {
@@ -178,6 +186,8 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
           onboardingComplete: true,
         } : {}),
         ...(isTractorSetup ? {
+          firstName: firstName.trim(),
+          ...(lastName.trim() ? { lastName: lastName.trim() } : {}),
           onboardingComplete: true,
           homeAddress: address.trim(),
           homeAddressMapLink: mapLink,
@@ -256,6 +266,7 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
       return;
     }
     if (step === 'rates') {
+      if (!validateDriverName()) return;
       void save();
       return;
     }
@@ -391,6 +402,11 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
       </View>
       {attachments.includes('Other') && <><AppTextInput style={styles.input} value={otherAttachment} onChangeText={(value) => { clearFieldError('otherAttachment'); setOtherAttachment(value); }} placeholder="Enter attachment name" /><FieldError message={fieldError?.field === 'otherAttachment' ? fieldError.message : undefined} /></>}
     </> : step === 'rates' ? <>
+      <Text style={styles.fieldLabel}>YOUR NAME</Text>
+      <AppTextInput style={styles.input} value={firstName} onChangeText={(value) => { clearFieldError('firstName'); setFirstName(value); }} placeholder="Your first name" autoComplete="given-name" />
+      <FieldError message={fieldError?.field === 'firstName' ? fieldError.message : undefined} />
+      <AppTextInput style={styles.input} value={lastName} onChangeText={setLastName} placeholder="Last name (optional)" autoComplete="family-name" />
+      <Text style={styles.helperText}>Farmers will see your name alongside your tractor details.</Text>
       <Text style={styles.fieldLabel}>HOW DO YOU CHARGE?</Text>
       <View style={styles.rateTabs} accessibilityRole="tablist">{RATE_OPTIONS.map((item) => <Pressable key={item.key} style={[styles.rateTab, rateType === item.key && styles.rateTabSelected]} onPress={() => { clearFieldError('rateType'); setRateType(item.key); }} accessibilityRole="tab" accessibilityState={{ selected: rateType === item.key }}><Text style={[styles.rateTabText, rateType === item.key && styles.rateTabTextSelected]}>{item.label}</Text></Pressable>)}</View>
       <FieldError message={fieldError?.field === 'rateType' ? fieldError.message : undefined} />

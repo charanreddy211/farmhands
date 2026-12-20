@@ -27,7 +27,14 @@ type Props = {
   onOpenProfile: () => void;
   onOpenBookings: (bucket?: 'upcoming' | 'pending' | 'past') => void;
   onOpenAlerts: () => void;
-  onOpenTractorFlow: (initialWorkerId?: string) => void;
+  onOpenTractorFlow: (selection: {
+    initialWorkerId?: string;
+    scheduledDate: string;
+    tractorMode: 'with_tractor' | 'driver_only';
+    durationHours: number;
+    farmId: string | null;
+    location: { address: string; latitude: number; longitude: number } | null;
+  }) => void;
   latestAlert?: FarmerAlert | null;
   initialSearchDates?: { from: string; to: string } | null;
   initialWorkerToRequest?: WorkerProfile | null;
@@ -160,6 +167,7 @@ export default function FindWorkersScreen({
   initialWorkerToRequest,
   onInitialWorkerRequestConsumed,
 }: Props) {
+  const [serviceType, setServiceType] = useState<'labour' | 'tractor'>('labour');
   const [clockTick, setClockTick] = useState(() => Date.now());
   useEffect(() => {
     const interval = setInterval(() => setClockTick(Date.now()), 60_000);
@@ -167,7 +175,9 @@ export default function FindWorkersScreen({
   }, []);
   const now = new Date(clockTick);
   const today = dateKey(now);
-  const sameDaySearchAvailable = canSearchSameDay(now);
+  // Tractor availability is a live signal, so farmers may search Today at any
+  // time. The 7 a.m. same-day cutoff applies to labour availability only.
+  const sameDaySearchAvailable = serviceType === 'tractor' || canSearchSameDay(now);
   const tomorrowDate = dateFromKey(today);
   tomorrowDate.setDate(tomorrowDate.getDate() + 1);
   const tomorrow = dateKey(tomorrowDate);
@@ -199,6 +209,7 @@ export default function FindWorkersScreen({
   const [query, setQuery] = useState('');
   const [location, setLocation] = useState<{ latitude: number; longitude: number } | null>(() => initialLocation);
   const [originLabel, setOriginLabel] = useState(homeLocation.address || firstLocatedFarm?.name || '');
+  const [originFarmId, setOriginFarmId] = useState<string | null>(() => homeLocationCoordinates ? null : firstLocatedFarm?.id ?? null);
   const [originQuery, setOriginQuery] = useState('');
   const [editingFarmId, setEditingFarmId] = useState<string | null>(null);
   const [originPickerOpen, setOriginPickerOpen] = useState(false);
@@ -219,7 +230,6 @@ export default function FindWorkersScreen({
   const [requestedWorkersLoaded, setRequestedWorkersLoaded] = useState(false);
   const [requestedWorkersStorageWarning, setRequestedWorkersStorageWarning] = useState('');
   const [selectedWorkerId, setSelectedWorkerId] = useState<string | null>(null);
-  const [serviceType, setServiceType] = useState<'labour' | 'tractor'>('labour');
   const [tractorMode, setTractorMode] = useState<'with_tractor' | 'driver_only' | 'all'>('with_tractor');
   const [tractorDurationHours, setTractorDurationHours] = useState<number>(tractorBookingConfig.durationHours[0]);
   const [workRequestOpen, setWorkRequestOpen] = useState(false);
@@ -260,13 +270,13 @@ export default function FindWorkersScreen({
   }, [initialWorkerToRequest, onInitialWorkerRequestConsumed]);
 
   useEffect(() => {
-    if (!sameDaySearchAvailable && from <= today && to >= today) {
+    if (serviceType !== 'tractor' && !sameDaySearchAvailable && from <= today && to >= today) {
       setFrom(tomorrow);
       setTo(tomorrow);
       const nextDate = dateFromKey(tomorrow);
       setCalendarMonth(new Date(nextDate.getFullYear(), nextDate.getMonth(), 1));
     }
-  }, [from, sameDaySearchAvailable, to, today, tomorrow]);
+  }, [from, sameDaySearchAvailable, serviceType, to, today, tomorrow]);
 
   useEffect(() => {
     if (initialLocation || !homeLocation.address.trim()) return;
@@ -536,6 +546,13 @@ export default function FindWorkersScreen({
     setError('');
     setOfflineResults(false);
     setAlertSaved(false);
+    if (nextServiceType === 'tractor') {
+      setFrom(today);
+      setTo(today);
+      setSelectingEndDate(false);
+      setTractorMode('with_tractor');
+      setTractorDurationHours(tractorBookingConfig.durationHours[0]);
+    }
   }
 
   function toggleAllAvailableWorkers() {
@@ -576,6 +593,7 @@ export default function FindWorkersScreen({
       setLocation({ latitude: farm.latitude, longitude: farm.longitude });
       setOriginLabel(farm.name);
       setOriginQuery(farm.name);
+      setOriginFarmId(farm.id);
       setLocationError('');
       setEditingFarmId(null);
       setOriginPickerOpen(false);
@@ -590,8 +608,9 @@ export default function FindWorkersScreen({
   async function chooseSearchedLocation(place: PlaceDetails) {
     const coordinates = { latitude: place.latitude, longitude: place.longitude };
     const selectedLabel = place.address;
-    if (editingFarmId) {
-      const selectedFarm = farms.find((farm) => farm.id === editingFarmId);
+    const selectedFarmId = editingFarmId;
+    if (selectedFarmId) {
+      const selectedFarm = farms.find((farm) => farm.id === selectedFarmId);
       if (!selectedFarm) {
         setOriginError('The selected farm is no longer available. Choose it again.');
         setEditingFarmId(null);
@@ -612,6 +631,7 @@ export default function FindWorkersScreen({
     setLocation(coordinates);
     setOriginLabel(selectedLabel);
     setOriginQuery(selectedLabel);
+    setOriginFarmId(selectedFarmId);
     setLocationError('');
     setEditingFarmId(null);
     setOriginPickerOpen(false);
@@ -621,6 +641,14 @@ export default function FindWorkersScreen({
   function chooseCalendarDate(date: Date) {
     const key = dateKey(date);
     if (key < today || (key === today && !sameDaySearchAvailable)) return;
+    if (serviceType === 'tractor') {
+      setFrom(key);
+      setTo(key);
+      setSelectingEndDate(false);
+      setError('');
+      setAlertSaved(false);
+      return;
+    }
     if (!selectingEndDate || key < from) {
       setFrom(key);
       setTo(key);
@@ -729,20 +757,21 @@ export default function FindWorkersScreen({
             const disabled = key < today || (key === today && !sameDaySearchAvailable);
             const selected = key >= from && key <= to;
             const availability = availabilityByDate.get(key);
-            return <Pressable
-              key={key}
-              style={[styles.calendarCell, selected && styles.calendarDaySelected, disabled && styles.calendarDayPast]}
-              onPress={() => chooseCalendarDate(date)}
-              disabled={disabled}
-              accessibilityRole="button"
-              accessibilityLabel={`${date.toLocaleDateString('en-IN', { dateStyle: 'full' })}${availability ? `, ${availability.peopleCount} people free` : ', no available workers'}`}
-              accessibilityState={{ selected, disabled }}
-            >
-              <Text style={[styles.calendarDayText, selected && styles.calendarDayTextSelected, disabled && styles.calendarDayTextPast]}>{date.getDate()}</Text>
-              {!!availability && <Text style={[styles.calendarDayCapacity, selected && styles.calendarDayCapacitySelected]}>
-                {availability.peopleCount} {availability.peopleCount === 1 ? 'person' : 'people'}
-              </Text>}
-            </Pressable>;
+            return <View key={key} style={styles.calendarCell}>
+              <Pressable
+                style={[styles.calendarCellButton, selected && styles.calendarDaySelected, disabled && styles.calendarDayPast]}
+                onPress={() => chooseCalendarDate(date)}
+                disabled={disabled}
+                accessibilityRole="button"
+                accessibilityLabel={`${date.toLocaleDateString('en-IN', { dateStyle: 'full' })}${availability ? `, ${availability.peopleCount} people free` : ', no available workers'}`}
+                accessibilityState={{ selected, disabled }}
+              >
+                <Text style={[styles.calendarDayText, selected && styles.calendarDayTextSelected, disabled && styles.calendarDayTextPast]}>{date.getDate()}</Text>
+                {!!availability && <Text numberOfLines={1} style={[styles.calendarDayCapacity, selected && styles.calendarDayCapacitySelected]}>
+                  {availability.peopleCount} {availability.peopleCount === 1 ? 'person' : 'people'}
+                </Text>}
+              </Pressable>
+            </View>;
           })}
         </View>
         <View style={styles.quickActions}>
@@ -778,7 +807,7 @@ export default function FindWorkersScreen({
           <Pressable style={styles.backButton} onPress={() => setSelectedWorkerId(null)} accessibilityRole="button" accessibilityLabel="Back to search results">
             <Icon name="chevron-back" size={22} color={colors.primary} />
           </Pressable>
-          <Text style={styles.pageTitle}>{selectedWorker.name}</Text>
+          <Text style={styles.pageTitle}>Worker profile</Text>
         </View>
         <View style={styles.profileHero}>
           <View style={styles.profileAvatar}><Text style={styles.profileAvatarText}>{initials(selectedWorker.name)}</Text></View>
@@ -903,7 +932,7 @@ export default function FindWorkersScreen({
             style={[styles.serviceOption, serviceType === 'tractor' && styles.serviceOptionSelected]}
             onPress={() => chooseServiceType('tractor')}
             accessibilityRole="tab"
-            accessibilityLabel="Tractor services"
+            accessibilityLabel="Tractors"
             accessibilityState={{ selected: serviceType === 'tractor' }}
           >
             <Icon name="construct-outline" size={18} color={serviceType === 'tractor' ? '#FFFFFF' : colors.text} />
@@ -996,7 +1025,7 @@ export default function FindWorkersScreen({
         <View style={styles.tractorFilterSummaryIcon}><Icon name="construct-outline" size={17} color={colors.primary} /></View>
         <View style={styles.tractorFilterSummaryCopy}>
           <Text style={styles.tractorFilterSummaryTitle}>{tractorMode === 'driver_only' ? 'Driver only' : 'Tractor + driver'}</Text>
-          <Text style={styles.tractorFilterSummaryText}>{tractorDurationHours} {tractorDurationHours === 1 ? 'hour' : 'hours'} · Tap the filter icon to change</Text>
+          <Text style={styles.tractorFilterSummaryText}>{tractorDurationHours} {tractorDurationHours === 1 ? 'hour' : 'hours'} · {from === today && to === today ? 'Live now' : 'Future date'} · Tap the filter icon to change</Text>
         </View>
         <Icon name="chevron-forward" size={18} color={colors.muted} />
       </Pressable>}
@@ -1187,7 +1216,14 @@ export default function FindWorkersScreen({
           ? 'Continue to tractor booking'
           : `Send request · ${selectedWorkerIds.length} selected · ${selectedPeopleCount} ${selectedPeopleCount === 1 ? 'person' : 'people'}`}
         onPress={() => {
-          if (serviceType === 'tractor') onOpenTractorFlow(selectedWorkerIds[0]);
+          if (serviceType === 'tractor') onOpenTractorFlow({
+            initialWorkerId: selectedWorkerIds[0],
+            scheduledDate: from,
+            tractorMode: tractorMode === 'driver_only' ? 'driver_only' : 'with_tractor',
+            durationHours: tractorDurationHours,
+            farmId: originFarmId,
+            location: location ? { address: originLabel, ...location } : null,
+          });
           else setWorkRequestOpen(true);
         }}
         disabled={loading || offlineResults}
@@ -1523,7 +1559,7 @@ const styles = StyleSheet.create({
   bottomTabs: { minHeight: 72, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', paddingHorizontal: 10, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface },
   bottomTab: { minWidth: 62, minHeight: 58, alignItems: 'center', justifyContent: 'center', gap: 3 },
   bottomTabIcon: { position: 'relative' },
-  alertBadge: { position: 'absolute', top: -7, right: -13, minWidth: 18, height: 18, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, borderRadius: 9, backgroundColor: colors.danger },
+  alertBadge: { position: 'absolute', top: -8, right: -5, minWidth: 18, height: 18, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, borderRadius: 9, backgroundColor: colors.danger },
   alertBadgeText: { color: '#FFFFFF', fontSize: 10, lineHeight: 13, fontWeight: '800' },
   bottomTabLabel: { color: colors.muted, fontSize: 12, fontWeight: '600' },
   bottomTabLabelSelected: { color: colors.primary },
@@ -1557,15 +1593,18 @@ const styles = StyleSheet.create({
   monthTitle: { color: colors.text, fontSize: 23, fontWeight: '800' },
   monthControls: { flexDirection: 'row', gap: 10 },
   monthButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22, backgroundColor: colors.surface },
-  calendarGrid: { flexDirection: 'row', flexWrap: 'wrap', marginBottom: 20 },
-  weekday: { width: `${100 / 7}%`, height: 40, color: colors.muted, fontSize: 14, fontWeight: '700', textAlign: 'center', textAlignVertical: 'center' },
-  calendarCell: { width: `${100 / 7}%`, minHeight: 58, alignItems: 'center', justifyContent: 'center', borderRadius: 25 },
+  // Keep seven fixed columns. Percentage-only flex items can shrink on
+  // React Native Web, making selected calendar cells collapse to narrow bars.
+  calendarGrid: { width: '100%', alignSelf: 'stretch', flexDirection: 'row', flexWrap: 'wrap', marginBottom: 20 },
+  weekday: { width: '14.285714%', flexBasis: '14.285714%', flexGrow: 0, flexShrink: 0, height: 40, color: colors.muted, fontSize: 14, fontWeight: '700', textAlign: 'center', textAlignVertical: 'center' },
+  calendarCell: { width: '14.285714%', flexBasis: '14.285714%', flexGrow: 0, flexShrink: 0, minHeight: 58, alignItems: 'stretch', justifyContent: 'center' },
+  calendarCellButton: { width: '100%', alignSelf: 'stretch', minHeight: 58, paddingHorizontal: 2, alignItems: 'center', justifyContent: 'center', borderRadius: 25 },
   calendarDaySelected: { backgroundColor: colors.primary },
   calendarDayPast: { opacity: 0.42 },
   calendarDayText: { color: colors.text, fontSize: 16, fontWeight: '600' },
   calendarDayTextSelected: { color: '#FFFFFF' },
   calendarDayTextPast: { color: colors.muted },
-  calendarDayCapacity: { color: colors.success, fontSize: 8, lineHeight: 10, fontWeight: '700', textAlign: 'center' },
+  calendarDayCapacity: { width: '100%', color: colors.success, fontSize: 9, lineHeight: 11, fontWeight: '700', textAlign: 'center' },
   calendarDayCapacitySelected: { color: '#FFFFFF' },
   quickActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 16 },
   summaryCard: { padding: 18, borderWidth: 1, borderColor: colors.border, borderRadius: 20, backgroundColor: colors.surface },

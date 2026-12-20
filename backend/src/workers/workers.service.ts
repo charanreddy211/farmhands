@@ -127,7 +127,7 @@ export class WorkersService {
       await this.notifications.sendToUsers([farmerId], {
         title: `${workerName} is free today`,
         body: 'A saved worker is available. Open Saved workers to check the latest status.',
-        data: { type: 'availability', workerId: saved.workerId, from: today, to: today },
+        data: { type: 'availability', recipientRole: 'farmer', workerId: saved.workerId, from: today, to: today },
         channelId: 'default',
       });
       saved.lastNotifiedAt = new Date();
@@ -666,7 +666,7 @@ export class WorkersService {
         await this.notifications.sendToUsers([farmerId], {
           title: result.availableCount === 1 ? 'A worker is available' : `${result.availableCount} workers are available`,
           body: `Your saved search has matching workers for ${alert.from} – ${alert.to}.`,
-          data: { type: 'availability', from: alert.from, to: alert.to },
+          data: { type: 'availability', recipientRole: 'farmer', from: alert.from, to: alert.to },
           channelId: 'default',
         });
         alert.lastNotifiedAt = new Date();
@@ -741,13 +741,27 @@ export class WorkersService {
     if (requestedStartAt && Number.isNaN(requestedStartAt.getTime())) {
       throw new BadRequestException('Choose a valid tractor start time.');
     }
-    const searchStartAt = requestedStartAt && requestedStartAt > now ? requestedStartAt : now;
+    const todayFarmDate = currentFarmDate(now);
+    const requestedFromKey = from?.toISOString().slice(0, 10) ?? null;
+    const futureDateOnlyTractorSearch = serviceType === 'tractor'
+      && !requestedStartAt
+      && requestedFromKey !== null
+      && requestedFromKey > todayFarmDate;
+    const futureTractorStartAt = requestedStartAt && requestedStartAt.getTime() > now.getTime() + 15 * 60 * 1000
+      ? requestedStartAt
+      : null;
+    const searchStartAt = futureTractorStartAt ?? now;
     const searchEndAt = new Date(searchStartAt.getTime() + (tractorDurationHours ?? 0) * 60 * 60 * 1000);
     // A scheduled job is different from a live job. Scheduled searches use the
     // driver's saved work location and selected future date; live searches use
-    // the online switch and a fresh GPS position.
+    // the online switch and a fresh GPS position. The farmer search screen only
+    // knows a future date (the exact time is chosen in the booking flow), so it
+    // is also treated as a scheduled search for discovery.
     const isScheduledTractorSearch = serviceType === 'tractor'
-      && Boolean(requestedStartAt && requestedStartAt.getTime() > now.getTime() + 15 * 60 * 1000);
+      && Boolean(futureTractorStartAt || futureDateOnlyTractorSearch);
+    const tractorSearchDate = isScheduledTractorSearch
+      ? (futureTractorStartAt ? currentFarmDate(futureTractorStartAt) : requestedFromKey ?? todayFarmDate)
+      : todayFarmDate;
     // Online status is the driver's explicit availability signal. Allow a
     // short reconnect/background gap for the last GPS fix; the app refreshes
     // this value every 30 seconds while online.
@@ -763,6 +777,8 @@ export class WorkersService {
       : new Set<string>();
     const workers = await this.users.createQueryBuilder('user')
       .where(':role = ANY(user.roles)', { role: 'labour' })
+      // A driver name is required during tractor onboarding. Keep legacy or
+      // incomplete profiles out of discovery until their owner adds a name.
       .andWhere("user.firstName <> ''")
       .andWhere(serviceType === 'tractor' ? 'user.tractorServiceMode IS NOT NULL' : 'user.tractorServiceMode IS NULL')
       .andWhere(serviceType === 'tractor' && !isScheduledTractorSearch ? 'user.tractorOnline = :tractorOnline' : '1=1', { tractorOnline: true })
@@ -807,7 +823,10 @@ export class WorkersService {
     const tractorTravelBuffers = new Map(workers.map((worker) => [worker.id, worker.tractorTravelBufferMinutes]));
     for (const booking of activeBookings) {
       if (serviceType === 'tractor') {
-        const overlaps = booking.serviceType === 'tractor' && booking.startAt && booking.durationHours
+        const overlaps = booking.serviceType === 'tractor'
+          && booking.startAt
+          && booking.durationHours
+          && (!isScheduledTractorSearch || Boolean(futureTractorStartAt))
           ? tractorIntervalsConflict(
             booking.startAt,
             booking.durationHours,
@@ -815,8 +834,8 @@ export class WorkersService {
             tractorDurationHours ?? 0,
             tractorTravelBuffers.get(booking.workerId) ?? 30,
           )
-          : dateKey(booking.startDate) <= currentFarmDate(searchStartAt)
-            && dateKey(booking.endDate) >= currentFarmDate(searchStartAt);
+          : dateKey(booking.startDate) <= tractorSearchDate
+            && dateKey(booking.endDate) >= tractorSearchDate;
         if (overlaps) tractorBusyWorkerIds.add(booking.workerId);
       }
       const dates = bookedDatesByWorker.get(booking.workerId) ?? new Set<string>();
@@ -898,14 +917,16 @@ export class WorkersService {
         ? { latitude: workerLatitude as number, longitude: workerLongitude as number }
         : null;
       if (serviceType === 'tractor' && (!center || !coordinates)) return [];
-      if (serviceType === 'tractor' && !isWithinTractorOnlineHours(
-        worker.tractorOnlineStartTime,
-        worker.tractorOnlineEndTime,
-        searchStartAt,
-        tractorDurationHours ?? 0,
-      )) return [];
+      const shouldCheckExactTractorHours = serviceType === 'tractor'
+        && (!isScheduledTractorSearch || Boolean(futureTractorStartAt));
+      if (shouldCheckExactTractorHours && !isWithinTractorOnlineHours(
+          worker.tractorOnlineStartTime,
+          worker.tractorOnlineEndTime,
+          searchStartAt,
+          tractorDurationHours ?? 0,
+        )) return [];
       if (isScheduledTractorSearch
-        && !worker.tractorAvailableDates?.includes(currentFarmDate(searchStartAt))) return [];
+        && !worker.tractorAvailableDates?.includes(tractorSearchDate)) return [];
       const directDistanceKm = center && coordinates ? distanceInKm(center, coordinates) : null;
       const travelRadiusKm = serviceType === 'tractor' ? worker.tractorTravelRadius : worker.labourTravelRadius;
       if (serviceType === 'tractor' && directDistanceKm !== null
@@ -926,9 +947,11 @@ export class WorkersService {
         ? requestedDates.filter((date) => availableDates.has(date) && !bookedDates.has(date))
         : [...availableDates];
       const availableForRange = requestedDates.length > 0 && freeDates.length === requestedDates.length;
+      const displayName = `${worker.firstName} ${worker.lastName}`.trim()
+        || (serviceType === 'tractor' ? 'Nearby tractor driver' : 'Worker');
       return [{
         id: worker.id,
-        name: `${worker.firstName} ${worker.lastName}`.trim(),
+        name: displayName,
         area: serviceType === 'tractor' ? worker.labourArea || 'Nearby area' : worker.labourArea,
         skills: workerSkills,
         dailyRate: serviceType === 'tractor' ? worker.tractorRate : worker.labourDailyRate,
@@ -943,7 +966,7 @@ export class WorkersService {
         tractorLicenceStatus: worker.tractorLicenceStatus,
         available: serviceType === 'tractor'
           ? (isScheduledTractorSearch
-            ? worker.tractorAvailableDates?.includes(currentFarmDate(searchStartAt)) === true
+            ? worker.tractorAvailableDates?.includes(tractorSearchDate) === true
             : worker.tractorOnline) && !tractorBusyWorkerIds.has(worker.id)
           : requestedDates.length
             ? availableForRange
@@ -1074,6 +1097,7 @@ export class WorkersService {
       bookedWorkerIds,
       suggestions,
       skills,
+      ...(serviceType === 'tractor' ? { tractorSearchMode: isScheduledTractorSearch ? 'scheduled' : 'live' } : {}),
       ...(serviceType === 'tractor' ? { distanceExclusions: tractorDistanceExclusions } : {}),
     };
   }

@@ -41,7 +41,13 @@ export class NotificationsService {
       throw new NotFoundException('User profile not found.');
     }
 
-    await this.pushTokens.save(this.pushTokens.create({ token, userId }));
+    // A native installation can be reused after signing out and signing in as
+    // another account. The Expo token is the device identity, so move it to
+    // the current account instead of failing on the token primary key.
+    await this.pushTokens.upsert(
+      { token, userId },
+      ['token'],
+    );
     return { registered: true };
   }
 
@@ -58,7 +64,10 @@ export class NotificationsService {
         where: { userId: In([...new Set(userIds)]) },
         select: { token: true },
       });
-      if (!tokens.length) return;
+      if (!tokens.length) {
+        this.logger.warn(`No push token is registered for ${userIds.length} notification recipient(s).`);
+        return;
+      }
 
       for (let offset = 0; offset < tokens.length; offset += 100) {
         const batch = tokens.slice(offset, offset + 100);

@@ -24,6 +24,11 @@ type Props = {
   farms: FarmLocation[];
   homeLocation: { address: string; latitude: number | null; longitude: number | null };
   initialWorkerId?: string | null;
+  initialScheduledDate?: string | null;
+  initialTractorMode?: 'with_tractor' | 'driver_only';
+  initialDurationHours?: number;
+  initialFarmId?: string | null;
+  initialSearchLocation?: { address: string; latitude: number; longitude: number } | null;
   onBack: () => void;
   onOpenBookings: () => void;
 };
@@ -56,21 +61,39 @@ function driverRateLabel(worker: WorkerProfile): string {
     : 'Rate not listed';
 }
 
-export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, initialWorkerId = null, onBack, onOpenBookings }: Props) {
+export default function TractorJobFlowScreen({
+  farmerId,
+  farms,
+  homeLocation,
+  initialWorkerId = null,
+  initialScheduledDate = null,
+  initialTractorMode = 'with_tractor',
+  initialDurationHours,
+  initialFarmId,
+  initialSearchLocation = null,
+  onBack,
+  onOpenBookings,
+}: Props) {
+  const today = dateKey(new Date());
+  const firstScheduledDate = initialScheduledDate && initialScheduledDate >= today
+    ? initialScheduledDate
+    : addFarmDays(today, 1);
+  const startsLater = firstScheduledDate > today;
+  const defaultFarmId = initialFarmId === undefined ? farms[0]?.id ?? '' : initialFarmId ?? '';
   const [step, setStep] = useState<Step>('details');
   const [detailStep, setDetailStep] = useState<DetailStep>('start');
   const [workType, setWorkType] = useState(WORK_OPTIONS[0]);
   const [customWork, setCustomWork] = useState('');
   const [acres, setAcres] = useState(1);
   const [unknownAcres, setUnknownAcres] = useState(false);
-  const [durationHours, setDurationHours] = useState<number>(tractorBookingConfig.durationHours[0]);
-  const [bookingTiming, setBookingTiming] = useState<BookingTiming>('now');
-  const [scheduledDate, setScheduledDate] = useState(() => addFarmDays(dateKey(new Date()), 1));
+  const [durationHours, setDurationHours] = useState<number>(initialDurationHours ?? tractorBookingConfig.durationHours[0]);
+  const [bookingTiming, setBookingTiming] = useState<BookingTiming>(startsLater ? 'later' : 'now');
+  const [scheduledDate, setScheduledDate] = useState(firstScheduledDate);
   const [scheduledTime, setScheduledTime] = useState<string>(tractorBookingConfig.startTimes[1]);
   const [offerChoice, setOfferChoice] = useState(String(tractorBookingConfig.offerAmountsInr[2]));
   const [customOfferAmount, setCustomOfferAmount] = useState('');
   const [openDropdown, setOpenDropdown] = useState<string | null>(null);
-  const [tractorMode, setTractorMode] = useState<TractorMode>('with_tractor');
+  const [tractorMode, setTractorMode] = useState<TractorMode>(initialTractorMode);
   const [result, setResult] = useState<WorkerSearchResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -82,7 +105,7 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, in
   const [sentStatus, setSentStatus] = useState<SentRequestStatus>('waiting');
   const [requestCancelling, setRequestCancelling] = useState(false);
   const [clock, setClock] = useState(Date.now());
-  const [selectedFarmId, setSelectedFarmId] = useState(farms[0]?.id ?? '');
+  const [selectedFarmId, setSelectedFarmId] = useState(defaultFarmId);
   const [searchRadiusKm, setSearchRadiusKm] = useState<typeof TRACTOR_SEARCH_DISTANCE_RANGES[number]>(tractorBookingConfig.searchRadiusKm);
 
   useEffect(() => {
@@ -90,19 +113,30 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, in
       setSelectedFarmId('');
       return;
     }
+    if (selectedFarmId === '' && initialFarmId === null) return;
     if (!farms.some((location) => location.id === selectedFarmId)) {
       setSelectedFarmId(farms[0].id);
     }
-  }, [farms, selectedFarmId]);
+  }, [farms, initialFarmId, selectedFarmId]);
 
   const farm = farms.find((location) => location.id === selectedFarmId);
   const searchCoordinates = farm
     ? typeof farm.latitude === 'number' && typeof farm.longitude === 'number'
       ? { latitude: farm.latitude, longitude: farm.longitude }
       : null
-    : typeof homeLocation.latitude === 'number' && typeof homeLocation.longitude === 'number'
-      ? { latitude: homeLocation.latitude, longitude: homeLocation.longitude }
+    : initialSearchLocation
+      ? { latitude: initialSearchLocation.latitude, longitude: initialSearchLocation.longitude }
+      : typeof homeLocation.latitude === 'number' && typeof homeLocation.longitude === 'number'
+        ? { latitude: homeLocation.latitude, longitude: homeLocation.longitude }
       : null;
+  const searchLocationLabel = farm?.address || initialSearchLocation?.address || homeLocation.address || 'Farm location';
+  const scheduledDateOptions = Array.from({ length: tractorBookingConfig.scheduleDays }, (_, index) => {
+    const value = addFarmDays(today, index);
+    return { label: scheduleDateLabel(value), value };
+  });
+  if (!scheduledDateOptions.some((option) => option.value === scheduledDate)) {
+    scheduledDateOptions.push({ label: scheduleDateLabel(scheduledDate), value: scheduledDate });
+  }
   const jobName = workType === 'Other' ? customWork.trim() || 'Tractor work' : workType;
   const offerAmount = offerChoice === 'custom' ? Number(customOfferAmount) : Number(offerChoice);
   const startAt = bookingTiming === 'now' ? new Date() : farmDateTime(scheduledDate, scheduledTime);
@@ -125,7 +159,7 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, in
   async function findDrivers(searchMode: TractorMode = tractorMode) {
     const nextErrors: Record<string, string> = {};
     if (!searchCoordinates) {
-      nextErrors.farm = farm ? 'Add a map pin to this farm before searching.' : 'Add a map location for your home before searching.';
+      nextErrors.farm = farm ? 'Add a map pin to this farm before searching.' : 'Add a map location for this search before searching.';
     }
     if (!jobName) nextErrors.work = 'Choose the tractor work.';
     if (workType === 'Other' && !customWork.trim()) nextErrors.work = 'Tell us what tractor work is needed.';
@@ -204,7 +238,7 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, in
         workType: jobName,
         crop: 'Tractor work',
         farmLocationId: farm?.id ?? null,
-        area: farm?.address || homeLocation.address || 'Farm location',
+        area: searchLocationLabel,
         startDate: requestStartDate,
         endDate: requestEndDate,
         peopleNeeded: 1,
@@ -358,22 +392,22 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, in
       {farms.length > 1
         ? <DropdownField
           label="YOUR FARM"
-          value={farm?.name || farm?.address || 'Choose a farm'}
-          options={farms.map((location) => ({ label: location.name || location.address, value: location.id }))}
+          value={farm?.name || farm?.address || searchLocationLabel}
+          options={[{ label: 'Home location', value: '' }, ...farms.map((location) => ({ label: location.name || location.address, value: location.id }))]}
           onSelect={(value) => { setSelectedFarmId(value); setOpenDropdown(null); }}
           open={openDropdown === 'farm'}
           onToggle={() => setOpenDropdown(openDropdown === 'farm' ? null : 'farm')}
           error={fieldErrors.farm}
         />
-        : <><Text style={styles.label}>YOUR FARM</Text><View style={styles.locationCard}><Ionicons name="location-outline" size={20} color={colors.primary} /><View style={styles.locationCopy}><Text style={styles.cardTitle}>{farm?.name || 'Farm location'}</Text><Text style={styles.cardText}>{farm?.address || homeLocation.address || 'Farm location not set'}</Text></View></View><FieldError>{fieldErrors.farm}</FieldError></>}
-      {farm && !searchCoordinates && <View style={styles.warningCard}><Ionicons name="warning-outline" size={19} color={colors.warning} /><Text style={styles.warningText}>This farm needs a saved map pin before we can find nearby tractor services.</Text></View>}
+        : <><Text style={styles.label}>YOUR FARM</Text><View style={styles.locationCard}><Ionicons name="location-outline" size={20} color={colors.primary} /><View style={styles.locationCopy}><Text style={styles.cardTitle}>{farm?.name || 'Farm location'}</Text><Text style={styles.cardText}>{searchLocationLabel || 'Farm location not set'}</Text></View></View><FieldError>{fieldErrors.farm}</FieldError></>}
+      {!searchCoordinates && <View style={styles.warningCard}><Ionicons name="warning-outline" size={19} color={colors.warning} /><Text style={styles.warningText}>Choose a location with a saved map pin before we can find nearby tractor services.</Text></View>}
       <Text style={styles.label}>WHEN DO YOU NEED IT?</Text>
       <View style={styles.timingCards}>
         <ChoiceCard icon="flash-outline" title="Now" description="Start as soon as a driver accepts" selected={bookingTiming === 'now'} onPress={() => setBookingTiming('now')} />
         <ChoiceCard icon="calendar-outline" title="Schedule later" description="Choose a future date and time" selected={bookingTiming === 'later'} onPress={() => setBookingTiming('later')} />
       </View>
       {bookingTiming === 'later' && <View style={styles.scheduleFields}>
-        <DropdownField label="DATE" value={scheduleDateLabel(scheduledDate)} options={Array.from({ length: tractorBookingConfig.scheduleDays }, (_, index) => { const value = addFarmDays(dateKey(new Date()), index); return { label: scheduleDateLabel(value), value }; })} onSelect={(value) => { setScheduledDate(value); setOpenDropdown(null); }} open={openDropdown === 'schedule-date'} onToggle={() => setOpenDropdown(openDropdown === 'schedule-date' ? null : 'schedule-date')} />
+        <DropdownField label="DATE" value={scheduleDateLabel(scheduledDate)} options={scheduledDateOptions} onSelect={(value) => { setScheduledDate(value); setOpenDropdown(null); }} open={openDropdown === 'schedule-date'} onToggle={() => setOpenDropdown(openDropdown === 'schedule-date' ? null : 'schedule-date')} />
         <DropdownField label="START TIME" value={scheduledTime} options={tractorBookingConfig.startTimes.map((value) => ({ label: value, value }))} onSelect={(value) => { setScheduledTime(value); setOpenDropdown(null); }} open={openDropdown === 'schedule-time'} onToggle={() => setOpenDropdown(openDropdown === 'schedule-time' ? null : 'schedule-time')} />
         <View style={styles.infoRow}><Ionicons name="calendar-outline" size={18} color={colors.primary} /><Text style={styles.cardText}>Drivers can accept this future job now.</Text></View>
       </View>}
@@ -415,7 +449,7 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, in
     {detailStep === 'offer' && <>
       <Text style={styles.question}>What is your total offer for this job?</Text>
       <View style={styles.summaryCard}>
-        <View style={styles.summaryRow}><Ionicons name="location-outline" size={18} color={colors.primary} /><Text style={styles.cardText}>{farm?.name || farm?.address || homeLocation.address || 'Farm location'}</Text></View>
+        <View style={styles.summaryRow}><Ionicons name="location-outline" size={18} color={colors.primary} /><Text style={styles.cardText}>{searchLocationLabel}</Text></View>
         <View style={styles.summaryRow}><Ionicons name="construct-outline" size={18} color={colors.primary} /><Text style={styles.cardText}>{jobName} · {durationHours} {durationHours === 1 ? 'hour' : 'hours'}</Text></View>
         <View style={styles.summaryRow}><Ionicons name={bookingTiming === 'now' ? 'flash-outline' : 'calendar-outline'} size={18} color={colors.primary} /><Text style={styles.cardText}>{startLabel}</Text></View>
       </View>
@@ -460,7 +494,7 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, in
       <Text style={styles.cardText}>Work · {jobName}</Text>
       <Text style={styles.cardText}>Service · {tractorMode === 'driver_only' ? 'Driver only' : tractorMode === 'with_tractor' ? 'Tractor + driver' : 'Choose a service'}</Text>
       <Text style={styles.cardText}>When · {startLabel} · {durationHours} hours</Text>
-      <Text style={styles.cardText}>Farm · {farm?.name || farm?.address || 'Selected farm'}</Text>
+      <Text style={styles.cardText}>Farm · {searchLocationLabel}</Text>
       <Text style={styles.cardText}>Offer · ₹{offerAmount.toLocaleString('en-IN')} total</Text>
       <Text style={styles.privacyNote}>The driver sees the general area first. Your exact farm location is shared only after they accept.</Text>
       <Text style={styles.hintText}>{reviewDrivers.length > 1
@@ -500,7 +534,7 @@ export default function TractorJobFlowScreen({ farmerId, farms, homeLocation, in
 
   return <Screen onBack={openDetails} title={tractorMode === 'with_tractor' ? 'Tractors near you' : 'Drivers near you'} subtitle={`${jobName} · ${durationHours} ${durationHours === 1 ? 'hour' : 'hours'} · ${startLabel}`}>
     <TractorDriverSearchMap
-      farmName={farm?.name || farm?.address || homeLocation.address || 'Farm location'}
+      farmName={searchLocationLabel}
       drivers={matchingDrivers}
       onSelectDriver={(driverId) => { setSelectedDriverId(driverId); setStep('profile'); }}
     />

@@ -576,12 +576,14 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
           : 'Ready to work?';
   const todayAvailable = canSetSameDayAvailability(now) && profile.labourAvailable;
   const subtitle = screen === 'home'
-    ? 'Manage your work profile and requests.'
+    ? 'Choose your work days and mode.'
     : screen === 'availability'
       ? 'Choose the dates you can work.'
       : screen === 'skills'
         ? 'Choose the farm work you can do.'
-        : 'Update your work profile.';
+        : screen === 'setup'
+          ? editingExistingProfile ? 'Update your work profile.' : 'Add your details so nearby farmers can find you.'
+          : 'Update your work profile.';
   return <View style={styles.page}>
     <ScrollView contentContainerStyle={[styles.content, styles.footerSafeContent, screen === 'profile' && styles.profileContent]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
       {screen === 'profile' ? <View style={styles.profileHeadingRow}>
@@ -589,10 +591,11 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
           <Icon name="chevron-back" size={22} color={colors.primary} />
         </Pressable>
         <Text style={styles.profilePageHeading}>My profile</Text>
-        <Pressable style={styles.profileHeaderButton} onPress={() => navigateScreen('setup')} accessibilityRole="button" accessibilityLabel="Edit work profile">
-          <Icon name="options-outline" size={20} color={colors.primary} />
+        <Pressable style={({ pressed }) => [styles.profileHeaderEditButton, pressed && styles.pressed]} onPress={() => navigateScreen('setup')} accessibilityRole="button" accessibilityLabel="Edit work profile">
+          <Icon name="pencil" size={18} color={colors.primary} />
+          <Text style={styles.profileHeaderEditText}>Edit</Text>
         </Pressable>
-      </View> : <View style={styles.headingRow}>
+      </View> : <View style={[styles.headingRow, screen === 'home' && styles.homeHeadingRow]}>
         {screen !== 'home' && (screen !== 'setup' || screenHistory.current.length > 0 || onBack) && <Pressable
           style={styles.profileBackButton}
           onPress={screen === 'setup' && screenHistory.current.length === 0 ? onBack : goBack}
@@ -644,8 +647,6 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
       </View>}
 
       {screen === 'setup' && <>
-        <Text style={styles.pageTitle}>Your work profile</Text>
-        <Text style={styles.pageSubtitle}>Choose the farm work you can do so nearby farmers can find you.</Text>
         <Field label="Your name" value={name} onChangeText={(value) => { setName(value); setError(''); setSetupErrors((current) => ({ ...current, name: undefined })); }} placeholder="Enter your name" error={setupErrors.name} />
         <Text style={styles.fieldLabel}>Farm work you can do</Text>
         <Text style={styles.optionHint}>Choose all that apply.</Text>
@@ -733,19 +734,20 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
             const capacity = availabilityCapacity(key);
             const past = key < dateKey(new Date());
             const disabled = past || booked || sameDayClosed || bookingsLoading || !!bookingsError || groupLoading || saving;
-            return <Pressable
-              key={key}
-              style={[styles.calendarCell, available && styles.calendarDayAvailable, booked && styles.calendarDayBooked, disabled && styles.calendarDayPast]}
-              onPress={() => openAvailabilityChoice(date)}
-              disabled={disabled}
-              accessibilityRole="button"
-              accessibilityLabel={`${date.toLocaleDateString('en-IN', { dateStyle: 'full' })}${booked ? ', booked' : available ? `, ${capacity} ${capacity === 1 ? 'person' : 'people'} free` : ''}`}
-              accessibilityHint={booked ? 'This date is booked and cannot be changed.' : available ? 'Select to change who is available or mark unavailable.' : 'Select to choose who is available.'}
-              accessibilityState={{ selected: available, disabled }}
-            >
-              <Text style={[styles.calendarDayText, available && styles.calendarDayTextAvailable, booked && styles.calendarDayTextBooked, disabled && styles.calendarDayTextPast]}>{date.getDate()}</Text>
-              {available && !groupLoading && !groupError && <Text style={styles.calendarDayCapacity}>{capacity} free</Text>}
-            </Pressable>;
+            return <View key={key} style={styles.calendarCell}>
+              <Pressable
+                style={[styles.calendarCellButton, available && styles.calendarDayAvailable, booked && styles.calendarDayBooked, disabled && styles.calendarDayPast]}
+                onPress={() => openAvailabilityChoice(date)}
+                disabled={disabled}
+                accessibilityRole="button"
+                accessibilityLabel={`${date.toLocaleDateString('en-IN', { dateStyle: 'full' })}${booked ? ', booked' : available ? `, ${capacity} ${capacity === 1 ? 'person' : 'people'} free` : ''}`}
+                accessibilityHint={booked ? 'This date is booked and cannot be changed.' : available ? 'Select to change who is available or mark unavailable.' : 'Select to choose who is available.'}
+                accessibilityState={{ selected: available, disabled }}
+              >
+                <Text style={[styles.calendarDayText, available && styles.calendarDayTextAvailable, booked && styles.calendarDayTextBooked, disabled && styles.calendarDayTextPast]}>{date.getDate()}</Text>
+                {available && !groupLoading && !groupError && <Text numberOfLines={1} style={styles.calendarDayCapacity}>{capacity} free</Text>}
+              </Pressable>
+            </View>;
           })}
         </View>
         <View style={styles.legendRow}>
@@ -798,6 +800,9 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
               <Text style={styles.availabilityCountValue}>{weeklyAvailableCount} of 7</Text>
               <Text style={styles.availabilityCountLabel}>days free</Text>
             </View>
+          </View>
+          <View style={styles.weeklyProgressTrack} accessibilityLabel={`${weeklyAvailableCount} of 7 days scheduled`}>
+            <View style={[styles.weeklyProgressFill, { width: `${Math.round((weeklyAvailableCount / 7) * 100)}%` }]} />
           </View>
           <View style={styles.weekStrip}>
             {weekDates.map((date) => {
@@ -1003,7 +1008,7 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
     </ScrollView>
 
     {screen === 'setup' && <View style={styles.footer}>
-      <PrimaryButton label={saving ? 'Saving profile…' : 'Continue'} onPress={() => { void saveSetup(); }} disabled={saving} />
+      <PrimaryButton label={saving ? 'Saving profile…' : editingExistingProfile ? 'Save profile' : 'Continue'} onPress={() => { void saveSetup(); }} disabled={saving} />
     </View>}
     {screen === 'skills' && <View style={styles.footer}>
       <PrimaryButton label={saving ? 'Saving…' : 'Save skills'} onPress={() => { void saveSkills(); }} disabled={saving} />
@@ -1169,8 +1174,12 @@ const styles = StyleSheet.create({
   profileContent: { maxWidth: 480, paddingHorizontal: 16, paddingTop: 7, paddingBottom: 20 },
   profileHeadingRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
   profileHeaderButton: { ...appHeaderButton },
-  profilePageHeading: { flex: 1, color: colors.text, fontSize: 16, fontWeight: '600', textAlign: 'center' },
+  profileHeaderEditButton: { ...appHeaderButton, minWidth: 84, height: 42, flexDirection: 'row', gap: 6, paddingHorizontal: 12, backgroundColor: colors.primarySoft },
+  profileHeaderEditText: { color: colors.primary, fontSize: 13, fontWeight: '800' },
+  pressed: { transform: [{ scale: 0.98 }] },
+  profilePageHeading: { flex: 1, color: colors.text, fontSize: 30, lineHeight: 37, fontWeight: '800', letterSpacing: -0.8, textAlign: 'center' },
   headingRow: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 24 },
+  homeHeadingRow: { marginBottom: 20 },
   profileBackButton: { ...appHeaderButton, marginRight: 12 },
   headingCopy: { flex: 1 },
   heading: { color: colors.text, fontSize: 32, lineHeight: 39, fontWeight: '800', letterSpacing: -0.8 },
@@ -1201,7 +1210,7 @@ const styles = StyleSheet.create({
   tabBar: { minHeight: 74, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
   tab: { minWidth: 76, minHeight: 62, alignItems: 'center', justifyContent: 'center', gap: 4, paddingHorizontal: 8 },
   tabIcon: { position: 'relative' },
-  requestBadge: { position: 'absolute', top: -7, right: -13, minWidth: 18, height: 18, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, borderRadius: 9, backgroundColor: colors.danger },
+  requestBadge: { position: 'absolute', top: -8, right: -5, minWidth: 18, height: 18, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, borderRadius: 9, backgroundColor: colors.danger },
   requestBadgeText: { color: '#FFFFFF', fontSize: 10, lineHeight: 13, fontWeight: '800' },
   tabLabel: { color: colors.muted, fontSize: 13, fontWeight: '600' },
   tabLabelSelected: { color: colors.primary },
@@ -1225,13 +1234,15 @@ const styles = StyleSheet.create({
   newRequestDeclineText: { color: colors.text, fontSize: 15, fontWeight: '700' },
   quickReason: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 15, borderWidth: 1, borderColor: colors.border, borderRadius: 16, backgroundColor: colors.surface },
   quickReasonText: { color: colors.text, fontSize: 15, fontWeight: '700' },
-  weeklySection: { padding: 16, marginBottom: 14, borderWidth: 1, borderColor: colors.border, borderRadius: radii.xl, backgroundColor: colors.surface, ...shadows.card },
+  weeklySection: { padding: 17, marginBottom: 14, borderWidth: 1, borderColor: '#DFE8F5', borderRadius: radii.xl, backgroundColor: colors.surface, ...shadows.card },
   weeklyHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   availabilityCount: { minWidth: 82, alignItems: 'center', paddingHorizontal: 10, paddingVertical: 7, borderRadius: 13, backgroundColor: colors.primarySoft },
   availabilityCountValue: { color: colors.primary, fontSize: 14, fontWeight: '800' },
   availabilityCountLabel: { color: colors.muted, fontSize: 10, fontWeight: '600' },
-  weekStrip: { flexDirection: 'row', justifyContent: 'space-between', gap: 4, marginTop: 16, marginBottom: 12 },
-  weekDay: { minHeight: 94, minWidth: 0, flex: 1, alignItems: 'center', justifyContent: 'center', gap: 4, paddingHorizontal: 1, borderWidth: 1, borderColor: colors.border, borderRadius: 16, backgroundColor: colors.surface },
+  weeklyProgressTrack: { height: 6, marginTop: 14, borderRadius: 3, backgroundColor: 'rgba(47, 107, 255, 0.14)', overflow: 'hidden' },
+  weeklyProgressFill: { height: 6, borderRadius: 3, backgroundColor: colors.primary },
+  weekStrip: { flexDirection: 'row', justifyContent: 'space-between', gap: 4, marginTop: 14, marginBottom: 12 },
+  weekDay: { minHeight: 94, minWidth: 0, flex: 1, alignItems: 'center', justifyContent: 'center', gap: 4, paddingHorizontal: 1, borderWidth: 1, borderColor: colors.border, borderRadius: 16, backgroundColor: '#F8FAFD' },
   weekDayAvailable: { backgroundColor: colors.primary, borderColor: colors.primary },
   weekDayBooked: { backgroundColor: colors.warningSoft, borderColor: '#FDE68A' },
   weekDayToday: { borderWidth: 2, borderColor: colors.primary },
@@ -1270,14 +1281,18 @@ const styles = StyleSheet.create({
   monthTitle: { color: colors.text, fontSize: 22, fontWeight: '700' },
   monthControls: { flexDirection: 'row', gap: 10 },
   monthButton: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 21, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  calendarGrid: { flexDirection: 'row', flexWrap: 'wrap', marginBottom: 22 },
-  weekday: { width: `${100 / 7}%`, height: 36, textAlign: 'center', color: colors.muted, fontSize: 14, fontWeight: '700' },
-  calendarCell: { width: `${100 / 7}%`, minHeight: 56, alignItems: 'center', justifyContent: 'center', borderRadius: 24 },
+  // Keep exactly seven non-shrinking columns. Without an explicit grid width and
+  // flex basis, React Native Web can shrink selected Pressables to their text
+  // width, which renders available dates as thin vertical bars on mobile.
+  calendarGrid: { width: '100%', alignSelf: 'stretch', flexDirection: 'row', flexWrap: 'wrap', marginBottom: 22 },
+  weekday: { width: '14.285714%', flexBasis: '14.285714%', flexGrow: 0, flexShrink: 0, height: 36, textAlign: 'center', color: colors.muted, fontSize: 14, fontWeight: '700' },
+  calendarCell: { width: '14.285714%', flexBasis: '14.285714%', flexGrow: 0, flexShrink: 0, minHeight: 56, alignItems: 'stretch', justifyContent: 'center' },
+  calendarCellButton: { width: '100%', alignSelf: 'stretch', minHeight: 56, paddingHorizontal: 2, alignItems: 'center', justifyContent: 'center', borderRadius: 24 },
   calendarDayAvailable: { backgroundColor: colors.primary },
   calendarDayBooked: { backgroundColor: colors.warningSoft, borderWidth: 1, borderColor: '#FDE68A' },
   calendarDayPast: { opacity: 0.4 },
   calendarDayText: { color: colors.text, fontSize: 16, fontWeight: '500' },
-  calendarDayCapacity: { color: colors.primary, fontSize: 8, lineHeight: 10, fontWeight: '700' },
+  calendarDayCapacity: { width: '100%', color: colors.primary, fontSize: 9, lineHeight: 11, fontWeight: '700', textAlign: 'center' },
   calendarDayTextAvailable: { color: '#FFFFFF', fontWeight: '700' },
   calendarDayTextBooked: { color: colors.warning, fontWeight: '700' },
   calendarDayTextPast: { color: colors.muted },

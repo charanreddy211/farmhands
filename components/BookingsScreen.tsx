@@ -289,10 +289,10 @@ export default function BookingsScreen({
     }
   }
 
-  const selectedName = selectedItem?.worker?.name ?? 'worker';
   const selectedRequest = selectedItem?.request;
   const selectedType = selectedItem?.type;
   const selectedIsTractor = selectedItem?.request.serviceType === 'tractor';
+  const selectedName = selectedItem?.worker?.name?.trim() || detail?.worker?.name?.trim() || (selectedIsTractor ? 'Tractor owner' : 'worker');
   const cancelReasons = selectedIsTractor ? farmerTractorCancellationReasons : farmerLabourCancellationReasons;
   const confirmedPeopleCount = selectedItem?.booking?.peopleCount ?? selectedRequest?.peopleNeeded ?? 0;
   const durationDays = selectedRequest
@@ -312,7 +312,7 @@ export default function BookingsScreen({
       requestId={selectedItem.request.id}
       workerId={selectedItem.booking.workerId}
       farmerId={farmerId}
-      workerName={detail.worker.name}
+      workerName={detail.worker.name?.trim() || selectedName}
       workerImageUrl={detail.worker.profileImageUrl}
       requestTitle={selectedItem.request.workType}
       startDate={selectedItem.request.startDate}
@@ -381,8 +381,8 @@ export default function BookingsScreen({
           />)}
       </ScrollView>
       {!!alertCountError && <Text style={styles.alertCountError} accessibilityRole="alert">{alertCountError}</Text>}
-      <View style={styles.bottomBar}>
-        <Pressable style={styles.bottomTab} onPress={onFindWorkers} accessibilityRole="button">
+      <View style={styles.bottomBar} accessibilityRole="tablist">
+        <Pressable style={styles.bottomTab} onPress={onFindWorkers} accessibilityRole="tab" accessibilityState={{ selected: false }}>
           <Icon name="search-outline" color={colors.muted} /><Text style={styles.bottomTabText}>Find</Text>
         </Pressable>
         <View style={styles.bottomTab} accessibilityRole="tab" accessibilityState={{ selected: true }}>
@@ -391,8 +391,9 @@ export default function BookingsScreen({
         <Pressable
           style={styles.bottomTab}
           onPress={onOpenAlerts}
-          accessibilityRole="button"
-          accessibilityLabel={alertCount > 0 ? `Alerts, ${alertCount} notifications` : 'Alerts'}
+          accessibilityRole="tab"
+          accessibilityState={{ selected: false }}
+          accessibilityLabel={alertCount > 0 ? `Updates, ${alertCount} notifications` : 'Updates'}
         >
           <View style={styles.bottomTabIcon}>
             <Icon name="notifications-outline" color={colors.muted} />
@@ -400,7 +401,7 @@ export default function BookingsScreen({
           </View>
           <Text style={styles.bottomTabText}>Updates</Text>
         </Pressable>
-        <Pressable style={styles.bottomTab} onPress={onOpenProfile} accessibilityRole="button">
+        <Pressable style={styles.bottomTab} onPress={onOpenProfile} accessibilityRole="tab" accessibilityState={{ selected: false }}>
           <Icon name="person-outline" color={colors.muted} /><Text style={styles.bottomTabText}>Profile</Text>
         </Pressable>
       </View>
@@ -414,6 +415,7 @@ export default function BookingsScreen({
           ? <Image source={{ uri: selectedItem.worker.profileImageUrl }} style={styles.avatarImage} />
           : <View style={styles.avatar}><Text style={styles.avatarText}>{selectedName.charAt(0).toUpperCase() || '?'}</Text></View>}
         <View style={styles.personCopy}>
+          {selectedIsTractor && <Text style={styles.personRole}>TRACTOR OWNER</Text>}
           <Text style={styles.personName}>{selectedName}</Text>
           {(() => {
             const status = selectedType === 'booking'
@@ -429,6 +431,7 @@ export default function BookingsScreen({
       {detailLoading ? <View style={styles.loadingState}><ActivityIndicator color={colors.primary} /><Text style={styles.emptyText}>Loading contact and farm details…</Text></View>
         : <View style={styles.detailsCard}>
           <DetailRow icon="calendar-outline" label={selectedRequest?.serviceType === 'tractor' ? 'Start time' : 'Dates'} value={selectedRequest ? selectedRequest.serviceType === 'tractor' ? formatTractorStart(selectedRequest.startAt) : formatDateRange(selectedRequest.startDate, selectedRequest.endDate) : ''} />
+          {selectedRequest?.serviceType === 'tractor' && <DetailRow icon="construct-outline" label="Service" value={selectedRequest.tractorServiceMode === 'driver_only' ? 'Driver only' : 'Tractor + driver'} />}
           <DetailRow icon="reader-outline" label="Work" value={selectedRequest?.workType ?? ''} />
           {selectedRequest?.serviceType === 'tractor' && selectedRequest.durationHours && <DetailRow icon="time-outline" label="Duration" value={`${selectedRequest.durationHours} hours`} />}
           <DetailRow icon="leaf-outline" label="Crop" value={selectedRequest?.crop ?? ''} />
@@ -458,7 +461,7 @@ export default function BookingsScreen({
       {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
       <View style={styles.detailActions}>
         {selectedType === 'booking' && detail && <PrimaryButton
-          label={`Call ${detail.worker.name}`}
+          label={`Call ${detail.worker.name || (selectedIsTractor ? 'tractor owner' : 'worker')}`}
           icon="call-outline"
           onPress={() => { void callWorker(selectedItem); }}
           disabled={!detail.worker.phone || detail.booking.status === 'cancelled'}
@@ -482,14 +485,14 @@ export default function BookingsScreen({
           label="Cancel request"
           onPress={() => { setCancelReason(null); setCancelOpen(true); }}
         />}
-        {selectedType === 'booking' && detail && <SecondaryButton label="Report or block worker" icon="flag-outline" onPress={() => onReportUser({ userId: detail.worker.id, name: detail.worker.name, role: 'labour' })} />}
+        {selectedType === 'booking' && detail && <SecondaryButton label="Report or block worker" icon="flag-outline" onPress={() => onReportUser({ userId: detail.worker.id, name: detail.worker.name || selectedName, role: 'labour' })} />}
         {selectedType === 'expired' && <PrimaryButton label="Find another worker" onPress={onFindWorkers} disabled={false} />}
       </View>
       {selectedType === 'booking' && detail && detail.booking.status !== 'cancelled' && <BookingChat
         requestId={detail.booking.requestId}
         workerId={detail.booking.workerId}
         userId={farmerId}
-        otherName={detail.worker.name}
+        otherName={detail.worker.name || selectedName}
       />}
     </ScrollView>}
 
@@ -531,7 +534,8 @@ function BookingCard({ item, bucket, onOpen, onCall, onCancel, responding }: {
   onCancel: () => void;
   responding: boolean;
 }) {
-  const name = item.worker?.name || 'Worker profile unavailable';
+  const name = item.worker?.name?.trim()
+    || (item.request.serviceType === 'tractor' ? 'Tractor owner' : 'Worker profile unavailable');
   const badge = bookingItemStatus(item, bucket);
   const dateAndPeople = item.request.serviceType === 'tractor'
     ? `${formatTractorStart(item.request.startAt)} · ${item.request.durationHours ?? 0} hours`
@@ -646,6 +650,7 @@ const styles = StyleSheet.create({
   detailContent: { width: '100%', maxWidth: 760, alignSelf: 'center', gap: 16, padding: 20, paddingBottom: 34 },
   personCard: { minHeight: 88, flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderWidth: 1, borderColor: colors.border, borderRadius: radii.xl, backgroundColor: colors.surface, ...shadows.card },
   personCopy: { flex: 1, gap: 5 },
+  personRole: { color: colors.primary, fontSize: 10, fontWeight: '800', letterSpacing: 0.8, marginBottom: 1 },
   detailsCard: { paddingHorizontal: 16, borderWidth: 1, borderColor: colors.border, borderRadius: radii.xl, backgroundColor: colors.surface, ...shadows.card },
   detailRow: { minHeight: 62, flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomWidth: 1, borderBottomColor: colors.border },
   detailRowLast: { borderBottomWidth: 0 },
@@ -669,7 +674,7 @@ const styles = StyleSheet.create({
   bottomBar: { minHeight: 68, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
   bottomTab: { minWidth: 68, alignItems: 'center', justifyContent: 'center', gap: 3, paddingVertical: 8 },
   bottomTabIcon: { position: 'relative' },
-  alertBadge: { position: 'absolute', top: -7, right: -13, minWidth: 18, height: 18, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, borderRadius: 9, backgroundColor: colors.danger },
+  alertBadge: { position: 'absolute', top: -8, right: -5, minWidth: 18, height: 18, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, borderRadius: 9, backgroundColor: colors.danger },
   alertBadgeText: { color: '#FFFFFF', fontSize: 10, lineHeight: 13, fontWeight: '800' },
   bottomTabText: { color: colors.muted, fontSize: 12, fontWeight: '600' },
   alertCountError: { color: colors.danger, fontSize: 12, textAlign: 'center', paddingHorizontal: 12, paddingVertical: 5 },
