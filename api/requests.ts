@@ -29,7 +29,7 @@ export type RequestOptions = {
 };
 
 export async function fetchRequestOptions(farmerId: string): Promise<RequestOptions> {
-  const response = await fetch(`${API_URL}/requests/options?farmerId=${encodeURIComponent(farmerId)}`);
+  const response = await fetchWithTimeout(`${API_URL}/requests/options?farmerId=${encodeURIComponent(farmerId)}`);
   const options = await readApiResponse<RequestOptions>(response, 'Could not load work and crop options. Please try again.');
   if (!Array.isArray(options.workTypes) || !Array.isArray(options.crops) || !Array.isArray(options.farms)) {
     throw new Error('Request options response was invalid.');
@@ -38,7 +38,7 @@ export async function fetchRequestOptions(farmerId: string): Promise<RequestOpti
 }
 
 export async function createRequest(input: CreateRequestInput): Promise<LabourRequest> {
-  const response = await fetch(`${API_URL}/requests`, {
+  const response = await fetchWithTimeout(`${API_URL}/requests`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
@@ -154,7 +154,7 @@ export async function respondToRequest(
   status: 'accepted' | 'declined',
   declineReason?: RequestDeclineReason,
 ): Promise<{ requestId: string; workerId: string; status: string }> {
-  const response = await fetch(`${API_URL}/requests/${encodeURIComponent(requestId)}/respond`, {
+  const response = await fetchWithTimeout(`${API_URL}/requests/${encodeURIComponent(requestId)}/respond`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ workerId, status, declineReason }),
@@ -181,7 +181,7 @@ export async function fetchBookingDetails(requestId: string, workerId: string, u
 }
 
 export async function fetchBookingMessages(requestId: string, workerId: string, userId: string): Promise<BookingMessage[]> {
-  const response = await fetch(
+  const response = await fetchWithTimeout(
     `${API_URL}/requests/bookings/${encodeURIComponent(requestId)}/${encodeURIComponent(workerId)}/messages?userId=${encodeURIComponent(userId)}`,
   );
   const messages = await readApiResponse<BookingMessage[]>(response, 'Could not load booking messages. Please try again.');
@@ -190,7 +190,7 @@ export async function fetchBookingMessages(requestId: string, workerId: string, 
 }
 
 export async function sendBookingMessage(requestId: string, workerId: string, userId: string, message: string): Promise<BookingMessage> {
-  const response = await fetch(
+  const response = await fetchWithTimeout(
     `${API_URL}/requests/bookings/${encodeURIComponent(requestId)}/${encodeURIComponent(workerId)}/messages`,
     {
       method: 'POST',
@@ -207,7 +207,7 @@ export async function cancelBooking(
   userId: string,
   reason: BookingCancellationReason,
 ): Promise<void> {
-  const response = await fetch(
+  const response = await fetchWithTimeout(
     `${API_URL}/requests/bookings/${encodeURIComponent(requestId)}/${encodeURIComponent(workerId)}/cancel`,
     {
       method: 'POST',
@@ -224,7 +224,7 @@ export async function updateTractorBookingProgress(
   userId: string,
   progress: TractorBookingProgress,
 ): Promise<{ requestId: string; workerId: string; status: 'confirmed' | 'completed'; tractorProgress: TractorBookingProgress }> {
-  const response = await fetch(
+  const response = await fetchWithTimeout(
     `${API_URL}/requests/bookings/${encodeURIComponent(requestId)}/${encodeURIComponent(workerId)}/progress`,
     {
       method: 'POST',
@@ -243,7 +243,7 @@ export async function cancelRequest(
   userId: string,
   reason?: BookingCancellationReason,
 ): Promise<void> {
-  const response = await fetch(`${API_URL}/requests/${encodeURIComponent(requestId)}/cancel`, {
+  const response = await fetchWithTimeout(`${API_URL}/requests/${encodeURIComponent(requestId)}/cancel`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ userId, reason }),

@@ -1,5 +1,5 @@
 import { API_URL } from './requests';
-import { readResponse } from './http';
+import { fetchWithTimeout, readResponse } from './http';
 
 export type SupportAction = 'report' | 'block';
 export type SupportReason = 'unsafe' | 'no_show' | 'wrong_details' | 'inappropriate' | 'other';
@@ -19,7 +19,7 @@ export async function submitUserReport(input: {
   reason: SupportReason;
   details?: string;
 }): Promise<void> {
-  const response = await fetch(`${API_URL}/support/reports`, {
+  const response = await fetchWithTimeout(`${API_URL}/support/reports`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
@@ -28,7 +28,7 @@ export async function submitUserReport(input: {
 }
 
 export async function createSupportTicket(input: { requesterId: string; subject: string; message: string }): Promise<SupportTicket> {
-  const response = await fetch(`${API_URL}/support/tickets`, {
+  const response = await fetchWithTimeout(`${API_URL}/support/tickets`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
@@ -37,6 +37,6 @@ export async function createSupportTicket(input: { requesterId: string; subject:
 }
 
 export async function fetchSupportTickets(userId: string): Promise<SupportTicket[]> {
-  const response = await fetch(`${API_URL}/support/tickets/${encodeURIComponent(userId)}`);
+  const response = await fetchWithTimeout(`${API_URL}/support/tickets/${encodeURIComponent(userId)}`);
   return readResponse<SupportTicket[]>(response, 'Could not load your support requests. Please try again.');
 }

@@ -166,7 +166,7 @@ export type ReceivedReviews = {
 };
 
 export async function fetchReceivedReviews(userId: string, role: 'farmer' | 'labour'): Promise<ReceivedReviews> {
-  const response = await fetch(`${API_URL}/workers/reviews-received/${encodeURIComponent(userId)}?role=${role}`);
+  const response = await fetchWithTimeout(`${API_URL}/workers/reviews-received/${encodeURIComponent(userId)}?role=${role}`);
   return readApiResponse<ReceivedReviews>(response, 'Could not load your reviews. Please try again.');
 }
 
@@ -218,7 +218,7 @@ export async function fetchWorkers(params: WorkerSearchParams, signal?: AbortSig
 }
 
 export async function saveWorkerSearchAlert(params: WorkerSearchParams & { farmerId: string }): Promise<void> {
-  const response = await fetch(`${API_URL}/workers/alerts`, {
+  const response = await fetchWithTimeout(`${API_URL}/workers/alerts`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
@@ -232,14 +232,14 @@ export async function fetchBookingWorkerReview(
   farmerId: string,
 ): Promise<BookingWorkerReview> {
   const query = new URLSearchParams({ farmerId });
-  const response = await fetch(
+  const response = await fetchWithTimeout(
     `${API_URL}/workers/reviews/${encodeURIComponent(requestId)}/${encodeURIComponent(workerId)}?${query}`,
   );
   return readApiResponse<BookingWorkerReview>(response, 'Could not load worker feedback. Please try again.');
 }
 
 export async function submitWorkerReview(input: WorkerReviewInput): Promise<{ id: string; saved: boolean }> {
-  const response = await fetch(`${API_URL}/workers/reviews`, {
+  const response = await fetchWithTimeout(`${API_URL}/workers/reviews`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
@@ -253,14 +253,14 @@ export async function fetchBookingFarmerReview(
   actorId: string,
 ): Promise<BookingFarmerReview> {
   const query = new URLSearchParams({ workerId: actorId });
-  const response = await fetch(
+  const response = await fetchWithTimeout(
     `${API_URL}/workers/farmer-reviews/booking/${encodeURIComponent(requestId)}/${encodeURIComponent(workerId)}?${query}`,
   );
   return readApiResponse<BookingFarmerReview>(response, 'Could not load farmer feedback. Please try again.');
 }
 
 export async function submitFarmerReview(input: FarmerReviewInput): Promise<{ id: string }> {
-  const response = await fetch(`${API_URL}/workers/farmer-reviews`, {
+  const response = await fetchWithTimeout(`${API_URL}/workers/farmer-reviews`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
@@ -269,13 +269,13 @@ export async function submitFarmerReview(input: FarmerReviewInput): Promise<{ id
 }
 
 export async function fetchFarmerRatingSummary(farmerId: string): Promise<FarmerRatingSummary> {
-  const response = await fetch(`${API_URL}/workers/farmer-reviews/${encodeURIComponent(farmerId)}/summary`);
+  const response = await fetchWithTimeout(`${API_URL}/workers/farmer-reviews/${encodeURIComponent(farmerId)}/summary`);
   return readApiResponse<FarmerRatingSummary>(response, 'Could not load farmer ratings. Please try again.');
 }
 
 export async function fetchSavedWorkers(farmerId: string, freeToday = false): Promise<SavedWorkerProfile[]> {
   const query = freeToday ? '?freeToday=true' : '';
-  const response = await fetch(`${API_URL}/workers/${encodeURIComponent(farmerId)}/saved${query}`);
+  const response = await fetchWithTimeout(`${API_URL}/workers/${encodeURIComponent(farmerId)}/saved${query}`);
   return readApiResponse<SavedWorkerProfile[]>(response, 'Could not load saved workers. Please try again.');
 }
 
@@ -284,7 +284,7 @@ export async function saveWorker(
   workerId: string,
   notifyWhenAvailable = false,
 ): Promise<void> {
-  const response = await fetch(
+  const response = await fetchWithTimeout(
     `${API_URL}/workers/${encodeURIComponent(farmerId)}/saved/${encodeURIComponent(workerId)}`,
     {
       method: 'PUT',
@@ -300,7 +300,7 @@ export async function setWorkerAvailabilityAlert(
   workerId: string,
   notifyWhenAvailable: boolean,
 ): Promise<void> {
-  const response = await fetch(
+  const response = await fetchWithTimeout(
     `${API_URL}/workers/${encodeURIComponent(farmerId)}/saved/${encodeURIComponent(workerId)}/alerts`,
     {
       method: 'PATCH',
@@ -312,7 +312,7 @@ export async function setWorkerAvailabilityAlert(
 }
 
 export async function removeSavedWorker(farmerId: string, workerId: string): Promise<void> {
-  const response = await fetch(
+  const response = await fetchWithTimeout(
     `${API_URL}/workers/${encodeURIComponent(farmerId)}/saved/${encodeURIComponent(workerId)}`,
     { method: 'DELETE' },
   );
@@ -320,6 +320,6 @@ export async function removeSavedWorker(farmerId: string, workerId: string): Pro
 }
 
 export async function fetchFarmerAlerts(farmerId: string): Promise<FarmerAlert[]> {
-  const response = await fetch(`${API_URL}/workers/${encodeURIComponent(farmerId)}/alerts`);
+  const response = await fetchWithTimeout(`${API_URL}/workers/${encodeURIComponent(farmerId)}/alerts`);
   return readApiResponse<FarmerAlert[]>(response, 'Could not load alerts. Please try again.');
 }

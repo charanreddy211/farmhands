@@ -74,12 +74,12 @@ export async function fetchProfile(userId: string): Promise<UserProfile> {
 
 export async function fetchTractorModels(brand?: string): Promise<TractorModelOption[]> {
   const query = brand ? `?brand=${encodeURIComponent(brand)}` : '';
-  const response = await fetch(`${API_URL}/users/tractor-models${query}`);
+  const response = await fetchWithTimeout(`${API_URL}/users/tractor-models${query}`);
   return readApiResponse<TractorModelOption[]>(response, 'Could not load tractor models. Please try again.');
 }
 
 export async function fetchTractorBrands(): Promise<TractorBrandOption[]> {
-  const response = await fetch(`${API_URL}/users/tractor-brands`);
+  const response = await fetchWithTimeout(`${API_URL}/users/tractor-brands`);
   return readApiResponse<TractorBrandOption[]>(response, 'Could not load tractor companies. Please try again.');
 }
 
@@ -114,7 +114,7 @@ export async function uploadProfileImage(userId: string, asset: ImagePickerAsset
     } as unknown as Blob);
   }
 
-  const response = await fetch(`${API_URL}/users/${encodeURIComponent(userId)}/profile-image`, {
+  const response = await fetchWithTimeout(`${API_URL}/users/${encodeURIComponent(userId)}/profile-image`, {
     method: 'POST',
     body: formData,
   });
@@ -123,6 +123,6 @@ export async function uploadProfileImage(userId: string, asset: ImagePickerAsset
 }
 
 export async function deleteAccount(userId: string): Promise<void> {
-  const response = await fetch(`${API_URL}/users/${encodeURIComponent(userId)}`, { method: 'DELETE' });
+  const response = await fetchWithTimeout(`${API_URL}/users/${encodeURIComponent(userId)}`, { method: 'DELETE' });
   await readApiResponse<{ deleted: true }>(response, 'Could not delete your account. Please try again.');
 }

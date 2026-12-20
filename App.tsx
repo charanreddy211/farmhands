@@ -39,7 +39,7 @@ import Text from './components/AppText';
 import AppTextInput from './components/AppTextInput';
 import { fetchProfile, FarmLocation, updateProfile, updateTractorLocation, UserProfile } from './api/profile';
 import { API_URL } from './api/requests';
-import { fetchWithTimeout } from './api/http';
+import { clearApiAuthToken, fetchWithTimeout, setApiAuthToken } from './api/http';
 import { fetchFarmerAlerts, type FarmerAlert, type WorkerProfile } from './api/workers';
 import { registerExpoPushToken, unregisterExpoPushToken } from './api/push-notifications';
 import { colors, radii, screenBackgroundGradient, shadows, spacing } from './theme';
@@ -48,7 +48,7 @@ import { MotionPressable } from './components/ui';
 const Pressable = MotionPressable;
 
 type NetworkTab = 'find' | 'bookings' | 'alerts' | 'workers' | 'reviews';
-type StoredSession = { userId: string; phone: string; expiresAt: number };
+type StoredSession = { userId: string; phone: string; token: string; expiresAt: number };
 type TractorFlowSelection = {
   initialWorkerId?: string;
   scheduledDate: string;
@@ -569,7 +569,7 @@ export default function App() {
       .then(async (savedSession) => {
         if (!savedSession) return;
         const session = JSON.parse(savedSession) as Partial<StoredSession>;
-        if (typeof session.userId !== 'string' || typeof session.phone !== 'string' || typeof session.expiresAt !== 'number') {
+        if (typeof session.userId !== 'string' || typeof session.phone !== 'string' || typeof session.token !== 'string' || typeof session.expiresAt !== 'number') {
           await AsyncStorage.removeItem(SESSION_STORAGE_KEY);
           return;
         }
@@ -578,6 +578,7 @@ export default function App() {
           return;
         }
         if (active) {
+          setApiAuthToken(session.token);
           setProfileLoading(true);
           setUserId(session.userId);
           setUserPhone(session.phone);
@@ -671,13 +672,17 @@ export default function App() {
       if (!response.ok) throw new Error(`OTP verification failed with status ${response.status}`);
       const result = await response.json() as { user?: { id?: string; phone?: string } };
       if (!result.user?.id) throw new Error('The server did not return a user profile.');
+      const token = (result as { token?: unknown }).token;
+      if (typeof token !== 'string' || !token) throw new Error('The server did not return a sign-in session.');
       const verifiedPhone = result.user.phone ?? phone.trim();
       const session: StoredSession = {
         userId: result.user.id,
         phone: verifiedPhone,
+        token,
         expiresAt: Date.now() + SESSION_DURATION_MS,
       };
       await AsyncStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+      setApiAuthToken(token);
       setProfileLoading(true);
       setUserId(result.user.id);
       setUserPhone(verifiedPhone);
@@ -700,6 +705,7 @@ export default function App() {
       }
     }
     await AsyncStorage.removeItem(SESSION_STORAGE_KEY);
+    clearApiAuthToken();
     setUserId(null);
     setReturningToWorkSelection(false);
     setUserPhone(null);

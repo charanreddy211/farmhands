@@ -1,59 +1,63 @@
-import { BadRequestException, Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req } from '@nestjs/common';
 import { CreateWorkerSearchAlertDto } from './dto/create-worker-search-alert.dto';
 import { CreateWorkerReviewDto } from './dto/create-worker-review.dto';
 import { CreateFarmerReviewDto } from './dto/create-farmer-review.dto';
 import { SaveWorkerDto } from './dto/save-worker.dto';
 import { WorkersService } from './workers.service';
+import { AuthenticatedRequest } from '../auth/auth.guard';
 
 @Controller('workers')
 export class WorkersController {
   constructor(private readonly workersService: WorkersService) {}
 
   @Post('alerts')
-  saveAlert(@Body() input: CreateWorkerSearchAlertDto) {
-    return this.workersService.saveAlert(input);
+  saveAlert(@Body() input: CreateWorkerSearchAlertDto, @Req() request: AuthenticatedRequest) {
+    return this.workersService.saveAlert({ ...input, farmerId: request.user.id });
   }
 
   @Get(':farmerId/alerts')
-  listAlerts(@Param('farmerId', new ParseUUIDPipe()) farmerId: string) {
-    return this.workersService.listAlerts(farmerId);
+  listAlerts(@Param('farmerId', new ParseUUIDPipe()) _farmerId: string, @Req() request: AuthenticatedRequest) {
+    return this.workersService.listAlerts(request.user.id);
   }
 
   @Post('reviews')
-  submitReview(@Body() input: CreateWorkerReviewDto) {
-    return this.workersService.submitReview(input);
+  submitReview(@Body() input: CreateWorkerReviewDto, @Req() request: AuthenticatedRequest) {
+    return this.workersService.submitReview({ ...input, farmerId: request.user.id });
   }
 
   @Get('reviews/:requestId/:workerId')
   getBookingReview(
     @Param('requestId', new ParseUUIDPipe()) requestId: string,
     @Param('workerId', new ParseUUIDPipe()) workerId: string,
-    @Query('farmerId', new ParseUUIDPipe()) farmerId: string,
+    @Query('farmerId', new ParseUUIDPipe()) _farmerId: string,
+    @Req() request: AuthenticatedRequest,
   ) {
-    return this.workersService.getBookingReview(requestId, workerId, farmerId);
+    return this.workersService.getBookingReview(requestId, workerId, request.user.id);
   }
 
   @Get('reviews-received/:userId')
   getReceivedReviews(
-    @Param('userId', new ParseUUIDPipe()) userId: string,
+    @Param('userId', new ParseUUIDPipe()) _userId: string,
     @Query('role') role?: 'farmer' | 'labour',
+    @Req() request?: AuthenticatedRequest,
   ) {
     if (role !== 'farmer' && role !== 'labour') throw new BadRequestException('role must be farmer or labour.');
-    return this.workersService.getReceivedReviews(userId, role);
+    return this.workersService.getReceivedReviews(request!.user.id, role);
   }
 
   @Post('farmer-reviews')
-  submitFarmerReview(@Body() input: CreateFarmerReviewDto) {
-    return this.workersService.submitFarmerReview(input);
+  submitFarmerReview(@Body() input: CreateFarmerReviewDto, @Req() request: AuthenticatedRequest) {
+    return this.workersService.submitFarmerReview({ ...input, workerId: request.user.id });
   }
 
   @Get('farmer-reviews/booking/:requestId/:workerId')
   getBookingFarmerReview(
     @Param('requestId', new ParseUUIDPipe()) requestId: string,
     @Param('workerId', new ParseUUIDPipe()) workerId: string,
-    @Query('workerId', new ParseUUIDPipe()) actorId: string,
+    @Query('workerId', new ParseUUIDPipe()) _actorId: string,
+    @Req() request: AuthenticatedRequest,
   ) {
-    return this.workersService.getBookingFarmerReview(requestId, workerId, actorId);
+    return this.workersService.getBookingFarmerReview(requestId, workerId, request.user.id);
   }
 
   @Get('farmer-reviews/:farmerId/summary')
@@ -63,39 +67,43 @@ export class WorkersController {
 
   @Get(':farmerId/saved')
   listSavedWorkers(
-    @Param('farmerId', new ParseUUIDPipe()) farmerId: string,
+    @Param('farmerId', new ParseUUIDPipe()) _farmerId: string,
     @Query('freeToday') freeToday?: string,
+    @Req() request?: AuthenticatedRequest,
   ) {
     if (freeToday !== undefined && freeToday !== 'true' && freeToday !== 'false') {
       throw new BadRequestException('freeToday must be true or false.');
     }
-    return this.workersService.listSavedWorkers(farmerId, freeToday === 'true');
+    return this.workersService.listSavedWorkers(request!.user.id, freeToday === 'true');
   }
 
   @Put(':farmerId/saved/:workerId')
   saveWorker(
-    @Param('farmerId', new ParseUUIDPipe()) farmerId: string,
+    @Param('farmerId', new ParseUUIDPipe()) _farmerId: string,
     @Param('workerId', new ParseUUIDPipe()) workerId: string,
     @Body() input: SaveWorkerDto,
+    @Req() request: AuthenticatedRequest,
   ) {
-    return this.workersService.saveWorker(farmerId, workerId, input);
+    return this.workersService.saveWorker(request.user.id, workerId, input);
   }
 
   @Patch(':farmerId/saved/:workerId/alerts')
   updateSavedWorkerAlert(
-    @Param('farmerId', new ParseUUIDPipe()) farmerId: string,
+    @Param('farmerId', new ParseUUIDPipe()) _farmerId: string,
     @Param('workerId', new ParseUUIDPipe()) workerId: string,
     @Body() input: SaveWorkerDto,
+    @Req() request: AuthenticatedRequest,
   ) {
-    return this.workersService.updateSavedWorkerAlert(farmerId, workerId, input);
+    return this.workersService.updateSavedWorkerAlert(request.user.id, workerId, input);
   }
 
   @Delete(':farmerId/saved/:workerId')
   removeSavedWorker(
-    @Param('farmerId', new ParseUUIDPipe()) farmerId: string,
+    @Param('farmerId', new ParseUUIDPipe()) _farmerId: string,
     @Param('workerId', new ParseUUIDPipe()) workerId: string,
+    @Req() request: AuthenticatedRequest,
   ) {
-    return this.workersService.removeSavedWorker(farmerId, workerId);
+    return this.workersService.removeSavedWorker(request.user.id, workerId);
   }
 
   @Get()
@@ -108,12 +116,13 @@ export class WorkersController {
     @Query('minRating') minRating?: string,
     @Query('skill') skill?: string,
     @Query('query') query?: string,
-    @Query('farmerId') farmerId?: string,
+    @Query('farmerId') _farmerId?: string,
     @Query('workedWithMe') workedWithMe?: string,
     @Query('serviceType') serviceType?: 'labour' | 'tractor',
     @Query('tractorMode') tractorMode?: 'with_tractor' | 'driver_only' | 'all',
     @Query('durationHours') durationHours?: string,
     @Query('startAt') startAt?: string,
+    @Req() request?: AuthenticatedRequest,
   ) {
     return this.workersService.findAll({
       from,
@@ -124,7 +133,7 @@ export class WorkersController {
       minRating,
       skill,
       query,
-      farmerId,
+      farmerId: request?.user.id,
       workedWithMe: workedWithMe === 'true',
       serviceType,
       tractorMode,

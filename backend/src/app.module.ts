@@ -22,6 +22,7 @@ import { SupportModule } from './support/support.module';
 import { SupportReport } from './support/support-report.entity';
 import { SupportTicket } from './support/support-ticket.entity';
 import { USE_LOCAL_SERVICES } from './environment';
+import { HealthController } from './health.controller';
 
 const isProduction = process.env.NODE_ENV === 'production';
 const databaseUrl = USE_LOCAL_SERVICES ? undefined : process.env.DATABASE_URL;
@@ -61,5 +62,6 @@ if (!USE_LOCAL_SERVICES && !databaseUrl) {
     NotificationsModule,
     SupportModule,
   ],
+  controllers: [HealthController],
 })
 export class AppModule {}

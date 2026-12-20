@@ -1,5 +1,5 @@
 import { API_URL } from './requests';
-import { readResponse as readApiResponse } from './http';
+import { fetchWithTimeout, readResponse as readApiResponse } from './http';
 
 export type PlacePrediction = {
   placeId: string;
@@ -15,16 +15,16 @@ export type PlaceDetails = {
 };
 
 export async function autocompletePlaces(input: string, signal?: AbortSignal): Promise<PlacePrediction[]> {
-  const response = await fetch(`${API_URL}/places/autocomplete?input=${encodeURIComponent(input)}`, { signal });
+  const response = await fetchWithTimeout(`${API_URL}/places/autocomplete?input=${encodeURIComponent(input)}`, { signal });
   return readApiResponse<PlacePrediction[]>(response, 'Could not search places. Try again.');
 }
 
 export async function fetchPlaceDetails(placeId: string): Promise<PlaceDetails> {
-  const response = await fetch(`${API_URL}/places/${encodeURIComponent(placeId)}`);
+  const response = await fetchWithTimeout(`${API_URL}/places/${encodeURIComponent(placeId)}`);
   return readApiResponse<PlaceDetails>(response, 'Could not load this location. Try again.');
 }
 
 export async function reverseGeocode(latitude: number, longitude: number): Promise<PlaceDetails> {
-  const response = await fetch(`${API_URL}/places/reverse-geocode?latitude=${encodeURIComponent(latitude)}&longitude=${encodeURIComponent(longitude)}`);
+  const response = await fetchWithTimeout(`${API_URL}/places/reverse-geocode?latitude=${encodeURIComponent(latitude)}&longitude=${encodeURIComponent(longitude)}`);
   return readApiResponse<PlaceDetails>(response, 'Could not find the village name. Search for your village instead.');
 }
