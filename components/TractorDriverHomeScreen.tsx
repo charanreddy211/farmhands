@@ -23,6 +23,7 @@ type Props = {
   onOpenBookings: (requestId?: string) => void;
   onOpenRequests: () => void;
   onOpenHelpSupport?: () => void;
+  onSwitchRole?: () => void;
   onSignOut: () => void;
 };
 
@@ -52,7 +53,7 @@ function scheduleDayLabel(dateKey: string): string {
   return date.toLocaleDateString('en-IN', { timeZone: 'UTC', weekday: 'short', day: 'numeric' });
 }
 
-export default function TractorDriverHomeScreen({ profile, initialScreen = 'home', onProfileChange, onOpenBookings, onOpenRequests, onOpenHelpSupport, onSignOut }: Props) {
+export default function TractorDriverHomeScreen({ profile, initialScreen = 'home', onProfileChange, onOpenBookings, onOpenRequests, onOpenHelpSupport, onSwitchRole, onSignOut }: Props) {
   const [screen, setScreen] = useState<DriverScreen>(initialScreen);
   const [tractorBookings, setTractorBookings] = useState<BookingListItem[]>([]);
   const [bookingsError, setBookingsError] = useState('');
@@ -285,7 +286,7 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
         onCancel={() => { setError(''); setScreen('home'); }}
         onSave={(settings) => { void saveSchedule(settings); }}
       />}
-      {screen === 'profile' && <ProfileContent profile={profile} rateLabel={rateLabel} onOpenEarnings={() => setScreen('earnings')} onOpenHelpSupport={onOpenHelpSupport} onOpenLogout={() => setLogoutVisible(true)} />}
+      {screen === 'profile' && <ProfileContent profile={profile} rateLabel={rateLabel} onOpenEarnings={() => setScreen('earnings')} onOpenHelpSupport={onOpenHelpSupport} onSwitchRole={onSwitchRole} onOpenLogout={() => setLogoutVisible(true)} />}
       {screen === 'earnings' && <EarningsContent bookings={earningsBookings} loading={earningsLoading} error={earningsError} onOpenBookings={onOpenBookings} />}
       {screen === 'edit' && <EditProfileContent profile={profile} serviceOnly={editFromHome} onCancel={() => { setScreen(editFromHome ? 'home' : 'profile'); setEditFromHome(false); }} onSaved={(saved) => { onProfileChange(saved); setScreen(editFromHome ? 'home' : 'profile'); setEditFromHome(false); }} />}
             </ScrollView>
@@ -545,12 +546,13 @@ function formatOfferDate(startAt: string | null): string {
     : 'Start time unavailable';
 }
 
-function ProfileContent({ profile, rateLabel, onOpenEarnings, onOpenHelpSupport, onOpenLogout }: { profile: UserProfile; rateLabel: string; onOpenEarnings: () => void; onOpenHelpSupport?: () => void; onOpenLogout: () => void }) {
+function ProfileContent({ profile, rateLabel, onOpenEarnings, onOpenHelpSupport, onSwitchRole, onOpenLogout }: { profile: UserProfile; rateLabel: string; onOpenEarnings: () => void; onOpenHelpSupport?: () => void; onSwitchRole?: () => void; onOpenLogout: () => void }) {
   const bringsTractor = profile.tractorServiceMode === 'tractor_driver';
   return <>
     <View style={styles.profileHero}><View style={styles.avatar}><Text style={styles.avatarText}>{profile.firstName.charAt(0).toUpperCase() || 'D'}</Text></View><Text style={styles.profileName}>{`${profile.firstName} ${profile.lastName}`.trim() || 'Driver'}</Text></View>
     <View style={styles.detailCard}><DetailRow icon="account-outline" label="Service mode" value={bringsTractor ? 'Tractor + driver' : 'Driver only'} />{bringsTractor && <><DetailRow icon="tractor-variant" label="Tractor" value={`${profile.tractorBrand || 'Not set'}${profile.tractorModel ? ` ${profile.tractorModel}` : ''}${profile.tractorHorsepower ? ` · ${profile.tractorHorsepower}` : ''}`} /><DetailRow icon="tools" label="Attachments" value={profile.tractorAttachments.join(', ') || 'None added'} /></>}<DetailRow icon="wallet-outline" label="Rate" value={rateLabel} /><DetailRow icon="map-marker-outline" label="Work location" value={profile.homeAddress || 'Not set'} /><DetailRow icon="map-marker-outline" label="Travel up to" value={`${profile.tractorTravelRadius ?? '—'} km`} /></View>
     <Pressable style={styles.availabilityCard} onPress={onOpenEarnings} accessibilityRole="button"><Text style={styles.sectionTitle}>Earnings</Text><Ionicons name="chevron-forward" size={21} color={colors.muted} /></Pressable>
+    {!!onSwitchRole && <Pressable style={styles.availabilityCard} onPress={onSwitchRole} accessibilityRole="button"><Text style={styles.sectionTitle}>{profile.roles.length > 1 ? 'Switch profile' : 'Add another profile'}</Text><Text style={styles.cardText}>{profile.roles.length > 1 ? 'Choose farmer or farm worker' : 'Add a farmer or farm worker profile'}</Text><Ionicons name="chevron-forward" size={21} color={colors.muted} /></Pressable>}
     {onOpenHelpSupport && <Pressable style={styles.availabilityCard} onPress={onOpenHelpSupport} accessibilityRole="button"><Text style={styles.sectionTitle}>Help and support</Text><Ionicons name="chevron-forward" size={21} color={colors.muted} /></Pressable>}
     <Pressable style={styles.logoutButton} onPress={onOpenLogout} accessibilityRole="button" accessibilityLabel="Log out"><Ionicons name="log-out-outline" size={19} color={colors.primary} /><Text style={styles.logoutText}>Log out</Text></Pressable>
   </>;

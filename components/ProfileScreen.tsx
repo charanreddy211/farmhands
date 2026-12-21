@@ -28,6 +28,7 @@ type Props = {
   onOpenHelpSupport: () => void;
   onOpenReportSupport: () => void;
   onOpenAccountSettings: () => void;
+  onSwitchRole?: () => void;
 };
 
 type FarmerActivity = {
@@ -41,7 +42,7 @@ function Icon({ name, size = 18, color = colors.primary }: { name: keyof typeof 
   return <Ionicons name={name} size={size} color={color} />;
 }
 
-export default function ProfileScreen({ userId, phone, onBack, onProfileChange, onSignOut, onOpenBookings, onOpenSavedWorkers, onOpenReviews, onOpenHelpSupport, onOpenReportSupport, onOpenAccountSettings }: Props) {
+export default function ProfileScreen({ userId, phone, onBack, onProfileChange, onSignOut, onOpenBookings, onOpenSavedWorkers, onOpenReviews, onOpenHelpSupport, onOpenReportSupport, onOpenAccountSettings, onSwitchRole }: Props) {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [draft, setDraft] = useState<ProfileDetails | null>(null);
   const [loading, setLoading] = useState(true);
@@ -422,6 +423,13 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
             <View style={styles.sectionHeading}><View style={styles.sectionMarker} /><Text style={styles.cardHeading}>Account & support</Text></View>
             <Text style={styles.sectionHint}>Manage</Text>
           </View>
+          {!!onSwitchRole && <ProfileActionRow
+            icon="swap-horizontal-outline"
+            title={profile.roles.length > 1 ? 'Switch profile' : 'Add another profile'}
+            subtitle={profile.roles.length > 1 ? 'Choose farmer or farm worker' : 'Add a farmer or farm worker profile'}
+            onPress={onSwitchRole}
+            accessibilityLabel={profile.roles.length > 1 ? 'Switch profile' : 'Add another profile'}
+          />}
           <ProfileActionRow
             icon="heart"
             title="Saved workers"

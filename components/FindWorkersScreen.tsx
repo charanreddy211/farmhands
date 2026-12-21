@@ -480,9 +480,12 @@ export default function FindWorkersScreen({
   }, [calendarMonth]);
 
   const visibleWorkers = useMemo(
-    () => result?.workers.filter((worker) => serviceType === 'tractor' || !requestedWorkerPeriods.some((period) =>
-      period.workerId === worker.id && period.from <= to && period.to >= from)) ?? [],
-    [from, requestedWorkerPeriods, result, serviceType, to],
+    () => result?.workers.filter((worker) =>
+      worker.id !== farmerId
+      && (serviceType === 'tractor' || !requestedWorkerPeriods.some((period) =>
+        period.workerId === worker.id && period.from <= to && period.to >= from))
+    ) ?? [],
+    [farmerId, from, requestedWorkerPeriods, result, serviceType, to],
   );
   const selectedWorker = visibleWorkers.find((worker) => worker.id === selectedWorkerId) ?? null;
   const selectedWorkerIds = Object.keys(selectedWorkersById);

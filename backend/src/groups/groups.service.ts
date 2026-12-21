@@ -16,7 +16,7 @@ export class GroupsService {
   async suggestName(leaderId: string) {
     const leader = await this.requireLabourLeader(leaderId);
     const baseName = this.groupNameFromProfile(leader.firstName, leader.labourArea || leader.homeAddress);
-    return { name: await this.uniqueName(baseName, leaderId) };
+    return { name: await this.nextSuggestedName(baseName, leaderId) };
   }
 
   async findForLeader(leaderId: string) {
@@ -84,6 +84,18 @@ export class GroupsService {
     );
     if (!usedNames.has(baseName.toLocaleLowerCase())) return baseName;
 
+    let suffix = 1;
+    while (usedNames.has(`${baseName}-${suffix}`.toLocaleLowerCase())) suffix += 1;
+    return `${baseName}-${suffix}`;
+  }
+
+  private async nextSuggestedName(baseName: string, leaderId: string): Promise<string> {
+    const groups = await this.groups.find({ select: { leaderId: true, name: true } });
+    const usedNames = new Set(
+      groups
+        .filter((group) => group.leaderId !== leaderId)
+        .map((group) => group.name.trim().toLocaleLowerCase()),
+    );
     let suffix = 1;
     while (usedNames.has(`${baseName}-${suffix}`.toLocaleLowerCase())) suffix += 1;
     return `${baseName}-${suffix}`;
