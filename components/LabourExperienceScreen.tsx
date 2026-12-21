@@ -29,6 +29,7 @@ type Props = {
   onOpenHelpSupport: () => void;
   onOpenReportSupport: () => void;
   onOpenAccountSettings: () => void;
+  onSwitchRole?: () => void;
   onSignOut: () => Promise<void>;
 };
 
@@ -94,7 +95,7 @@ function isProfileComplete(profile: UserProfile): boolean {
   );
 }
 
-export default function LabourExperienceScreen({ userId, profile, initialScreen, onBack, onProfileChange, onOpenRequests, onOpenBookings, onOpenGroup, onOpenReviews, onOpenHelpSupport, onOpenReportSupport, onOpenAccountSettings, onSignOut }: Props) {
+export default function LabourExperienceScreen({ userId, profile, initialScreen, onBack, onProfileChange, onOpenRequests, onOpenBookings, onOpenGroup, onOpenReviews, onOpenHelpSupport, onOpenReportSupport, onOpenAccountSettings, onSwitchRole, onSignOut }: Props) {
   const firstScreen = profile.onboardingComplete && isProfileComplete(profile) ? initialScreen ?? 'home' : 'setup';
   const [screen, setScreen] = useState<Screen | 'setup'>(firstScreen);
   const screenHistory = useRef<Array<Screen | 'setup'>>([]);
@@ -979,6 +980,12 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
           <View style={styles.languageCopy}><Text style={styles.languageLabel}>My reviews</Text><Text style={styles.languageValue}>See what farmers say about you</Text></View>
           <Icon name="chevron-forward" size={19} color={colors.muted} />
         </Pressable>
+
+        {!!onSwitchRole && <Pressable style={styles.languageRow} onPress={onSwitchRole} accessibilityRole="button" accessibilityLabel={profile.roles.length > 1 ? 'Switch profile' : 'Add another profile'}>
+          <View style={styles.languageIcon}><Icon name="swap-horizontal-outline" size={20} color={colors.primary} /></View>
+          <View style={styles.languageCopy}><Text style={styles.languageLabel}>{profile.roles.length > 1 ? 'Switch profile' : 'Add another profile'}</Text><Text style={styles.languageValue}>{profile.roles.length > 1 ? 'Choose farmer or farm worker' : 'Add a farmer or farm worker profile'}</Text></View>
+          <Icon name="chevron-forward" size={19} color={colors.muted} />
+        </Pressable>}
 
         <Pressable style={styles.languageRow} onPress={onOpenHelpSupport} accessibilityRole="button" accessibilityLabel="Open help and support">
           <View style={styles.languageIcon}><Icon name="help-circle-outline" size={20} color={colors.primary} /></View>

@@ -33,6 +33,7 @@ import FullScreenLoader from './components/FullScreenLoader';
 import HelpSupportScreen from './components/HelpSupportScreen';
 import ReportBlockScreen from './components/ReportBlockScreen';
 import AccountSettingsScreen from './components/AccountSettingsScreen';
+import RoleChooserScreen, { type ActiveRole } from './components/RoleChooserScreen';
 import type { ReportTarget } from './components/supportTypes';
 import BrandLogo from './components/BrandLogo';
 import Text from './components/AppText';
@@ -127,6 +128,7 @@ export default function App() {
   const [userId, setUserId] = useState<string | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [activeRole, setActiveRole] = useState<ActiveRole | null>(null);
   const [returningToWorkSelection, setReturningToWorkSelection] = useState(false);
   const [profileLoading, setProfileLoading] = useState(true);
   const [profileError, setProfileError] = useState('');
@@ -153,10 +155,25 @@ export default function App() {
   const isWide = width >= 800;
   const isNewWorkerSearch = networkTab === 'find' && !profileOpen;
   const isBookingsScreen = networkTab === 'bookings' && !profileOpen;
-  const isFarmer = Boolean(profile?.roles.includes('farmer'));
+  const profileRolesKey = profile?.roles.join('|') ?? '';
+  const hasMultipleRoles = Boolean(profile?.roles.includes('farmer') && profile.roles.includes('labour'));
+  const selectedRole: ActiveRole | null = activeRole ?? (profile?.roles.length === 1 ? profile.roles[0] : null);
+  const isFarmer = selectedRole === 'farmer';
   const isFullScreenFlow = Boolean(ratingTarget) || accountSettingsOpen || isNewWorkerSearch || isBookingsScreen
     || supportScreen !== null
     || ((networkTab === 'alerts' || networkTab === 'workers' || networkTab === 'reviews') && !profileOpen);
+
+  useEffect(() => {
+    if (!userId || !profile) {
+      if (!userId) setActiveRole(null);
+      return;
+    }
+    if (profile.roles.length === 1) {
+      setActiveRole(profile.roles[0]);
+      return;
+    }
+    if (!activeRole || !profile.roles.includes(activeRole)) setActiveRole(null);
+  }, [userId, profile?.id, profileRolesKey]);
 
   useEffect(() => {
     if (!profile?.tractorOnline || !profile.tractorServiceMode) return;
@@ -283,6 +300,47 @@ export default function App() {
     setProfileOpen(true);
   }
 
+  function openRoleChooser() {
+    if (!hasMultipleRoles) {
+      setReturningToWorkSelection(true);
+      return;
+    }
+    setReturningToWorkSelection(false);
+    setActiveRole(null);
+    setProfileOpen(false);
+    setSupportScreen(null);
+    setAccountSettingsOpen(false);
+    setTractorFlowOpen(false);
+    setTractorFlowSelection(null);
+    setLabourRequestsOpen(false);
+    setLabourBookingsOpen(false);
+    setTractorBookingsOpen(false);
+    setLabourGroupOpen(false);
+    setLabourReviewsOpen(false);
+    setLabourHomeScreen('home');
+    setTractorDriverInitialScreen('home');
+    resetNetworkTab('find');
+  }
+
+  function chooseActiveRole(role: ActiveRole) {
+    if (!profile?.roles.includes(role)) return;
+    setActiveRole(role);
+    setReturningToWorkSelection(false);
+    setProfileOpen(false);
+    setSupportScreen(null);
+    setAccountSettingsOpen(false);
+    setTractorFlowOpen(false);
+    setTractorFlowSelection(null);
+    setLabourRequestsOpen(false);
+    setLabourBookingsOpen(false);
+    setTractorBookingsOpen(false);
+    setLabourGroupOpen(false);
+    setLabourReviewsOpen(false);
+    setLabourHomeScreen('home');
+    setTractorDriverInitialScreen('home');
+    resetNetworkTab('find');
+  }
+
   function openReport(target: ReportTarget) {
     setReportTarget(target);
     setSupportScreen('report');
@@ -337,10 +395,18 @@ export default function App() {
       return;
     }
     setPendingPushData(null);
+    // A multi-role account must not jump into the other role because a push
+    // notification arrived before the user chose which profile to use.
+    if (hasMultipleRoles && !selectedRole) {
+      setPendingPushData(rawData);
+      return;
+    }
+    if (selectedRole === 'labour' && recipientRole === 'farmer') return;
+    if (selectedRole === 'farmer' && recipientRole === 'worker') return;
     // The explicit audience matters for multi-role accounts. Without it, a
     // farmer who also offers tractor work could receive a farmer update and
     // have it incorrectly routed to the worker inbox.
-    if (profile.roles.includes('labour') && recipientRole !== 'farmer') {
+    if (selectedRole === 'labour' && recipientRole !== 'farmer') {
       if (type === 'request_created' && profile.tractorServiceMode) {
         setLabourRequestsOpen(false);
         setTractorBookingsOpen(false);
@@ -382,7 +448,7 @@ export default function App() {
       setProfileOpen(false);
       resetNetworkTab('alerts');
     }
-  }, [profile, userId]);
+  }, [hasMultipleRoles, profile, selectedRole, userId]);
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
@@ -707,6 +773,7 @@ export default function App() {
     await AsyncStorage.removeItem(SESSION_STORAGE_KEY);
     clearApiAuthToken();
     setUserId(null);
+    setActiveRole(null);
     setReturningToWorkSelection(false);
     setUserPhone(null);
     setPhone('');
@@ -782,10 +849,37 @@ export default function App() {
         key={`onboarding-${userId}`}
         userId={userId}
         profile={profile}
-        onProfileChange={(nextProfile) => { setProfile(nextProfile); setReturningToWorkSelection(false); }}
+        onProfileChange={(nextProfile) => {
+          setProfile(nextProfile);
+          setReturningToWorkSelection(false);
+          setProfileOpen(false);
+          setSupportScreen(null);
+          setAccountSettingsOpen(false);
+          setTractorFlowOpen(false);
+          setTractorFlowSelection(null);
+          setLabourRequestsOpen(false);
+          setLabourBookingsOpen(false);
+          setTractorBookingsOpen(false);
+          setLabourGroupOpen(false);
+          setLabourReviewsOpen(false);
+          setLabourHomeScreen('home');
+          setTractorDriverInitialScreen('home');
+          // Tractor onboarding belongs to the worker-side experience. When
+          // an existing farmer adds it, do not keep the old farmer tab (often
+          // Updates) selected after the save completes.
+          setActiveRole(nextProfile.tractorServiceMode
+            ? 'labour'
+            : nextProfile.roles.length === 1 ? nextProfile.roles[0] : null);
+          resetNetworkTab('find');
+        }}
         initialStep={returningToWorkSelection ? 'role' : undefined}
         onBack={() => { void signOut(); }}
-      /> : accountSettingsOpen && userId ? <AccountSettingsScreen userId={userId} onBack={() => setAccountSettingsOpen(false)} onDeleted={signOut}             /> : profile?.roles.includes('labour') && profile.tractorServiceMode ? supportScreen === 'help' && userId ? <HelpSupportScreen userId={userId} onBack={closeSupport} /> : supportScreen === 'report' && userId ? <ReportBlockScreen reporterId={userId} target={reportTarget} onBack={closeSupport} /> : tractorBookingsOpen && userId ? <LabourRequestsScreen
+      /> : profile && profile.onboardingComplete && hasMultipleRoles && !activeRole && userId ? <RoleChooserScreen
+        key={`role-chooser-${userId}`}
+        roles={profile.roles.filter((role): role is ActiveRole => role === 'farmer' || role === 'labour')}
+        onChoose={chooseActiveRole}
+        onSignOut={() => { void signOut(); }}
+      /> : accountSettingsOpen && userId ? <AccountSettingsScreen userId={userId} onBack={() => setAccountSettingsOpen(false)} onDeleted={signOut}             /> : selectedRole === 'labour' && profile?.tractorServiceMode ? supportScreen === 'help' && userId ? <HelpSupportScreen userId={userId} onBack={closeSupport} /> : supportScreen === 'report' && userId ? <ReportBlockScreen reporterId={userId} target={reportTarget} onBack={closeSupport} /> : tractorBookingsOpen && userId ? <LabourRequestsScreen
         key={`tractor-bookings-${userId}`}
         workerId={userId}
         initialRequestId={tractorBookingFocusId ?? undefined}
@@ -815,12 +909,13 @@ export default function App() {
         onOpenBookings={openTractorBookings}
         onOpenRequests={openTractorRequests}
         onOpenHelpSupport={() => setSupportScreen('help')}
+        onSwitchRole={openRoleChooser}
         onSignOut={() => { void signOut(); }}
-      /> : profile?.roles.includes('labour') && userId ? supportScreen === 'help' ? <HelpSupportScreen userId={userId} onBack={closeSupport} /> : supportScreen === 'report' ? <ReportBlockScreen reporterId={userId} target={reportTarget} onBack={closeSupport} /> : labourGroupOpen ? <MakeGroupScreen
+      /> : selectedRole === 'labour' && userId ? supportScreen === 'help' ? <HelpSupportScreen userId={userId} onBack={closeSupport} /> : supportScreen === 'report' ? <ReportBlockScreen reporterId={userId} target={reportTarget} onBack={closeSupport} /> : labourGroupOpen ? <MakeGroupScreen
         key={`group-${userId}`}
         leaderId={userId}
-        leaderName={`${profile.firstName} ${profile.lastName}`.trim()}
-        leaderArea={profile.labourArea || profile.homeAddress}
+        leaderName={`${profile!.firstName} ${profile!.lastName}`.trim()}
+        leaderArea={profile!.labourArea || profile!.homeAddress}
         onBack={() => setLabourGroupOpen(false)}
       /> : labourReviewsOpen ? <ReviewsScreen
         userId={userId}
@@ -848,9 +943,9 @@ export default function App() {
       /> : <LabourExperienceScreen
         key={`${userId}-${labourHomeScreen}`}
         userId={userId}
-        profile={profile}
+        profile={profile!}
         initialScreen={labourHomeScreen}
-        onBack={() => setReturningToWorkSelection(true)}
+        onBack={openRoleChooser}
         onProfileChange={setProfile}
         onOpenRequests={openLabourRequests}
         onOpenBookings={openLabourBookings}
@@ -859,6 +954,7 @@ export default function App() {
         onOpenHelpSupport={() => setSupportScreen('help')}
         onOpenReportSupport={() => openReport({ userId: null, name: 'Farmhands support', role: 'labour' })}
         onOpenAccountSettings={() => setAccountSettingsOpen(true)}
+        onSwitchRole={openRoleChooser}
         onSignOut={signOut}
       /> : <View style={[styles.shell, isWide && styles.shellWide]}>
         {!isFullScreenFlow && !profileOpen && <View style={styles.header}>
@@ -923,6 +1019,7 @@ export default function App() {
           onOpenHelpSupport={() => setSupportScreen('help')}
           onOpenReportSupport={() => openReport({ userId: null, name: 'Farmhands support', role: 'farmer' })}
           onOpenAccountSettings={() => setAccountSettingsOpen(true)}
+          onSwitchRole={openRoleChooser}
         /> : supportScreen === null && !accountSettingsOpen ? <>
           {networkTab === 'find' && <FindWorkersScreen
             farmerId={userId ?? ''}

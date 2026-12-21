@@ -173,8 +173,15 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
     setLoading(true);
     setError('');
     try {
+      const selectedAccountRole = role === 'tractor' ? 'labour' : role;
+      // Returning users may add the other Farmhands experience. Never replace
+      // their existing role when they are completing this role-selection flow.
+      const roles = Array.from(new Set([
+        ...profile.roles.filter((item) => item === 'farmer' || item === 'labour'),
+        selectedAccountRole,
+      ]));
       const input: Partial<ProfileDetails> = {
-        roles: [role === 'tractor' ? 'labour' : role],
+        roles,
         preferredLanguage: language,
         ...(role === 'farmer' ? {
           firstName: firstName.trim(),

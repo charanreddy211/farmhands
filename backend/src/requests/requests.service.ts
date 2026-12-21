@@ -177,6 +177,9 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
     }
     const dates = requestDateKeys(input.startDate, input.endDate);
     if (input.workerIds.length) {
+      if (input.workerIds.includes(input.farmerId)) {
+        throw new BadRequestException('You cannot send a work request to your own profile.');
+      }
       const selectedWorkers = await this.users.createQueryBuilder('user')
         .where('user.id IN (:...workerIds)', { workerIds: input.workerIds })
         .andWhere(':role = ANY(user.roles)', { role: 'labour' })

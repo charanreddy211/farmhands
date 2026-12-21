@@ -16,7 +16,7 @@ type Props = {
   onBack: () => void;
 };
 
-function defaultGroupName(leaderName: string, leaderArea?: string): string {
+function defaultGroupName(leaderName: string, leaderArea: string | undefined, leaderId: string): string {
   const locality = leaderArea
     ?.split(',')
     .map((part) => part.trim())
@@ -27,11 +27,16 @@ function defaultGroupName(leaderName: string, leaderArea?: string): string {
     .toLocaleLowerCase()
     .replace(/[^\p{Letter}\p{Number}]+/gu, '-')
     .replace(/^-+|-+$/g, '');
-  return `${slug || 'my'}-group`;
+  // Keep the first render useful even when the API is waking up. The server
+  // replaces this with the next guaranteed-free number when it responds.
+  let seed = 0;
+  for (const character of leaderId) seed = (seed * 31 + character.charCodeAt(0)) >>> 0;
+  const localNumber = (seed % 9) + 1;
+  return `${slug || 'my'}-group-${localNumber}`;
 }
 
 export default function MakeGroupScreen({ leaderId, leaderName, leaderArea, onBack }: Props) {
-  const suggestedGroupName = defaultGroupName(leaderName, leaderArea);
+  const suggestedGroupName = defaultGroupName(leaderName, leaderArea, leaderId);
   const [name, setName] = useState(suggestedGroupName);
   const [members, setMembers] = useState<string[]>([]);
   const [availableMembers, setAvailableMembers] = useState<boolean[]>([]);

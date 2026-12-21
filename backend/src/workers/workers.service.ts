@@ -778,6 +778,9 @@ export class WorkersService {
       : new Set<string>();
     const workers = await this.users.createQueryBuilder('user')
       .where(':role = ANY(user.roles)', { role: 'labour' })
+      // A dual-role account may be available as labour, but it must never be
+      // offered to itself when the same account is searching as a farmer.
+      .andWhere(farmerId ? 'user.id <> :farmerId' : '1=1', { farmerId })
       // A driver name is required during tractor onboarding. Keep legacy or
       // incomplete profiles out of discovery until their owner adds a name.
       .andWhere("user.firstName <> ''")
