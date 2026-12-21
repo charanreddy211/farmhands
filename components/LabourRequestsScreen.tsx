@@ -545,6 +545,17 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
           {!!review.comment && <Text style={styles.farmerReviewComment}>{review.comment}</Text>}
         </View>)}
       </View>}
+      {detail.responseStatus === 'accepted' && bookingDetails && bookingDetails.booking.status !== 'cancelled' && <BookingChat
+        requestId={bookingDetails.booking.requestId}
+        workerId={bookingDetails.booking.workerId}
+        userId={workerId}
+        otherName={bookingDetails.farmer.name}
+        phone={bookingDetails.farmer.phone}
+        onCall={() => { if (selectedRequest) void callFarmer(selectedRequest); }}
+        quickMessages={detail.request.serviceType === 'tractor'
+          ? ['I am on the way.', 'Please confirm the farm entrance.', 'I have arrived at the farm.']
+          : ['I am on the way.', 'Please share the exact farm location.', 'I will call when I arrive.']}
+      />}
       {detail.responseStatus === 'pending' && detail.request.status === 'open' && <View style={styles.detailActions}>
         <PrimaryButton label="Accept" onPress={() => beginAccept(detail)} disabled={responding} />
         <SecondaryButton label="Decline" onPress={() => { setDeclineReason(null); setDeclineOpen(true); }} disabled={responding} />
@@ -573,12 +584,6 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
           {!!bookingDetails?.farmer.farmMapLink && <SecondaryButton label="Open in Maps" onPress={() => { void openFarmMap(); }} disabled={false} />}
           <SecondaryButton label="Cancel job" onPress={() => { setCancelReason(null); setCancelOpen(true); }} disabled={responding} />
         </View>}
-      {detail.responseStatus === 'accepted' && bookingDetails && bookingDetails.booking.status !== 'cancelled' && <BookingChat
-        requestId={bookingDetails.booking.requestId}
-        workerId={bookingDetails.booking.workerId}
-        userId={workerId}
-        otherName={bookingDetails.farmer.name}
-      />}
       {detail.responseStatus === 'accepted' && detail.bookingStatus === 'completed' && bookingFarmerReview?.canRate
         && !bookingFarmerReview.review && <View style={styles.detailActions}>
           <PrimaryButton label="Rate farmer" onPress={() => setRatingFarmer(true)} disabled={detailsLoading} />
