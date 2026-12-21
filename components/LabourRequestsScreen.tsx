@@ -5,6 +5,7 @@ import Text from './AppText';
 import { Ionicons } from '@expo/vector-icons';
 import {
   BookingCancellationReason,
+  createIdempotencyKey,
   fetchWorkerRequests,
   fetchBookingDetails,
   BookingDetails,
@@ -28,6 +29,7 @@ import { updateTractorLocation } from '../api/profile';
 import BookingChat from './BookingChat';
 import type { ReportTarget } from './supportTypes';
 import { MotionPressable, PrimaryButton as SharedPrimaryButton, SecondaryButton as SharedSecondaryButton, StatusBadge } from './ui';
+import { RequestErrorState, RequestLoadingState } from './RequestState';
 
 const Pressable = MotionPressable;
 
@@ -164,6 +166,20 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
   const [clock, setClock] = useState(Date.now());
   const refreshingRequests = useRef(false);
   const focusedRequestHandled = useRef<string | null>(null);
+  const mutationKeys = useRef(new Map<string, string>());
+
+  function mutationKey(scope: string, id: string): string {
+    const mapKey = `${scope}:${id}`;
+    const existing = mutationKeys.current.get(mapKey);
+    if (existing) return existing;
+    const key = createIdempotencyKey(scope);
+    mutationKeys.current.set(mapKey, key);
+    return key;
+  }
+
+  function clearMutationKey(scope: string, id: string) {
+    mutationKeys.current.delete(`${scope}:${id}`);
+  }
 
   async function loadRequests(showSpinner = true) {
     if (refreshingRequests.current) return;
@@ -350,7 +366,9 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
     setResponding(true);
     setError('');
     try {
-      await cancelBooking(selectedRequest.request.id, workerId, workerId, cancelReason);
+      const key = mutationKey('booking-cancel', selectedRequest.request.id);
+      await cancelBooking(selectedRequest.request.id, workerId, workerId, cancelReason, key);
+      clearMutationKey('booking-cancel', selectedRequest.request.id);
       setCancelOpen(false);
       setCancelReason(null);
       setSelectedRequest(null);
@@ -398,7 +416,9 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
     setResponding(true);
     setError('');
     try {
-      await updateTractorBookingProgress(selectedRequest.request.id, workerId, workerId, progress);
+      const key = mutationKey('booking-progress', `${selectedRequest.request.id}:${progress}`);
+      await updateTractorBookingProgress(selectedRequest.request.id, workerId, workerId, progress, key);
+      clearMutationKey('booking-progress', `${selectedRequest.request.id}:${progress}`);
       const details = await fetchBookingDetails(selectedRequest.request.id, workerId, workerId);
       setBookingDetails(details);
       setSelectedRequest((current) => current ? { ...current, bookingStatus: details.booking.status, tractorProgress: details.booking.tractorProgress } : current);
@@ -424,12 +444,15 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
     setResponding(true);
     setError('');
     try {
+      const key = mutationKey('request-respond', `${selectedRequest.request.id}:${status}:${declineReason ?? ''}`);
       await respondToRequest(
         selectedRequest.request.id,
         workerId,
         status,
         status === 'declined' ? declineReason ?? undefined : undefined,
+        key,
       );
+      clearMutationKey('request-respond', `${selectedRequest.request.id}:${status}:${declineReason ?? ''}`);
       setSelectedRequest(null);
       setAcceptOpen(false);
       setDeclineOpen(false);
@@ -613,8 +636,8 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
         </Pressable>)}
       </View>}
       <ScrollView contentContainerStyle={styles.listContent} showsVerticalScrollIndicator={false}>
-        {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
-        {loading ? <View style={styles.loadingState}><ActivityIndicator color={colors.primary} /><Text style={styles.emptyText}>Loading requests…</Text></View>
+        {!!error && <RequestErrorState message={error} onRetry={() => { void loadRequests(); }} compact />}
+        {loading ? <RequestLoadingState label="Loading requests…" />
           : activeRequests.length === 0 ? <View style={styles.emptyCard}>
             <Icon name={bucket === 'new' ? 'mail-open-outline' : bucket === 'accepted' ? 'checkmark-circle-outline' : 'time-outline'} size={34} color={colors.primary} />
             <Text style={styles.emptyTitle}>{bookingsMode ? bucket === 'accepted' ? 'No upcoming bookings' : 'No past bookings' : bucket === 'new' ? 'No new requests' : bucket === 'accepted' ? 'No accepted requests' : 'No past requests'}</Text>

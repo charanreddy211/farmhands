@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import AppTextInput from './AppTextInput';
 import Text from './AppText';
 import type { FarmLocation } from '../api/profile';
-import { createRequest, fetchRequestOptions } from '../api/requests';
+import { createIdempotencyKey, createRequest, fetchRequestOptions } from '../api/requests';
 import type { LabourRequest } from '../api/requests';
 import type { WorkerProfile } from '../api/workers';
 import { colors, radii, shadows, spacing } from '../theme';
@@ -110,6 +110,7 @@ export default function WorkRequestForm({
   const [error, setError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [createdRequest, setCreatedRequest] = useState<LabourRequest | null>(null);
+  const submitIdempotencyKey = useRef<string | null>(null);
   const [workOptions, setWorkOptions] = useState(FALLBACK_WORK_TYPES);
   const [cropOptions, setCropOptions] = useState(FALLBACK_CROPS);
   const [showAllCrops, setShowAllCrops] = useState(false);
@@ -207,6 +208,8 @@ export default function WorkRequestForm({
     const farmArea = area.trim();
     setSubmitting(true);
     try {
+      const idempotencyKey = submitIdempotencyKey.current
+        ?? (submitIdempotencyKey.current = createIdempotencyKey('request-create'));
       const request = await createRequest({
         title: `${selectedCrop} ${work}`,
         workType: work,
@@ -219,8 +222,9 @@ export default function WorkRequestForm({
         payPerDay,
         farmerId,
         workerIds: selectedWorkers.map((worker) => worker.id),
-      });
+      }, idempotencyKey);
       setCreatedRequest(request);
+      submitIdempotencyKey.current = null;
       await onRequestCreated();
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : 'Could not send the request. Please try again.');

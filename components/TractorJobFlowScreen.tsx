@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { BackHandler, Platform, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Text from './AppText';
 import {
   cancelRequest,
+  createIdempotencyKey,
   createRequest,
   fetchBookings,
   type BookingListItem,
@@ -96,6 +97,8 @@ export default function TractorJobFlowScreen({
   const [tractorMode, setTractorMode] = useState<TractorMode>(initialTractorMode);
   const [result, setResult] = useState<WorkerSearchResponse | null>(null);
   const [loading, setLoading] = useState(false);
+  const submitIdempotencyKey = useRef<string | null>(null);
+  const cancelIdempotencyKey = useRef<string | null>(null);
   const [error, setError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string | undefined>>({});
   const [selectedDriverId, setSelectedDriverId] = useState<string | null>(initialWorkerId);
@@ -178,6 +181,8 @@ export default function TractorJobFlowScreen({
     setLoading(true);
     setError('');
     try {
+      const idempotencyKey = submitIdempotencyKey.current
+        ?? (submitIdempotencyKey.current = createIdempotencyKey('request-create'));
       const next = await fetchWorkers({
         from: requestDate,
         to: requestDate,
@@ -227,6 +232,8 @@ export default function TractorJobFlowScreen({
     setLoading(true);
     setError('');
     try {
+      const idempotencyKey = submitIdempotencyKey.current
+        ?? (submitIdempotencyKey.current = createIdempotencyKey('request-create'));
       const requestStartAt = startAt;
       const requestEndAt = new Date(requestStartAt.getTime() + durationHours * 60 * 60 * 1000);
       const requestStartDate = dateKey(requestStartAt);
@@ -247,8 +254,9 @@ export default function TractorJobFlowScreen({
         durationHours,
         farmerId,
         workerIds: reviewWorkerIds,
-      });
+      }, idempotencyKey);
       setSentRequest(request);
+      submitIdempotencyKey.current = null;
       setSentBooking(null);
       setSentStatus('waiting');
       setStep('sent');
@@ -264,9 +272,12 @@ export default function TractorJobFlowScreen({
     setRequestCancelling(true);
     setError('');
     try {
-      await cancelRequest(sentRequest.id, farmerId, 'plans_changed');
+      const idempotencyKey = cancelIdempotencyKey.current
+        ?? (cancelIdempotencyKey.current = createIdempotencyKey('request-cancel'));
+      await cancelRequest(sentRequest.id, farmerId, 'plans_changed', idempotencyKey);
       setSentStatus('cancelled');
       setSentBooking(null);
+      cancelIdempotencyKey.current = null;
     } catch (cancelError) {
       setError(cancelError instanceof Error ? cancelError.message : 'Could not cancel this request. Please try again.');
     } finally {

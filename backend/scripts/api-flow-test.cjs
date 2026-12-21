@@ -43,8 +43,8 @@ function pass(label) {
   console.log(`PASS ${label}`);
 }
 
-async function call(route, { method = 'GET', body, expected, actorId } = {}) {
-  const headers = {};
+async function call(route, { method = 'GET', body, expected, actorId, headers: suppliedHeaders } = {}) {
+  const headers = { ...(suppliedHeaders || {}) };
   if (!route.startsWith('/auth/')) {
     const requestText = `${route} ${JSON.stringify(body ?? '')}`;
     const matchedUserId = actorId || userIds.find((userId) => requestText.includes(userId));
@@ -76,7 +76,7 @@ async function call(route, { method = 'GET', body, expected, actorId } = {}) {
     allowed.includes(response.status),
     `${method} ${route}: expected HTTP ${allowed.join(' or ')}, got ${response.status}: ${typeof data === 'string' ? data : JSON.stringify(data)}`,
   );
-  return { status: response.status, data };
+  return { status: response.status, data, requestId: response.headers.get('x-request-id') };
 }
 
 function trackUpload(result, folder) {
@@ -177,6 +177,21 @@ async function cleanup() {
 }
 
 async function run() {
+  const live = await call('/health/live', { expected: 200 });
+  assert.equal(live.data.status, 'ok');
+  assert.equal(live.data.service, 'farmhands-api');
+  pass('liveness health check');
+  assert.match(live.requestId || '', /^[a-zA-Z0-9._:-]{8,100}$/);
+  pass('request correlation ID is returned');
+  const ready = await call('/health/ready', { expected: 200 });
+  assert.equal(ready.data.database, 'ok');
+  pass('database readiness health check');
+  const missingRoute = await call('/route-that-does-not-exist', { expected: 404 });
+  assert.equal(missingRoute.data.statusCode, 404);
+  assert.equal(missingRoute.data.requestId, missingRoute.requestId);
+  assert.equal(typeof missingRoute.data.timestamp, 'string');
+  pass('standard API error envelope includes request ID');
+
   const farmerId = await login(farmerPhone, 'farmer');
   const workerId = await login(workerPhone, 'labour');
   const outsiderId = await login(testPhone(3), 'outsider');
@@ -502,6 +517,40 @@ async function run() {
   }
 
   const acceptedRequest = await createRequest('accepted booking', farmDate(6));
+  const idempotentCreateBody = {
+    title: 'API Test idempotent create',
+    workType: 'Harvesting',
+    crop: 'Maize',
+    farmLocationId: `test-farm-${runId}`,
+    area: 'Akloor',
+    startDate: farmDate(4),
+    endDate: farmDate(4),
+    peopleNeeded: 1,
+    payPerDay: 600,
+    farmerId,
+    workerIds: [workerId],
+  };
+  const createKey = `api-test-create-${runId}`;
+  const firstIdempotentCreate = await call('/requests', {
+    method: 'POST',
+    body: idempotentCreateBody,
+    headers: { 'Idempotency-Key': createKey },
+  });
+  const replayedIdempotentCreate = await call('/requests', {
+    method: 'POST',
+    body: idempotentCreateBody,
+    headers: { 'Idempotency-Key': createKey },
+  });
+  assert.equal(replayedIdempotentCreate.data.id, firstIdempotentCreate.data.id);
+  requestIds.push(firstIdempotentCreate.data.id);
+  const changedPayloadReplay = await call('/requests', {
+    method: 'POST',
+    body: { ...idempotentCreateBody, title: 'API Test changed payload' },
+    headers: { 'Idempotency-Key': createKey },
+    expected: 409,
+  });
+  assert.match(changedPayloadReplay.data.message, /different request/i);
+  pass('idempotent request create replay and changed-payload conflict');
   const sameDateSearch = await call(`/workers?from=${farmDate(6)}&to=${farmDate(6)}&farmerId=${farmerId}`);
   assert.ok(!sameDateSearch.data.workers.some((item) => item.id === workerId),
     'A worker should be hidden on dates covered by a request sent by this farmer.');
@@ -530,6 +579,26 @@ async function run() {
     body: { workerId, status: 'accepted' },
     expected: 400,
   });
+  const responseKey = `api-test-response-${runId}`;
+  const idempotentResponseBody = { workerId, status: 'accepted' };
+  const firstIdempotentResponse = await call(`/requests/${firstIdempotentCreate.data.id}/respond`, {
+    method: 'POST',
+    body: idempotentResponseBody,
+    headers: { 'Idempotency-Key': responseKey },
+  });
+  const replayedIdempotentResponse = await call(`/requests/${firstIdempotentCreate.data.id}/respond`, {
+    method: 'POST',
+    body: idempotentResponseBody,
+    headers: { 'Idempotency-Key': responseKey },
+  });
+  assert.deepEqual(replayedIdempotentResponse.data, firstIdempotentResponse.data);
+  await call(`/requests/${firstIdempotentCreate.data.id}/respond`, {
+    method: 'POST',
+    body: { workerId, status: 'declined', declineReason: 'too_far' },
+    headers: { 'Idempotency-Key': responseKey },
+    expected: 409,
+  });
+  pass('idempotent accept replay and same-key payload conflict');
   const workerAccepted = await call(`/requests/worker/${workerId}?bucket=accepted`);
   assert.ok(workerAccepted.data.some((item) => item.request.id === acceptedRequest.id && item.bookingStatus === 'confirmed'));
   const workerPastAfterAccept = await call(`/requests/worker/${workerId}?bucket=past`);
@@ -794,6 +863,47 @@ async function run() {
   const completedTractor = await call(`/requests/bookings/${tractorRequest.data.id}/${tractorDriverId}?userId=${farmerId}`);
   assert.equal(completedTractor.data.booking.status, 'completed');
   assert.equal(completedTractor.data.booking.tractorProgress, 'done');
+
+  const concurrentTractorStartAt = new Date(`${farmDate(2)}T08:00:00+05:30`);
+  const concurrentTractorRequest = await call('/requests', {
+    method: 'POST',
+    body: {
+      serviceType: 'tractor',
+      tractorServiceMode: 'tractor_driver',
+      title: 'API Test concurrent tractor acceptance',
+      workType: 'Ploughing',
+      crop: 'Paddy',
+      farmLocationId: `test-farm-${runId}`,
+      area: 'Akloor',
+      startDate: farmDateFrom(concurrentTractorStartAt),
+      endDate: farmDateFrom(concurrentTractorStartAt),
+      startAt: concurrentTractorStartAt.toISOString(),
+      durationHours: 1,
+      peopleNeeded: 1,
+      payPerDay: 1200,
+      farmerId,
+      workerIds: [tractorDriverId, backupTractorDriverId],
+    },
+  });
+  requestIds.push(concurrentTractorRequest.data.id);
+  const concurrentResponses = await Promise.all([
+    call(`/requests/${concurrentTractorRequest.data.id}/respond`, {
+      method: 'POST',
+      body: { workerId: tractorDriverId, status: 'accepted' },
+      headers: { 'Idempotency-Key': `api-test-concurrent-a-${runId}` },
+      expected: [201, 400],
+    }),
+    call(`/requests/${concurrentTractorRequest.data.id}/respond`, {
+      method: 'POST',
+      body: { workerId: backupTractorDriverId, status: 'accepted' },
+      headers: { 'Idempotency-Key': `api-test-concurrent-b-${runId}` },
+      expected: [201, 400],
+    }),
+  ]);
+  assert.equal(concurrentResponses.filter((response) => response.status === 201).length, 1);
+  const concurrentBookings = await call(`/requests/bookings/${farmerId}?role=farmer&bucket=upcoming`);
+  assert.equal(concurrentBookings.data.filter((item) => item.request.id === concurrentTractorRequest.data.id).length, 1);
+  pass('concurrent tractor acceptance creates one booking');
 
   const declinedTractorRequest = await call('/requests', {
     method: 'POST',

@@ -5,14 +5,24 @@ import { CreateFarmerReviewDto } from './dto/create-farmer-review.dto';
 import { SaveWorkerDto } from './dto/save-worker.dto';
 import { WorkersService } from './workers.service';
 import { AuthenticatedRequest } from '../auth/auth.guard';
+import { getIdempotencyKey, IdempotencyService } from '../requests/idempotency.service';
 
 @Controller('workers')
 export class WorkersController {
-  constructor(private readonly workersService: WorkersService) {}
+  constructor(
+    private readonly workersService: WorkersService,
+    private readonly idempotency: IdempotencyService,
+  ) {}
 
   @Post('alerts')
   saveAlert(@Body() input: CreateWorkerSearchAlertDto, @Req() request: AuthenticatedRequest) {
-    return this.workersService.saveAlert({ ...input, farmerId: request.user.id });
+    return this.idempotency.execute({
+      userId: request.user.id,
+      scope: 'worker-search-alert.create',
+      key: getIdempotencyKey(request),
+      payload: input,
+      action: () => this.workersService.saveAlert({ ...input, farmerId: request.user.id }),
+    });
   }
 
   @Get(':farmerId/alerts')
@@ -22,7 +32,13 @@ export class WorkersController {
 
   @Post('reviews')
   submitReview(@Body() input: CreateWorkerReviewDto, @Req() request: AuthenticatedRequest) {
-    return this.workersService.submitReview({ ...input, farmerId: request.user.id });
+    return this.idempotency.execute({
+      userId: request.user.id,
+      scope: 'worker-review.create',
+      key: getIdempotencyKey(request),
+      payload: input,
+      action: () => this.workersService.submitReview({ ...input, farmerId: request.user.id }),
+    });
   }
 
   @Get('reviews/:requestId/:workerId')
@@ -47,7 +63,13 @@ export class WorkersController {
 
   @Post('farmer-reviews')
   submitFarmerReview(@Body() input: CreateFarmerReviewDto, @Req() request: AuthenticatedRequest) {
-    return this.workersService.submitFarmerReview({ ...input, workerId: request.user.id });
+    return this.idempotency.execute({
+      userId: request.user.id,
+      scope: 'farmer-review.create',
+      key: getIdempotencyKey(request),
+      payload: input,
+      action: () => this.workersService.submitFarmerReview({ ...input, workerId: request.user.id }),
+    });
   }
 
   @Get('farmer-reviews/booking/:requestId/:workerId')
@@ -84,7 +106,13 @@ export class WorkersController {
     @Body() input: SaveWorkerDto,
     @Req() request: AuthenticatedRequest,
   ) {
-    return this.workersService.saveWorker(request.user.id, workerId, input);
+    return this.idempotency.execute({
+      userId: request.user.id,
+      scope: 'saved-worker.save',
+      key: getIdempotencyKey(request),
+      payload: { workerId, input },
+      action: () => this.workersService.saveWorker(request.user.id, workerId, input),
+    });
   }
 
   @Patch(':farmerId/saved/:workerId/alerts')
@@ -94,7 +122,13 @@ export class WorkersController {
     @Body() input: SaveWorkerDto,
     @Req() request: AuthenticatedRequest,
   ) {
-    return this.workersService.updateSavedWorkerAlert(request.user.id, workerId, input);
+    return this.idempotency.execute({
+      userId: request.user.id,
+      scope: 'saved-worker.alert',
+      key: getIdempotencyKey(request),
+      payload: { workerId, input },
+      action: () => this.workersService.updateSavedWorkerAlert(request.user.id, workerId, input),
+    });
   }
 
   @Delete(':farmerId/saved/:workerId')
@@ -103,7 +137,13 @@ export class WorkersController {
     @Param('workerId', new ParseUUIDPipe()) workerId: string,
     @Req() request: AuthenticatedRequest,
   ) {
-    return this.workersService.removeSavedWorker(request.user.id, workerId);
+    return this.idempotency.execute({
+      userId: request.user.id,
+      scope: 'saved-worker.remove',
+      key: getIdempotencyKey(request),
+      payload: { workerId },
+      action: () => this.workersService.removeSavedWorker(request.user.id, workerId),
+    });
   }
 
   @Get()

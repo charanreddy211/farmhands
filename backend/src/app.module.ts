@@ -18,11 +18,15 @@ import { GroupsModule } from './groups/groups.module';
 import { ExpoPushToken } from './notifications/expo-push-token.entity';
 import { NotificationsModule } from './notifications/notifications.module';
 import { BookingMessage } from './requests/booking-message.entity';
+import { IdempotencyKey } from './requests/idempotency-key.entity';
 import { SupportModule } from './support/support.module';
 import { SupportReport } from './support/support-report.entity';
 import { SupportTicket } from './support/support-ticket.entity';
 import { USE_LOCAL_SERVICES } from './environment';
 import { HealthController } from './health.controller';
+import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
+import { ApiExceptionFilter } from './observability/api-exception.filter';
+import { RequestObservabilityInterceptor } from './observability/request-observability.interceptor';
 
 const isProduction = process.env.NODE_ENV === 'production';
 const databaseUrl = USE_LOCAL_SERVICES ? undefined : process.env.DATABASE_URL;
@@ -48,7 +52,7 @@ if (!USE_LOCAL_SERVICES && !databaseUrl) {
             database: 'farmhands',
           }
         : { url: databaseUrl! }),
-      entities: [User, RequestEntity, RequestRecipient, Booking, BookingMessage, WorkerReview, FarmerReview, WorkerSearchAlert, SavedWorker, LabourGroup, ExpoPushToken, SupportReport, SupportTicket],
+      entities: [User, RequestEntity, RequestRecipient, Booking, BookingMessage, IdempotencyKey, WorkerReview, FarmerReview, WorkerSearchAlert, SavedWorker, LabourGroup, ExpoPushToken, SupportReport, SupportTicket],
       migrations: [__dirname + '/**/migrations/*{.js,.ts}'],
       migrationsRun: isProduction,
       synchronize: !isProduction,
@@ -63,5 +67,9 @@ if (!USE_LOCAL_SERVICES && !databaseUrl) {
     SupportModule,
   ],
   controllers: [HealthController],
+  providers: [
+    { provide: APP_FILTER, useClass: ApiExceptionFilter },
+    { provide: APP_INTERCEPTOR, useClass: RequestObservabilityInterceptor },
+  ],
 })
 export class AppModule {}

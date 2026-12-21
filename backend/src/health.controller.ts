@@ -1,4 +1,4 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { Public } from './auth/public.decorator';
 
@@ -7,10 +7,23 @@ import { Public } from './auth/public.decorator';
 export class HealthController {
   constructor(private readonly dataSource: DataSource) {}
 
-  @Get('health')
-  async health() {
+  @Get('health/live')
+  live() {
+    return {
+      status: 'ok',
+      service: 'farmhands-api',
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Get('health/ready')
+  async ready() {
     const startedAt = Date.now();
-    await this.dataSource.query('SELECT 1');
+    try {
+      await this.dataSource.query('SELECT 1');
+    } catch {
+      throw new ServiceUnavailableException('Database is not ready.');
+    }
     return {
       status: 'ok',
       database: 'ok',
@@ -19,5 +32,10 @@ export class HealthController {
       responseTimeMs: Date.now() - startedAt,
       timestamp: new Date().toISOString(),
     };
+  }
+
+  @Get('health')
+  health() {
+    return this.ready();
   }
 }

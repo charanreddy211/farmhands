@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Text from './AppText';
 import AppTextInput from './AppTextInput';
-import { fetchBookingMessages, sendBookingMessage, type BookingMessage } from '../api/requests';
+import { createIdempotencyKey, fetchBookingMessages, sendBookingMessage, type BookingMessage } from '../api/requests';
 import { colors, radii, shadows } from '../theme';
 import { MotionPressable } from './ui';
 
@@ -33,6 +33,7 @@ export default function BookingChat({ requestId, workerId, userId, otherName, ph
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [expanded, setExpanded] = useState(false);
+  const sendIdempotencyKey = useRef<string | null>(null);
   const canCall = Boolean(phone && onCall && !disabled);
 
   const loadMessages = useCallback(async () => {
@@ -59,9 +60,12 @@ export default function BookingChat({ requestId, workerId, userId, otherName, ph
     setSending(true);
     setError('');
     try {
-      const next = await sendBookingMessage(requestId, workerId, userId, value);
+      const idempotencyKey = sendIdempotencyKey.current
+        ?? (sendIdempotencyKey.current = createIdempotencyKey('booking-message'));
+      const next = await sendBookingMessage(requestId, workerId, userId, value, idempotencyKey);
       setMessages((current) => [...current, { ...next, senderName: 'You' }]);
       setDraft('');
+      sendIdempotencyKey.current = null;
     } catch (sendError) {
       setError(sendError instanceof Error ? sendError.message : 'Could not send your message.');
     } finally {

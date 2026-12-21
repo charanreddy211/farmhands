@@ -5,9 +5,10 @@ import { SupportController } from './support.controller';
 import { SupportReport } from './support-report.entity';
 import { SupportService } from './support.service';
 import { SupportTicket } from './support-ticket.entity';
+import { IdempotencyModule } from '../requests/idempotency.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([SupportReport, SupportTicket, User])],
+  imports: [TypeOrmModule.forFeature([SupportReport, SupportTicket, User]), IdempotencyModule],
   controllers: [SupportController],
   providers: [SupportService],
 })
