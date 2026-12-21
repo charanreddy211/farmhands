@@ -34,13 +34,15 @@ import HelpSupportScreen from './components/HelpSupportScreen';
 import ReportBlockScreen from './components/ReportBlockScreen';
 import AccountSettingsScreen from './components/AccountSettingsScreen';
 import RoleChooserScreen, { type ActiveRole } from './components/RoleChooserScreen';
+import NetworkStatusBanner from './components/NetworkStatusBanner';
 import type { ReportTarget } from './components/supportTypes';
 import BrandLogo from './components/BrandLogo';
 import Text from './components/AppText';
 import AppTextInput from './components/AppTextInput';
 import { fetchProfile, FarmLocation, updateProfile, updateTractorLocation, UserProfile } from './api/profile';
 import { API_URL } from './api/requests';
-import { clearApiAuthToken, fetchWithTimeout, setApiAuthToken } from './api/http';
+import { ApiError, clearApiAuthToken, fetchWithTimeout, setApiAuthToken, setUnauthorizedHandler, userFacingError } from './api/http';
+import { getNetworkStatus, refreshNetworkStatus, subscribeNetworkStatus, type NetworkStatus } from './api/network';
 import { fetchFarmerAlerts, type FarmerAlert, type WorkerProfile } from './api/workers';
 import { registerExpoPushToken, unregisterExpoPushToken } from './api/push-notifications';
 import { colors, radii, screenBackgroundGradient, shadows, spacing } from './theme';
@@ -151,6 +153,9 @@ export default function App() {
   const [pendingPushData, setPendingPushData] = useState<Record<string, unknown> | null>(null);
   const [authError, setAuthError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
+  const [networkStatus, setNetworkStatus] = useState<NetworkStatus>(() => getNetworkStatus());
+  const [networkRefreshing, setNetworkRefreshing] = useState(false);
+  const signOutRef = useRef<((options?: { skipRemote?: boolean; message?: string }) => Promise<void>) | null>(null);
   const { width } = useWindowDimensions();
   const isWide = width >= 800;
   const isNewWorkerSearch = networkTab === 'find' && !profileOpen;
@@ -162,6 +167,20 @@ export default function App() {
   const isFullScreenFlow = Boolean(ratingTarget) || accountSettingsOpen || isNewWorkerSearch || isBookingsScreen
     || supportScreen !== null
     || ((networkTab === 'alerts' || networkTab === 'workers' || networkTab === 'reviews') && !profileOpen);
+
+  useEffect(() => subscribeNetworkStatus(setNetworkStatus), []);
+
+  const retryNetworkStatus = useCallback(async () => {
+    setNetworkRefreshing(true);
+    try {
+      await refreshNetworkStatus();
+    } catch {
+      // Keep the offline banner visible when the reachability check itself
+      // cannot complete. The next NetInfo event will update the state.
+    } finally {
+      setNetworkRefreshing(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (!userId || !profile) {
@@ -674,6 +693,15 @@ export default function App() {
       .then((userProfile) => { if (active) setProfile(userProfile); })
       .catch(async (error: unknown) => {
         if (!active) return;
+        if (error instanceof ApiError && ['offline', 'timeout', 'server'].includes(error.kind)) {
+          setProfileError(userFacingError(error, 'Could not load your profile. Please try again.'));
+          return;
+        }
+        if (error instanceof ApiError && error.kind === 'unauthorized') {
+          // The shared HTTP layer already cleared the session and redirected
+          // the app state. Do not overwrite its clearer session-expired copy.
+          return;
+        }
         // A saved session is only useful when its profile can be restored. If
         // the profile is gone (or the saved session belongs to another local
         // database), do not strand the user on a profile-error screen. Clear
@@ -759,10 +787,10 @@ export default function App() {
     }
   }
 
-  async function signOut() {
+  async function signOut(options: { skipRemote?: boolean; message?: string } = {}) {
     // Do not leave a tractor advertised as online after an explicit logout.
     // The location freshness window is only a crash/network safety net.
-    if (profile?.tractorOnline) {
+    if (!options.skipRemote && profile?.tractorOnline) {
       try {
         const savedProfile = await updateProfile(profile.id, { tractorOnline: false });
         setProfile(savedProfile);
@@ -780,6 +808,8 @@ export default function App() {
     setOtp('');
     setOtpRequested(false);
     setProfile(null);
+    setProfileError('');
+    setAuthError(options.message ?? '');
     setProfileOpen(false);
     resetNetworkTab('find');
     setInitialWorkerDates(null);
@@ -793,6 +823,19 @@ export default function App() {
     setLabourReviewsOpen(false);
   }
 
+  signOutRef.current = signOut;
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      if (!userId) return;
+      void signOutRef.current?.({
+        skipRemote: true,
+        message: 'Your sign-in session expired. Please sign in again.',
+      });
+    });
+    return () => setUnauthorizedHandler(null);
+  }, [userId]);
+
   if (fontError) throw fontError;
   if (!fontsLoaded) return <FullScreenLoader
     title="Preparing Farmhands…"
@@ -803,6 +846,7 @@ export default function App() {
   return (
     <SafeAreaView style={styles.safe}>
       <StatusBar style="dark" backgroundColor={colors.surface} translucent={false} />
+      <NetworkStatusBanner status={networkStatus} onRetry={() => { void retryNetworkStatus(); }} refreshing={networkRefreshing} />
       <LinearGradient
         {...screenBackgroundGradient}
         style={[StyleSheet.absoluteFill, { pointerEvents: 'none' }]}

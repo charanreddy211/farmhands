@@ -12,6 +12,7 @@ import { RepeatRequestDto, RequestPartyDto } from './dto/request-party.dto';
 import { SendBookingMessageDto } from './dto/send-booking-message.dto';
 import { UpdateTractorBookingProgressDto } from './dto/update-tractor-booking-progress.dto';
 import { AuthenticatedRequest } from '../auth/auth.guard';
+import { getIdempotencyKey, IdempotencyService } from './idempotency.service';
 
 function isWorkerRequestBucket(value: string): value is WorkerRequestBucket {
   return workerRequestBuckets.some((bucket) => bucket === value);
@@ -27,7 +28,10 @@ function isBookingPartyRole(value: string): value is BookingPartyRole {
 
 @Controller('requests')
 export class RequestsController {
-  constructor(private readonly requestsService: RequestsService) {}
+  constructor(
+    private readonly requestsService: RequestsService,
+    private readonly idempotency: IdempotencyService,
+  ) {}
 
   @Get()
   findAll(@Query('status') status: RequestStatus | undefined, @Req() request: AuthenticatedRequest) {
@@ -79,7 +83,13 @@ export class RequestsController {
     @Body() input: SendBookingMessageDto,
     @Req() request: AuthenticatedRequest,
   ) {
-    return this.requestsService.sendBookingMessage(requestId, workerId, request.user.id, input.message);
+    return this.idempotency.execute({
+      userId: request.user.id,
+      scope: 'booking.message',
+      key: getIdempotencyKey(request),
+      payload: { requestId, workerId, message: input.message },
+      action: () => this.requestsService.sendBookingMessage(requestId, workerId, request.user.id, input.message),
+    });
   }
 
   @Post('bookings/:requestId/:workerId/cancel')
@@ -89,7 +99,13 @@ export class RequestsController {
     @Body() input: CancelBookingDto,
     @Req() request: AuthenticatedRequest,
   ) {
-    return this.requestsService.cancelBooking(requestId, workerId, request.user.id, input.reason);
+    return this.idempotency.execute({
+      userId: request.user.id,
+      scope: 'booking.cancel',
+      key: getIdempotencyKey(request),
+      payload: { requestId, workerId, reason: input.reason },
+      action: () => this.requestsService.cancelBooking(requestId, workerId, request.user.id, input.reason),
+    });
   }
 
   @Post('bookings/:requestId/:workerId/progress')
@@ -99,12 +115,18 @@ export class RequestsController {
     @Body() input: UpdateTractorBookingProgressDto,
     @Req() request: AuthenticatedRequest,
   ) {
-    return this.requestsService.updateTractorBookingProgress(
-      requestId,
-      workerId,
-      request.user.id,
-      input.progress,
-    );
+    return this.idempotency.execute({
+      userId: request.user.id,
+      scope: 'booking.progress',
+      key: getIdempotencyKey(request),
+      payload: { requestId, workerId, progress: input.progress },
+      action: () => this.requestsService.updateTractorBookingProgress(
+        requestId,
+        workerId,
+        request.user.id,
+        input.progress,
+      ),
+    });
   }
 
   @Get('worker/:workerId')
@@ -122,7 +144,13 @@ export class RequestsController {
 
   @Post()
   create(@Body() input: CreateRequestDto, @Req() request: AuthenticatedRequest) {
-    return this.requestsService.create({ ...input, farmerId: request.user.id });
+    return this.idempotency.execute({
+      userId: request.user.id,
+      scope: 'request.create',
+      key: getIdempotencyKey(request),
+      payload: input,
+      action: () => this.requestsService.create({ ...input, farmerId: request.user.id }),
+    });
   }
 
   @Post(':requestId/cancel')
@@ -131,7 +159,13 @@ export class RequestsController {
     @Body() input: RequestPartyDto,
     @Req() request: AuthenticatedRequest,
   ) {
-    return this.requestsService.cancelRequest(requestId, request.user.id, input.reason);
+    return this.idempotency.execute({
+      userId: request.user.id,
+      scope: 'request.cancel',
+      key: getIdempotencyKey(request),
+      payload: { requestId, reason: input.reason ?? null },
+      action: () => this.requestsService.cancelRequest(requestId, request.user.id, input.reason),
+    });
   }
 
   @Post(':requestId/repeat')
@@ -140,7 +174,13 @@ export class RequestsController {
     @Body() input: RepeatRequestDto,
     @Req() request: AuthenticatedRequest,
   ) {
-    return this.requestsService.repeatRequest(requestId, request.user.id, input.workerId);
+    return this.idempotency.execute({
+      userId: request.user.id,
+      scope: 'request.repeat',
+      key: getIdempotencyKey(request),
+      payload: { requestId, workerId: input.workerId },
+      action: () => this.requestsService.repeatRequest(requestId, request.user.id, input.workerId),
+    });
   }
 
   @Post(':requestId/respond')
@@ -149,7 +189,13 @@ export class RequestsController {
     @Body() input: RespondToRequestDto,
     @Req() request: AuthenticatedRequest,
   ) {
-    return this.requestsService.respond(requestId, request.user.id, input.status, input.declineReason);
+    return this.idempotency.execute({
+      userId: request.user.id,
+      scope: 'request.respond',
+      key: getIdempotencyKey(request),
+      payload: { requestId, status: input.status, declineReason: input.declineReason ?? null },
+      action: () => this.requestsService.respond(requestId, request.user.id, input.status, input.declineReason),
+    });
   }
 
   @Post('image')

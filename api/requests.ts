@@ -3,6 +3,21 @@ import { API_URL } from './config';
 
 export { API_URL };
 
+let idempotencyCounter = 0;
+
+/** Create one key per user action and reuse it when the same action is retried. */
+export function createIdempotencyKey(scope: string): string {
+  idempotencyCounter = (idempotencyCounter + 1) % 1000000;
+  return `${scope}-${Date.now().toString(36)}-${idempotencyCounter}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function mutationHeaders(idempotencyKey?: string): Record<string, string> {
+  return {
+    'Content-Type': 'application/json',
+    ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+  };
+}
+
 export type CreateRequestInput = {
   serviceType?: 'labour' | 'tractor';
   title: string;
@@ -37,10 +52,10 @@ export async function fetchRequestOptions(farmerId: string): Promise<RequestOpti
   return options;
 }
 
-export async function createRequest(input: CreateRequestInput): Promise<LabourRequest> {
+export async function createRequest(input: CreateRequestInput, idempotencyKey?: string): Promise<LabourRequest> {
   const response = await fetchWithTimeout(`${API_URL}/requests`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: mutationHeaders(idempotencyKey),
     body: JSON.stringify(input),
   });
   return readApiResponse<LabourRequest>(response, 'Could not send the work request. Please try again.');
@@ -153,10 +168,11 @@ export async function respondToRequest(
   workerId: string,
   status: 'accepted' | 'declined',
   declineReason?: RequestDeclineReason,
+  idempotencyKey?: string,
 ): Promise<{ requestId: string; workerId: string; status: string }> {
   const response = await fetchWithTimeout(`${API_URL}/requests/${encodeURIComponent(requestId)}/respond`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: mutationHeaders(idempotencyKey),
     body: JSON.stringify({ workerId, status, declineReason }),
   });
   return readApiResponse<{ requestId: string; workerId: string; status: string }>(response, 'Could not save your response. Please try again.');
@@ -189,12 +205,12 @@ export async function fetchBookingMessages(requestId: string, workerId: string, 
   return messages;
 }
 
-export async function sendBookingMessage(requestId: string, workerId: string, userId: string, message: string): Promise<BookingMessage> {
+export async function sendBookingMessage(requestId: string, workerId: string, userId: string, message: string, idempotencyKey?: string): Promise<BookingMessage> {
   const response = await fetchWithTimeout(
     `${API_URL}/requests/bookings/${encodeURIComponent(requestId)}/${encodeURIComponent(workerId)}/messages`,
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: mutationHeaders(idempotencyKey),
       body: JSON.stringify({ userId, message }),
     },
   );
@@ -206,12 +222,13 @@ export async function cancelBooking(
   workerId: string,
   userId: string,
   reason: BookingCancellationReason,
+  idempotencyKey?: string,
 ): Promise<void> {
   const response = await fetchWithTimeout(
     `${API_URL}/requests/bookings/${encodeURIComponent(requestId)}/${encodeURIComponent(workerId)}/cancel`,
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: mutationHeaders(idempotencyKey),
       body: JSON.stringify({ userId, reason }),
     },
   );
@@ -223,12 +240,13 @@ export async function updateTractorBookingProgress(
   workerId: string,
   userId: string,
   progress: TractorBookingProgress,
+  idempotencyKey?: string,
 ): Promise<{ requestId: string; workerId: string; status: 'confirmed' | 'completed'; tractorProgress: TractorBookingProgress }> {
   const response = await fetchWithTimeout(
     `${API_URL}/requests/bookings/${encodeURIComponent(requestId)}/${encodeURIComponent(workerId)}/progress`,
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: mutationHeaders(idempotencyKey),
       body: JSON.stringify({ userId, progress }),
     },
   );
@@ -242,10 +260,11 @@ export async function cancelRequest(
   requestId: string,
   userId: string,
   reason?: BookingCancellationReason,
+  idempotencyKey?: string,
 ): Promise<void> {
   const response = await fetchWithTimeout(`${API_URL}/requests/${encodeURIComponent(requestId)}/cancel`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: mutationHeaders(idempotencyKey),
     body: JSON.stringify({ userId, reason }),
   });
   await readApiResponse<{ requestId: string; status: string }>(response, 'Could not cancel this request. Please try again.');

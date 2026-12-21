@@ -13,6 +13,7 @@ import { fetchWorkers, saveWorkerSearchAlert, FarmerAlert, WorkerProfile, Worker
 import { tractorBookingConfig } from '../api/tractor-booking-config';
 import { appHeaderButton, colors } from '../theme';
 import { MotionPressable, PrimaryButton as SharedPrimaryButton } from './ui';
+import { RequestErrorState } from './RequestState';
 
 const Pressable = MotionPressable;
 import WorkerAvailabilityMap from './WorkerAvailabilityMap';
@@ -1090,10 +1091,7 @@ export default function FindWorkersScreen({
           <Text style={styles.notifyButtonText}>Choose search location</Text>
         </Pressable>
       </View>}
-      {!!error && !loading && <View style={styles.messageCard}>
-        <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>
-        <Pressable onPress={() => setRetryAttempt((attempt) => attempt + 1)} accessibilityRole="button"><Text style={styles.retryText}>Try again</Text></Pressable>
-      </View>}
+      {!!error && !loading && <RequestErrorState message={error} onRetry={() => setRetryAttempt((attempt) => attempt + 1)} compact />}
 
       {noWorkers && <View style={styles.emptyState}>
         <View style={styles.emptyIcon}><Icon name={serviceType === 'tractor' ? 'construct-outline' : 'people-outline'} size={32} color={colors.primary} /></View>

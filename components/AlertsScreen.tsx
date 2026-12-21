@@ -6,6 +6,7 @@ import { FarmerAlert, fetchFarmerAlerts } from '../api/workers';
 import { BookingBucket } from '../api/requests';
 import { appHeader, appHeaderButton, colors, radii, shadows } from '../theme';
 import { MotionPressable, StatusBadge } from './ui';
+import { RequestErrorState, RequestLoadingState } from './RequestState';
 
 const Pressable = MotionPressable;
 
@@ -122,16 +123,8 @@ export default function AlertsScreen({ farmerId, onAlertsViewed, onBack, onFindW
           <Text style={styles.summaryText}>Replies, booking changes, and reminders appear here.</Text>
         </View>
       </View>}
-      {!!error && <View style={styles.errorCard}>
-        <Ionicons name="cloud-offline-outline" size={22} color={colors.danger} />
-        <View style={styles.errorCopy}>
-          <Text style={styles.error} accessibilityRole="alert">{error}</Text>
-          <Pressable style={styles.retryButton} onPress={() => { void loadAlerts(); }} disabled={loading} accessibilityRole="button">
-            <Text style={styles.retryText}>Try again</Text>
-          </Pressable>
-        </View>
-      </View>}
-      {loading ? <View style={styles.empty}><ActivityIndicator color={colors.primary} /><Text style={styles.emptyText}>Loading updates…</Text></View>
+      {!!error && <RequestErrorState message={error} onRetry={() => { void loadAlerts(); }} />}
+      {loading ? <RequestLoadingState label="Loading updates…" />
         : alerts.length === 0 ? <View style={styles.emptyCard}>
           <Ionicons name="notifications-outline" size={36} color={colors.primary} />
           <Text style={styles.emptyTitle}>No updates yet</Text>

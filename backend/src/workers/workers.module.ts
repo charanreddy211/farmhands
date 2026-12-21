@@ -12,9 +12,10 @@ import { SavedWorker } from './saved-worker.entity';
 import { LabourGroup } from '../groups/labour-group.entity';
 import { PlacesModule } from '../places/places.module';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { IdempotencyModule } from '../requests/idempotency.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([User, WorkerReview, FarmerReview, WorkerSearchAlert, Booking, SavedWorker, RequestRecipient, LabourGroup]), PlacesModule, NotificationsModule],
+  imports: [TypeOrmModule.forFeature([User, WorkerReview, FarmerReview, WorkerSearchAlert, Booking, SavedWorker, RequestRecipient, LabourGroup]), PlacesModule, NotificationsModule, IdempotencyModule],
   controllers: [WorkersController],
   providers: [WorkersService],
 })

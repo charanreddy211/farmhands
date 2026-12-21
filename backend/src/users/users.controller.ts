@@ -11,10 +11,14 @@ import { UpdateTractorLocationDto } from './dto/update-tractor-location.dto';
 import { UsersService } from './users.service';
 import { allowedFarmWorkSkills } from '../workers/farm-work-skills';
 import { TRACTOR_BRANDS, TRACTOR_MODELS_BY_BRAND } from './tractor-models';
+import { getIdempotencyKey, IdempotencyService } from '../requests/idempotency.service';
 
 @Controller('users')
 export class UsersController {
-  constructor(private readonly usersService: UsersService) {}
+  constructor(
+    private readonly usersService: UsersService,
+    private readonly idempotency: IdempotencyService,
+  ) {}
 
   @Get('tractor-models')
   getTractorModels(@Query('brand') brand?: string) {
@@ -42,21 +46,43 @@ export class UsersController {
   @Patch(':id')
   async updateProfile(@Param('id') id: string, @Body() input: UpdateProfileDto, @Req() request: AuthenticatedRequest) {
     assertSelf(request.user.id, id);
-    return this.toProfileResponse(await this.usersService.updateProfile(id, input));
+    return this.idempotency.execute({
+      userId: request.user.id,
+      scope: 'profile.update',
+      key: getIdempotencyKey(request),
+      payload: { id, input },
+      action: async () => this.toProfileResponse(await this.usersService.updateProfile(id, input)),
+    });
   }
 
   @Post(':id/tractor-location')
   async updateTractorLocation(@Param('id') id: string, @Body() input: UpdateTractorLocationDto, @Req() request: AuthenticatedRequest) {
     assertSelf(request.user.id, id);
-    await this.usersService.updateTractorLocation(id, input);
-    return { updated: true };
+    return this.idempotency.execute({
+      userId: request.user.id,
+      scope: 'tractor.location',
+      key: getIdempotencyKey(request),
+      payload: { id, input },
+      action: async () => {
+        await this.usersService.updateTractorLocation(id, input);
+        return { updated: true };
+      },
+    });
   }
 
   @Delete(':id')
   async deleteAccount(@Param('id') id: string, @Req() request: AuthenticatedRequest) {
     assertSelf(request.user.id, id);
-    await this.usersService.deleteAccount(id);
-    return { deleted: true };
+    return this.idempotency.execute({
+      userId: request.user.id,
+      scope: 'account.delete',
+      key: getIdempotencyKey(request),
+      payload: { id },
+      action: async () => {
+        await this.usersService.deleteAccount(id);
+        return { deleted: true };
+      },
+    });
   }
 
   private toProfileResponse(user: Awaited<ReturnType<UsersService['findProfile']>>) {

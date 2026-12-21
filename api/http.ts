@@ -1,6 +1,27 @@
+import { isKnownOffline } from './network';
+
 type ErrorPayload = { message?: string | string[]; error?: string };
 
+export type ApiErrorKind = 'offline' | 'timeout' | 'cancelled' | 'unauthorized' | 'server' | 'http' | 'invalid-response';
+
+export class ApiError extends Error {
+  readonly kind: ApiErrorKind;
+  readonly status?: number;
+  readonly retryable: boolean;
+  readonly requestId?: string;
+
+  constructor(message: string, kind: ApiErrorKind, status?: number, retryable = false, requestId?: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.kind = kind;
+    this.status = status;
+    this.retryable = retryable;
+    this.requestId = requestId;
+  }
+}
+
 let apiAuthToken: string | null = null;
+let unauthorizedHandler: (() => void) | null = null;
 
 export function setApiAuthToken(token: string | null): void {
   apiAuthToken = token;
@@ -10,27 +31,61 @@ export function clearApiAuthToken(): void {
   apiAuthToken = null;
 }
 
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
+function createRequestId(): string {
+  const cryptoApi = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
+  if (cryptoApi?.randomUUID) return cryptoApi.randomUUID();
+  return `mobile-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
 export async function fetchWithTimeout(
   input: RequestInfo | URL,
   init: RequestInit = {},
   timeoutMs = 15000,
 ): Promise<Response> {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
   const externalSignal = init.signal;
-  const abortFromCaller = () => controller.abort();
+  let timedOut = false;
+  let abortedByCaller = false;
+  const abortFromCaller = () => {
+    abortedByCaller = true;
+    controller.abort();
+  };
+
+  const abortTimer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
 
   if (externalSignal) {
-    if (externalSignal.aborted) controller.abort();
+    if (externalSignal.aborted) abortFromCaller();
     else externalSignal.addEventListener('abort', abortFromCaller, { once: true });
   }
 
+  const requestId = createRequestId();
+
   try {
     const headers = new Headers(init.headers);
+    headers.set('X-Request-ID', requestId);
     if (apiAuthToken) headers.set('Authorization', `Bearer ${apiAuthToken}`);
-    return await fetch(input, { ...init, headers, signal: controller.signal });
+    const response = await fetch(input, { ...init, headers, signal: controller.signal });
+    if (response.status === 401 && apiAuthToken) unauthorizedHandler?.();
+    return response;
+  } catch (error: unknown) {
+    if (abortedByCaller) {
+      throw new ApiError('Request cancelled.', 'cancelled', undefined, false, requestId);
+    }
+    if (timedOut || controller.signal.aborted) {
+      throw new ApiError('The server took too long to respond.', 'timeout', undefined, true, requestId);
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    const networkFailure = isKnownOffline() || /failed to fetch|network request failed|network error|connection refused|load failed/i.test(message);
+    throw new ApiError(message || 'Network request failed.', networkFailure ? 'offline' : 'http', undefined, networkFailure, requestId);
   } finally {
-    clearTimeout(timeoutId);
+    clearTimeout(abortTimer);
     externalSignal?.removeEventListener('abort', abortFromCaller);
   }
 }
@@ -53,6 +108,11 @@ function isTechnicalMessage(message: string): boolean {
 }
 
 export function userFacingError(error: unknown, fallback: string): string {
+  if (error instanceof ApiError) {
+    if (error.kind === 'offline') return 'You’re offline. Check your connection and try again.';
+    if (error.kind === 'timeout') return 'The server took too long to respond. Please try again.';
+    if (error.kind === 'unauthorized') return 'Your sign-in session expired. Please sign in again.';
+  }
   const message = error instanceof Error ? error.message : '';
   if (!message || isTechnicalMessage(message)) return fallback;
   if (/^request failed \(\d+\)$/i.test(message)) return fallback;
@@ -62,11 +122,21 @@ export function userFacingError(error: unknown, fallback: string): string {
 export async function readResponse<T>(response: Response, fallback = 'Something went wrong. Please try again.'): Promise<T> {
   const body = await response.text();
   const serverMessage = extractServerMessage(body);
+  const requestId = response.headers.get('x-request-id') ?? undefined;
 
   if (!response.ok) {
-    if (process.env.NODE_ENV !== 'production') console.error('[Farmhands] API request failed', { status: response.status, serverMessage, body });
-    if (serverMessage === 'User profile not found') throw new Error(serverMessage);
-    throw new Error(userFacingError(new Error(serverMessage ?? ''), fallback));
+    if (process.env.NODE_ENV !== 'production') console.error('[Farmhands] API request failed', { status: response.status, requestId, serverMessage, body });
+    const kind: ApiErrorKind = response.status === 401
+      ? 'unauthorized'
+      : response.status >= 500
+        ? 'server'
+        : 'http';
+    const message = response.status === 401
+      ? 'Your sign-in session expired. Please sign in again.'
+      : serverMessage === 'User profile not found'
+      ? serverMessage
+      : userFacingError(new Error(serverMessage ?? ''), fallback);
+    throw new ApiError(message, kind, response.status, response.status === 408 || response.status === 429 || response.status >= 500, requestId);
   }
 
   // DELETE/PUT endpoints may intentionally return 204 with no body. Treat
@@ -76,7 +146,7 @@ export async function readResponse<T>(response: Response, fallback = 'Something 
   try {
     return JSON.parse(body) as T;
   } catch (error) {
-    if (process.env.NODE_ENV !== 'production') console.error('[Farmhands] API returned invalid JSON', { status: response.status, body, error });
-    throw new Error(fallback);
+    if (process.env.NODE_ENV !== 'production') console.error('[Farmhands] API returned invalid JSON', { status: response.status, requestId, body, error });
+    throw new ApiError(fallback, 'invalid-response', response.status, true, requestId);
   }
 }

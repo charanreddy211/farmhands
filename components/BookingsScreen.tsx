@@ -9,6 +9,7 @@ import {
   BookingListItem,
   cancelBooking,
   cancelRequest,
+  createIdempotencyKey,
   fetchBookingDetails,
   fetchBookings,
 } from '../api/requests';
@@ -19,6 +20,7 @@ import BookingChat from './BookingChat';
 import TractorLiveLocationCard from './TractorLiveLocationCard';
 import type { ReportTarget } from './supportTypes';
 import { MotionPressable, PrimaryButton as SharedPrimaryButton, SecondaryButton as SharedSecondaryButton, StatusBadge, statusToneFor } from './ui';
+import { RequestErrorState, RequestLoadingState } from './RequestState';
 
 const Pressable = MotionPressable;
 
@@ -145,6 +147,7 @@ export default function BookingsScreen({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const refreshInProgress = useRef(false);
+  const cancelIdempotencyKey = useRef<string | null>(null);
   const activeBucket = isBookingBucket(bucket) ? bucket : 'upcoming';
   const activeItems = items[activeBucket];
   const visibleItems = Array.isArray(activeItems) ? activeItems : [];
@@ -259,11 +262,14 @@ export default function BookingsScreen({
     setSaving(true);
     setError('');
     try {
+      const idempotencyKey = cancelIdempotencyKey.current
+        ?? (cancelIdempotencyKey.current = createIdempotencyKey(selectedItem.type === 'booking' ? 'booking-cancel' : 'request-cancel'));
       if (selectedItem.type === 'booking' && selectedItem.booking) {
-        await cancelBooking(selectedItem.request.id, selectedItem.booking.workerId, farmerId, cancelReason);
+        await cancelBooking(selectedItem.request.id, selectedItem.booking.workerId, farmerId, cancelReason, idempotencyKey);
       } else {
-        await cancelRequest(selectedItem.request.id, farmerId, cancelReason);
+        await cancelRequest(selectedItem.request.id, farmerId, cancelReason, idempotencyKey);
       }
+      cancelIdempotencyKey.current = null;
       setCancelOpen(false);
       setCancelReason(null);
       setSelectedItem(null);
@@ -363,8 +369,8 @@ export default function BookingsScreen({
         </Pressable>)}
       </View>
       <ScrollView contentContainerStyle={styles.listContent} showsVerticalScrollIndicator={false}>
-        {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
-        {loading ? <View style={styles.loadingState}><ActivityIndicator color={colors.primary} /><Text style={styles.emptyText}>Loading bookings…</Text></View>
+        {!!error && <RequestErrorState message={error} onRetry={() => { void loadBookings(); }} compact />}
+        {loading ? <RequestLoadingState label="Loading bookings…" />
           : visibleItems.length === 0 ? <View style={styles.emptyState}>
             <View style={styles.emptyIcon}><Icon name={activeBucket === 'past' ? 'time-outline' : 'reader-outline'} size={38} color={colors.primary} /></View>
             <Text style={styles.emptyTitle}>{activeBucket === 'upcoming' ? 'No bookings yet' : activeBucket === 'pending' ? 'No pending replies' : 'No past bookings'}</Text>

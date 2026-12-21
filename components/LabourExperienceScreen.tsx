@@ -7,7 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import PlaceAutocompleteField from './PlaceAutocompleteField';
 import { ProfileDetails, updateProfile, uploadProfileImage, UserProfile } from '../api/profile';
-import { fetchWorkerRequests, respondToRequest, type RequestDeclineReason, type WorkerRequest } from '../api/requests';
+import { createIdempotencyKey, fetchWorkerRequests, respondToRequest, type RequestDeclineReason, type WorkerRequest } from '../api/requests';
 import { fetchLabourGroup } from '../api/groups';
 import { appHeaderButton, colors, radii, shadows, spacing } from '../theme';
 import LogoutConfirmModal from './LogoutConfirmModal';
@@ -138,6 +138,16 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
   const [signingOut, setSigningOut] = useState(false);
   const [profileImageSaving, setProfileImageSaving] = useState(false);
   const [languagePickerOpen, setLanguagePickerOpen] = useState(false);
+  const responseIdempotencyKeys = useRef(new Map<string, string>());
+
+  function responseKey(requestId: string, status: 'accepted' | 'declined', reason?: RequestDeclineReason): string {
+    const mapKey = `${requestId}:${status}:${reason ?? ''}`;
+    const existing = responseIdempotencyKeys.current.get(mapKey);
+    if (existing) return existing;
+    const key = createIdempotencyKey(`request-${status}`);
+    responseIdempotencyKeys.current.set(mapKey, key);
+    return key;
+  }
 
   function navigateScreen(nextScreen: Screen | 'setup') {
     if (nextScreen === screen) return;
@@ -172,7 +182,9 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
     setQuickResponding(true);
     setError('');
     try {
-      await respondToRequest(newRequestPreview.request.id, userId, 'accepted');
+      const key = responseKey(newRequestPreview.request.id, 'accepted');
+      await respondToRequest(newRequestPreview.request.id, userId, 'accepted', undefined, key);
+      responseIdempotencyKeys.current.delete(`${newRequestPreview.request.id}:accepted:`);
       setNewRequestPreview(null);
       setNewRequestCount((count) => Math.max(0, count - 1));
       setDismissedRequestId(null);
@@ -188,7 +200,9 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
     setQuickResponding(true);
     setError('');
     try {
-      await respondToRequest(newRequestPreview.request.id, userId, 'declined', reason);
+      const key = responseKey(newRequestPreview.request.id, 'declined', reason);
+      await respondToRequest(newRequestPreview.request.id, userId, 'declined', reason, key);
+      responseIdempotencyKeys.current.delete(`${newRequestPreview.request.id}:declined:${reason}`);
       setQuickAction(null);
       setNewRequestPreview(null);
       setNewRequestCount((count) => Math.max(0, count - 1));
