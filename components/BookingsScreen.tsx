@@ -458,6 +458,18 @@ export default function BookingsScreen({
         <Text style={styles.helperText}>Payment is arranged directly with workers.</Text>
       </View>}
 
+      {selectedType === 'booking' && detail && detail.booking.status !== 'cancelled' && <BookingChat
+        requestId={detail.booking.requestId}
+        workerId={detail.booking.workerId}
+        userId={farmerId}
+        otherName={detail.worker.name || selectedName}
+        phone={detail.worker.phone}
+        onCall={() => { if (selectedItem) void callWorker(selectedItem); }}
+        quickMessages={selectedIsTractor
+          ? ['Please tell me your arrival time.', 'I will share the exact farm location.', 'Call me when you are on the way.']
+          : ['Please tell me your arrival time.', 'Please share the exact farm location.', 'I will call before the work starts.']}
+      />}
+
       {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
       <View style={styles.detailActions}>
         {selectedType === 'booking' && detail && <PrimaryButton
@@ -488,12 +500,6 @@ export default function BookingsScreen({
         {selectedType === 'booking' && detail && <SecondaryButton label="Report or block worker" icon="flag-outline" onPress={() => onReportUser({ userId: detail.worker.id, name: detail.worker.name || selectedName, role: 'labour' })} />}
         {selectedType === 'expired' && <PrimaryButton label="Find another worker" onPress={onFindWorkers} disabled={false} />}
       </View>
-      {selectedType === 'booking' && detail && detail.booking.status !== 'cancelled' && <BookingChat
-        requestId={detail.booking.requestId}
-        workerId={detail.booking.workerId}
-        userId={farmerId}
-        otherName={detail.worker.name || selectedName}
-      />}
     </ScrollView>}
 
     <Modal transparent animationType="slide" visible={cancelOpen} onRequestClose={() => setCancelOpen(false)}>
