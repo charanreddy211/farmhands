@@ -40,6 +40,10 @@ cd backend
 npm run test:ci
 ```
 
+### System design roadmap — Step 11: testing and release gates
+
+This topic turns system-design assumptions into repeatable evidence before a release. Farmhands now checks the Expo typecheck, offline recovery, web export, NestJS build, isolated cross-role API flows, operational readiness, and PostgreSQL search plans in CI. The search-plan gate runs both `EXPLAIN` and read-only `EXPLAIN ANALYZE`, so a future query or index change is visible before it becomes a production performance regression. Step 12 is scaling and evolution: use these measured plans and bounded API responses to decide when PostGIS, Redis, a queue worker, caching, or a read model is justified.
+
 The backend API suite creates isolated farmer, labour, tractor-driver, and outsider accounts, exercises the cross-role booking lifecycle, and removes its temporary records. To inspect PostgreSQL plans without changing data, start PostgreSQL and run `npm run benchmark:search`; set `FARMHANDS_EXPLAIN_ANALYZE=true` with production-like staging data when measured execution time is needed. Worker search has a 5,000-candidate safety ceiling and reports `searchTruncated`, so the next scale step can move to PostGIS or a dedicated search read model without silently returning an unbounded response.
 
 Requests are stored in PostgreSQL and loaded from the API when the Home screen opens. For Expo Go on a physical device, set `EXPO_PUBLIC_API_URL` to the computer's LAN address (for example, `http://192.168.1.20:3000/api`); `localhost` refers to the device itself.
