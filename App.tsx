@@ -1017,7 +1017,10 @@ export default function App() {
         leaderId={userId}
         leaderName={`${profile!.firstName} ${profile!.lastName}`.trim()}
         leaderArea={profile!.labourArea || profile!.homeAddress}
-        onBack={() => setLabourGroupOpen(false)}
+        onBack={() => {
+          setLabourGroupOpen(false);
+          setLabourHomeScreen('home');
+        }}
       /> : labourReviewsOpen ? <ReviewsScreen
         key={`labour-reviews-${userId}-${dataRefreshNonce}`}
         userId={userId}

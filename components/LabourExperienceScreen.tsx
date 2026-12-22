@@ -302,13 +302,13 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
       if (!active || refreshing || AppState.currentState !== 'active') return;
       refreshing = true;
       try {
-        const [newRequests, pastRequests] = await Promise.all([
-          fetchWorkerRequests(userId, 'new'),
-          fetchWorkerRequests(userId, 'past'),
-        ]);
+        const newRequests = await fetchWorkerRequests(userId, 'new');
         if (active) {
           const firstNewRequest = newRequests[0] ?? null;
-          setNewRequestCount(newRequests.length + pastRequests.filter((item) => item.reviewReminderDue).length);
+          // This badge opens the Requests screen, whose default tab is New.
+          // Keep it aligned with that tab instead of counting past feedback
+          // reminders that are only visible from Bookings > Past.
+          setNewRequestCount(newRequests.length);
           setNewRequestPreview(firstNewRequest);
           if (!firstNewRequest || dismissedRequestId !== firstNewRequest.request.id) {
             setDismissedRequestId(null);

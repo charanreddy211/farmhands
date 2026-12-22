@@ -57,6 +57,8 @@ This checklist tracks the cross-role product, UX, validation, and visual work. A
 - [x] Frontend TypeScript check
 - [x] Backend TypeScript check
 - [x] `git diff --check`
+- [x] CI release gates run API regression, readiness, and PostgreSQL search plans
+- [x] CI runs read-only `EXPLAIN` and `EXPLAIN ANALYZE` search checks
 - [ ] Farmer accept flow
 - [ ] Farmer decline flow
 - [ ] Farmer cancellation and retry flow

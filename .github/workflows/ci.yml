@@ -80,6 +80,16 @@ jobs:
         env:
           FARMHANDS_API_URL: http://127.0.0.1:3000/api
 
+      - name: Verify PostgreSQL search query plans
+        run: npm run benchmark:search
+        working-directory: backend
+
+      - name: Verify PostgreSQL search execution plans
+        run: npm run benchmark:search
+        working-directory: backend
+        env:
+          FARMHANDS_EXPLAIN_ANALYZE: true
+
       - name: Upload API log on failure
         if: failure()
         uses: actions/upload-artifact@v4
