@@ -41,53 +41,94 @@ function createRequestId(): string {
   return `mobile-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
+function isReadRequest(init: RequestInit): boolean {
+  const method = (init.method ?? 'GET').toUpperCase();
+  return method === 'GET' || method === 'HEAD';
+}
+
+function shouldRetryReadResponse(status: number): boolean {
+  return status === 408 || status === 429 || status >= 500;
+}
+
+async function waitBeforeReadRetry(delayMs: number, signal?: AbortSignal | null): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      settled = true;
+      signal?.removeEventListener('abort', abort);
+      resolve();
+    }, delayMs);
+    const abort = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
+      reject(new ApiError('Request cancelled.', 'cancelled', undefined, false));
+    };
+    if (signal?.aborted) abort();
+    else signal?.addEventListener('abort', abort, { once: true });
+  });
+}
+
 export async function fetchWithTimeout(
   input: RequestInfo | URL,
   init: RequestInit = {},
   timeoutMs = 15000,
 ): Promise<Response> {
-  const controller = new AbortController();
   const externalSignal = init.signal;
-  let timedOut = false;
-  let abortedByCaller = false;
-  const abortFromCaller = () => {
-    abortedByCaller = true;
-    controller.abort();
-  };
-
-  const abortTimer = setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, timeoutMs);
-
-  if (externalSignal) {
-    if (externalSignal.aborted) abortFromCaller();
-    else externalSignal.addEventListener('abort', abortFromCaller, { once: true });
-  }
-
   const requestId = createRequestId();
+  const maxAttempts = isReadRequest(init) ? 3 : 1;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const controller = new AbortController();
+    let timedOut = false;
+    let abortedByCaller = false;
+    const abortFromCaller = () => {
+      abortedByCaller = true;
+      controller.abort();
+    };
+    const abortTimer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
 
-  try {
-    const headers = new Headers(init.headers);
-    headers.set('X-Request-ID', requestId);
-    if (apiAuthToken) headers.set('Authorization', `Bearer ${apiAuthToken}`);
-    const response = await fetch(input, { ...init, headers, signal: controller.signal });
-    if (response.status === 401 && apiAuthToken) unauthorizedHandler?.();
-    return response;
-  } catch (error: unknown) {
-    if (abortedByCaller) {
-      throw new ApiError('Request cancelled.', 'cancelled', undefined, false, requestId);
+    if (externalSignal) {
+      if (externalSignal.aborted) abortFromCaller();
+      else externalSignal.addEventListener('abort', abortFromCaller, { once: true });
     }
-    if (timedOut || controller.signal.aborted) {
-      throw new ApiError('The server took too long to respond.', 'timeout', undefined, true, requestId);
+
+    try {
+      const headers = new Headers(init.headers);
+      headers.set('X-Request-ID', requestId);
+      if (apiAuthToken) headers.set('Authorization', `Bearer ${apiAuthToken}`);
+      const response = await fetch(input, { ...init, headers, signal: controller.signal });
+      if (response.status === 401 && apiAuthToken) unauthorizedHandler?.();
+      if (isReadRequest(init) && shouldRetryReadResponse(response.status) && attempt < maxAttempts - 1) {
+        await response.body?.cancel();
+        await waitBeforeReadRetry(300 * (2 ** attempt), externalSignal);
+        continue;
+      }
+      return response;
+    } catch (error: unknown) {
+      if (error instanceof ApiError && error.kind === 'cancelled') throw error;
+      if (abortedByCaller) {
+        throw new ApiError('Request cancelled.', 'cancelled', undefined, false, requestId);
+      }
+      const message = error instanceof Error ? error.message : String(error);
+      const networkFailure = isKnownOffline() || /failed to fetch|network request failed|network error|connection refused|load failed/i.test(message);
+      if (isReadRequest(init) && attempt < maxAttempts - 1 && (timedOut || networkFailure)) {
+        await waitBeforeReadRetry(300 * (2 ** attempt), externalSignal);
+        continue;
+      }
+      if (timedOut || controller.signal.aborted) {
+        throw new ApiError('The server took too long to respond.', 'timeout', undefined, true, requestId);
+      }
+      throw new ApiError(message || 'Network request failed.', networkFailure ? 'offline' : 'http', undefined, networkFailure, requestId);
+    } finally {
+      clearTimeout(abortTimer);
+      externalSignal?.removeEventListener('abort', abortFromCaller);
     }
-    const message = error instanceof Error ? error.message : String(error);
-    const networkFailure = isKnownOffline() || /failed to fetch|network request failed|network error|connection refused|load failed/i.test(message);
-    throw new ApiError(message || 'Network request failed.', networkFailure ? 'offline' : 'http', undefined, networkFailure, requestId);
-  } finally {
-    clearTimeout(abortTimer);
-    externalSignal?.removeEventListener('abort', abortFromCaller);
   }
+  throw new ApiError('The server took too long to respond.', 'timeout', undefined, true, requestId);
 }
 
 function extractServerMessage(body: string): string | null {

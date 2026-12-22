@@ -45,6 +45,8 @@ import { ApiError, clearApiAuthToken, fetchWithTimeout, setApiAuthToken, setUnau
 import { getNetworkStatus, refreshNetworkStatus, subscribeNetworkStatus, type NetworkStatus } from './api/network';
 import { fetchFarmerAlerts, type FarmerAlert, type WorkerProfile } from './api/workers';
 import { registerExpoPushToken, unregisterExpoPushToken } from './api/push-notifications';
+import { revokeSession } from './api/auth';
+import { flushPendingMutations, subscribePendingMutations, type PendingMutation } from './api/offline-mutation-queue';
 import { colors, radii, screenBackgroundGradient, shadows, spacing } from './theme';
 import { MotionPressable } from './components/ui';
 
@@ -155,6 +157,9 @@ export default function App() {
   const [authLoading, setAuthLoading] = useState(false);
   const [networkStatus, setNetworkStatus] = useState<NetworkStatus>(() => getNetworkStatus());
   const [networkRefreshing, setNetworkRefreshing] = useState(false);
+  const [pendingMutationSummary, setPendingMutationSummary] = useState({ pending: 0, failed: 0 });
+  const [dataRefreshNonce, setDataRefreshNonce] = useState(0);
+  const previousOnlineRef = useRef(networkStatus.isOnline);
   const signOutRef = useRef<((options?: { skipRemote?: boolean; message?: string }) => Promise<void>) | null>(null);
   const { width } = useWindowDimensions();
   const isWide = width >= 800;
@@ -170,17 +175,56 @@ export default function App() {
 
   useEffect(() => subscribeNetworkStatus(setNetworkStatus), []);
 
+  useEffect(() => subscribePendingMutations((items) => {
+    const scopedItems = items.filter((item: PendingMutation) => (!userId || !item.ownerId || item.ownerId === userId)
+      && (item.status === 'pending' || item.status === 'failed'));
+    setPendingMutationSummary({
+      pending: scopedItems.filter((item) => item.status === 'pending').length,
+      failed: scopedItems.filter((item) => item.status === 'failed').length,
+    });
+  }), [userId]);
+
   const retryNetworkStatus = useCallback(async () => {
     setNetworkRefreshing(true);
     try {
-      await refreshNetworkStatus();
+      const refreshed = await refreshNetworkStatus();
+      if (refreshed.isOnline && userId) {
+        await flushPendingMutations({ includeFailed: true, ownerId: userId });
+        setDataRefreshNonce((nonce) => nonce + 1);
+        setProfileLoadAttempt((attempt) => attempt + 1);
+      }
     } catch {
       // Keep the offline banner visible when the reachability check itself
       // cannot complete. The next NetInfo event will update the state.
     } finally {
       setNetworkRefreshing(false);
     }
-  }, []);
+  }, [userId]);
+
+  useEffect(() => {
+    const wasOnline = previousOnlineRef.current;
+    previousOnlineRef.current = networkStatus.isOnline;
+    if (wasOnline || !networkStatus.isOnline || !userId) return;
+    void flushPendingMutations({ ownerId: userId }).then(() => {
+      setDataRefreshNonce((nonce) => nonce + 1);
+      setProfileLoadAttempt((attempt) => attempt + 1);
+    }).catch((error: unknown) => {
+      if (__DEV__) console.warn('[Farmhands] Pending actions could not be replayed after reconnect.', error);
+    });
+  }, [networkStatus.isOnline, userId]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && networkStatus.isOnline && userId) {
+        void flushPendingMutations({ ownerId: userId }).then(() => {
+          setDataRefreshNonce((nonce) => nonce + 1);
+        }).catch((error: unknown) => {
+          if (__DEV__) console.warn('[Farmhands] Pending actions could not be replayed on app resume.', error);
+        });
+      }
+    });
+    return () => subscription.remove();
+  }, [networkStatus.isOnline, userId]);
 
   useEffect(() => {
     if (!userId || !profile) {
@@ -798,6 +842,13 @@ export default function App() {
         if (__DEV__) console.warn('[Farmhands] Could not mark tractor offline during sign out.', error);
       }
     }
+    if (!options.skipRemote && userId) {
+      try {
+        await revokeSession();
+      } catch (error: unknown) {
+        if (__DEV__) console.warn('[Farmhands] Could not revoke the server session.', error);
+      }
+    }
     await AsyncStorage.removeItem(SESSION_STORAGE_KEY);
     clearApiAuthToken();
     setUserId(null);
@@ -846,7 +897,13 @@ export default function App() {
   return (
     <SafeAreaView style={styles.safe}>
       <StatusBar style="dark" backgroundColor={colors.surface} translucent={false} />
-      <NetworkStatusBanner status={networkStatus} onRetry={() => { void retryNetworkStatus(); }} refreshing={networkRefreshing} />
+      <NetworkStatusBanner
+        status={networkStatus}
+        onRetry={() => { void retryNetworkStatus(); }}
+        refreshing={networkRefreshing}
+        pendingCount={pendingMutationSummary.pending}
+        failedCount={pendingMutationSummary.failed}
+      />
       <LinearGradient
         {...screenBackgroundGradient}
         style={[StyleSheet.absoluteFill, { pointerEvents: 'none' }]}
@@ -924,7 +981,7 @@ export default function App() {
         onChoose={chooseActiveRole}
         onSignOut={() => { void signOut(); }}
       /> : accountSettingsOpen && userId ? <AccountSettingsScreen userId={userId} onBack={() => setAccountSettingsOpen(false)} onDeleted={signOut}             /> : selectedRole === 'labour' && profile?.tractorServiceMode ? supportScreen === 'help' && userId ? <HelpSupportScreen userId={userId} onBack={closeSupport} /> : supportScreen === 'report' && userId ? <ReportBlockScreen reporterId={userId} target={reportTarget} onBack={closeSupport} /> : tractorBookingsOpen && userId ? <LabourRequestsScreen
-        key={`tractor-bookings-${userId}`}
+        key={`tractor-bookings-${userId}-${dataRefreshNonce}`}
         workerId={userId}
         initialRequestId={tractorBookingFocusId ?? undefined}
         bookingsMode
@@ -936,7 +993,7 @@ export default function App() {
         onOpenProfile={openTractorProfile}
         onReportUser={(target) => openReport(target)}
       /> : labourRequestsOpen && userId ? <LabourRequestsScreen
-        key={`tractor-requests-${userId}`}
+        key={`tractor-requests-${userId}-${dataRefreshNonce}`}
         workerId={userId}
         tractorMode
         showBookingTabs
@@ -946,7 +1003,7 @@ export default function App() {
         onOpenProfile={openTractorProfile}
         onReportUser={(target) => openReport(target)}
       /> : <TractorDriverHomeScreen
-        key={`tractor-home-${userId}-${tractorOfferFocusKey}`}
+        key={`tractor-home-${userId}-${tractorOfferFocusKey}-${dataRefreshNonce}`}
         profile={profile}
         initialScreen={tractorDriverInitialScreen}
         onProfileChange={setProfile}
@@ -956,17 +1013,18 @@ export default function App() {
         onSwitchRole={openRoleChooser}
         onSignOut={() => { void signOut(); }}
       /> : selectedRole === 'labour' && userId ? supportScreen === 'help' ? <HelpSupportScreen userId={userId} onBack={closeSupport} /> : supportScreen === 'report' ? <ReportBlockScreen reporterId={userId} target={reportTarget} onBack={closeSupport} /> : labourGroupOpen ? <MakeGroupScreen
-        key={`group-${userId}`}
+        key={`group-${userId}-${dataRefreshNonce}`}
         leaderId={userId}
         leaderName={`${profile!.firstName} ${profile!.lastName}`.trim()}
         leaderArea={profile!.labourArea || profile!.homeAddress}
         onBack={() => setLabourGroupOpen(false)}
       /> : labourReviewsOpen ? <ReviewsScreen
+        key={`labour-reviews-${userId}-${dataRefreshNonce}`}
         userId={userId}
         role="labour"
         onBack={() => setLabourReviewsOpen(false)}
       /> : labourBookingsOpen ? <LabourRequestsScreen
-        key={`bookings-${userId}`}
+        key={`bookings-${userId}-${dataRefreshNonce}`}
         workerId={userId}
         bookingsMode
         showBookingTabs
@@ -976,7 +1034,7 @@ export default function App() {
         onOpenProfile={() => { closeLabourList(); setLabourHomeScreen('profile'); }}
         onReportUser={(target) => openReport(target)}
       /> : labourRequestsOpen ? <LabourRequestsScreen
-        key={`requests-${userId}`}
+        key={`requests-${userId}-${dataRefreshNonce}`}
         workerId={userId}
         showBookingTabs
         onBackToHome={closeLabourList}
@@ -985,7 +1043,7 @@ export default function App() {
         onOpenProfile={() => { closeLabourList(); setLabourHomeScreen('profile'); }}
         onReportUser={(target) => openReport(target)}
       /> : <LabourExperienceScreen
-        key={`${userId}-${labourHomeScreen}`}
+        key={`${userId}-${labourHomeScreen}-${dataRefreshNonce}`}
         userId={userId}
         profile={profile!}
         initialScreen={labourHomeScreen}
@@ -1042,6 +1100,7 @@ export default function App() {
           onBack={() => setRatingTarget(null)}
           onSubmitted={() => setRatingTarget(null)}
         /> : supportScreen === null && profileOpen && userId ? <ProfileScreen
+          key={`farmer-profile-${userId}-${dataRefreshNonce}`}
           userId={userId}
           phone={userPhone ?? ''}
           onBack={() => setProfileOpen(false)}
@@ -1066,6 +1125,7 @@ export default function App() {
           onSwitchRole={openRoleChooser}
         /> : supportScreen === null && !accountSettingsOpen ? <>
           {networkTab === 'find' && <FindWorkersScreen
+            key={`find-${userId}-${dataRefreshNonce}`}
             farmerId={userId ?? ''}
             farms={profile?.farms ?? []}
             homeLocation={{
@@ -1092,6 +1152,7 @@ export default function App() {
             onInitialWorkerRequestConsumed={() => setInitialWorkerToRequest(null)}
           />}
           {networkTab === 'bookings' && userId && <BookingsScreen
+            key={`farmer-bookings-${userId}-${dataRefreshNonce}`}
             farmerId={userId}
             alertCount={farmerAlertCount}
             alertCountError={farmerAlertError || farmerAlertReadError}
@@ -1103,6 +1164,7 @@ export default function App() {
             onReportUser={(target) => openReport(target)}
           />}
           {networkTab === 'alerts' && userId && <AlertsScreen
+            key={`farmer-alerts-${userId}-${dataRefreshNonce}`}
             farmerId={userId}
             onAlertsViewed={markFarmerAlertsSeen}
             onBack={() => goBackNetworkTab()}
@@ -1125,11 +1187,13 @@ export default function App() {
             onOpenProfile={openFarmerProfile}
           />}
           {networkTab === 'workers' && userId && <MyWorkersScreen
+            key={`saved-workers-${userId}-${dataRefreshNonce}`}
             farmerId={userId}
             onBack={() => goBackNetworkTab()}
             onStartRequest={startSavedWorkerRequest}
           />}
           {networkTab === 'reviews' && userId && <ReviewsScreen
+            key={`farmer-reviews-${userId}-${dataRefreshNonce}`}
             userId={userId}
             role="farmer"
             onBack={() => goBackNetworkTab()}

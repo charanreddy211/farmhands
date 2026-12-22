@@ -19,6 +19,22 @@ const requestIds = [];
 const uploadPaths = [];
 let checks = 0;
 
+async function queryDatabase(text, parameters = []) {
+  const client = new Client({
+    host: process.env.DB_HOST || 'localhost',
+    port: Number(process.env.DB_PORT || 5432),
+    user: process.env.DB_USERNAME || 'farmhands',
+    password: process.env.DB_PASSWORD || 'farmhands',
+    database: process.env.DB_DATABASE || 'farmhands',
+  });
+  await client.connect();
+  try {
+    return (await client.query(text, parameters)).rows;
+  } finally {
+    await client.end();
+  }
+}
+
 function farmDate(offset = 0) {
   const date = new Date(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()));
   date.setUTCDate(date.getUTCDate() + offset);
@@ -45,7 +61,7 @@ function pass(label) {
 
 async function call(route, { method = 'GET', body, expected, actorId, headers: suppliedHeaders } = {}) {
   const headers = { ...(suppliedHeaders || {}) };
-  if (!route.startsWith('/auth/')) {
+  if (route !== '/auth/request-otp' && route !== '/auth/verify-otp') {
     const requestText = `${route} ${JSON.stringify(body ?? '')}`;
     const matchedUserId = actorId || userIds.find((userId) => requestText.includes(userId));
     const token = (matchedUserId && authTokens.get(matchedUserId)) || defaultAuthToken;
@@ -76,12 +92,18 @@ async function call(route, { method = 'GET', body, expected, actorId, headers: s
     allowed.includes(response.status),
     `${method} ${route}: expected HTTP ${allowed.join(' or ')}, got ${response.status}: ${typeof data === 'string' ? data : JSON.stringify(data)}`,
   );
-  return { status: response.status, data, requestId: response.headers.get('x-request-id') };
+  return { status: response.status, data, requestId: response.headers.get('x-request-id'), headers: response.headers };
 }
 
 function trackUpload(result, folder) {
   const url = result.data?.url;
   assert.equal(typeof url, 'string', `Expected uploaded file URL for ${folder}`);
+  const key = result.data?.key;
+  if (typeof key === 'string' && key.startsWith('private://')) {
+    const privateParts = key.slice('private://'.length).split('/');
+    uploadPaths.push(path.join(__dirname, '..', 'private-media', ...privateParts));
+    return;
+  }
   const fileName = path.basename(new URL(url, apiBase).pathname);
   uploadPaths.push(path.join(__dirname, '..', 'uploads', folder, fileName));
 }
@@ -181,23 +203,57 @@ async function run() {
   assert.equal(live.data.status, 'ok');
   assert.equal(live.data.service, 'farmhands-api');
   pass('liveness health check');
+  assert.equal(live.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(live.headers.get('x-frame-options'), 'DENY');
+  assert.equal(live.headers.get('referrer-policy'), 'no-referrer');
+  await call('/auth/request-otp', {
+    method: 'POST',
+    body: { phone: `9${'1'.repeat(1_100_000)}` },
+    expected: 413,
+  });
+  pass('security headers and bounded JSON body policy');
   assert.match(live.requestId || '', /^[a-zA-Z0-9._:-]{8,100}$/);
   pass('request correlation ID is returned');
   const ready = await call('/health/ready', { expected: 200 });
   assert.equal(ready.data.database, 'ok');
   pass('database readiness health check');
-  const missingRoute = await call('/route-that-does-not-exist', { expected: 404 });
+  assert.ok(ready.data.asyncJobs && typeof ready.data.asyncJobs === 'object');
+  pass('readiness reports durable async job status');
+  assert.ok(ready.data.metrics && typeof ready.data.metrics.requestCount === 'number');
+  assert.ok(ready.data.metrics.statusCounts && typeof ready.data.metrics.statusCounts === 'object');
+  pass('readiness reports in-process request metrics');
+  const metrics = await call('/health/metrics', { expected: 200 });
+  assert.equal(metrics.data.status, 'ok');
+  assert.ok(metrics.data.metrics && typeof metrics.data.metrics.averageDurationMs === 'number');
+  pass('metrics endpoint reports latency and status totals');
+  const asyncJobs = await queryDatabase(`
+    SELECT "jobKey", "type", "status"
+    FROM "async_jobs"
+    WHERE "jobKey" IN ('requests-maintenance', 'notifications-delivery')
+  `);
+  assert.equal(asyncJobs.length, 2);
+  assert.ok(asyncJobs.every((job) => ['pending', 'processing', 'completed'].includes(job.status)));
+  pass('durable maintenance and notification jobs are scheduled');
+  const missingRoute = await call('/route-that-does-not-exist?latitude=17.1&longitude=78.3', { expected: 404 });
   assert.equal(missingRoute.data.statusCode, 404);
   assert.equal(missingRoute.data.requestId, missingRoute.requestId);
   assert.equal(typeof missingRoute.data.timestamp, 'string');
-  pass('standard API error envelope includes request ID');
+  assert.equal(missingRoute.data.path.includes('latitude'), false);
+  assert.equal(missingRoute.data.path.includes('longitude'), false);
+  pass('standard API error envelope includes request ID without query-string privacy leakage');
 
   const farmerId = await login(farmerPhone, 'farmer');
   const workerId = await login(workerPhone, 'labour');
   const outsiderId = await login(testPhone(3), 'outsider');
   const tractorDriverId = await login(testPhone(4), 'tractor driver');
   const backupTractorDriverId = await login(testPhone(5), 'backup tractor driver');
+  await call('/auth/logout', { method: 'POST', actorId: outsiderId });
+  await call(`/users/${outsiderId}`, { actorId: outsiderId, expected: 401 });
+  const reauthenticatedOutsiderId = await login(testPhone(3), 'outsider session recovery');
+  assert.equal(reauthenticatedOutsiderId, outsiderId);
+  pass('server-side session revocation and re-authentication');
   await call('/auth/verify-otp', { method: 'POST', body: { otp: 'test-code' }, expected: 400 });
+  await call('/auth/request-otp', { method: 'POST', body: { phone: farmerPhone, unexpected: 'must be rejected' }, expected: 400 });
   pass('authentication request validation');
 
   const farmer = await call(`/users/${farmerId}`);
@@ -370,6 +426,31 @@ async function run() {
   assert.ok(options.data.farms.some((farm) => farm.id === `test-farm-${runId}`));
   pass('request form options');
 
+  await call(`/requests/options?farmerId=${workerId}`, { actorId: workerId, expected: 403 });
+  await call('/requests', {
+    method: 'POST',
+    actorId: workerId,
+    body: {
+      title: 'Unauthorized labour request',
+      workType: 'Harvesting',
+      crop: 'Maize',
+      farmLocationId: null,
+      area: 'Akloor',
+      startDate: farmDate(1),
+      endDate: farmDate(1),
+      peopleNeeded: 1,
+      payPerDay: 600,
+      farmerId: workerId,
+      workerIds: [farmerId],
+    },
+    expected: 403,
+  });
+  pass('labour profiles cannot load farmer request options or create farmer requests');
+
+  await call(`/requests?status=open`, { actorId: workerId, expected: 403 });
+  await call(`/workers?from=${farmDate(1)}&to=${farmDate(1)}`, { actorId: workerId, expected: 403 });
+  pass('labour profiles cannot access farmer request lists or worker search');
+
   const searchAlert = await call('/workers/alerts', {
     method: 'POST',
     body: { farmerId, from: farmDate(5), to: farmDate(5), skill: 'Harvesting crops' },
@@ -391,6 +472,18 @@ async function run() {
   assert.equal(dateAvailability.peopleCount, 1);
   assert.equal(dateAvailability.workerCount, 1);
   assert.equal(initialSearch.data.availablePeopleCount, 1);
+  const pagedSearch = await call(`/workers?from=${farmDate(1)}&to=${farmDate(1)}&farmerId=${farmerId}&page=1&pageSize=1`);
+  assert.equal(pagedSearch.data.page, 1);
+  assert.equal(pagedSearch.data.pageSize, 1);
+  assert.ok(Array.isArray(pagedSearch.data.workers));
+  assert.equal(typeof pagedSearch.data.hasMore, 'boolean');
+  assert.equal(pagedSearch.data.nextPage, pagedSearch.data.hasMore ? 2 : null);
+  const secondPage = await call(`/workers?from=${farmDate(1)}&to=${farmDate(1)}&farmerId=${farmerId}&page=2&pageSize=1`);
+  assert.equal(secondPage.data.page, 2);
+  assert.ok(Array.isArray(secondPage.data.workers));
+  await call(`/workers?from=${farmDate(1)}&to=${farmDate(1)}&page=0`, { expected: 400 });
+  await call(`/workers?from=${farmDate(1)}&to=${farmDate(1)}&pageSize=101`, { expected: 400 });
+  pass('worker search pagination metadata, bounded page size, and invalid page validation');
   const twoKmLongitude = 2 * Math.asin(Math.sin(2 / (2 * 6371))) * 180 / Math.PI;
   await call(`/users/${workerId}`, {
     method: 'PATCH',
@@ -456,19 +549,43 @@ async function run() {
   );
   const profileForm = new FormData();
   profileForm.append('file', new Blob([image], { type: 'image/png' }), 'api-test.png');
-  trackUpload(await call(`/users/${workerId}/profile-image`, { method: 'POST', body: profileForm }), 'profile-images');
+  const profileUpload = await call(`/users/${workerId}/profile-image`, { method: 'POST', body: profileForm });
+  trackUpload(profileUpload, 'profile-images');
+  assert.match(profileUpload.data.url, /\/media\/profile-images\//);
+  assert.match(profileUpload.data.key, /^private:\/\/profile-images\//);
+  const signedProfileUrl = new URL(profileUpload.data.url, apiBase);
+  const signedProfileResponse = await fetch(signedProfileUrl);
+  assert.equal(signedProfileResponse.status, 200);
+  const tamperedProfileUrl = new URL(signedProfileUrl);
+  tamperedProfileUrl.searchParams.set('signature', 'tampered');
+  const tamperedProfileResponse = await fetch(tamperedProfileUrl);
+  assert.equal(tamperedProfileResponse.status, 403);
+  await call(`/users/${workerId}`, {
+    method: 'PATCH',
+    body: { profileImageUrl: profileUpload.data.url },
+  });
+  const profileWithPrivateImage = await call(`/users/${workerId}`);
+  assert.match(profileWithPrivateImage.data.profileImageUrl, /\/media\/profile-images\//);
+  assert.ok(Number(profileWithPrivateImage.headers.get('x-ratelimit-limit')) > 0, 'Expected rate-limit response headers');
   const requestForm = new FormData();
   requestForm.append('file', new Blob([image], { type: 'image/png' }), 'api-test.png');
   const requestImage = await call('/requests/image', { method: 'POST', body: requestForm });
   trackUpload(requestImage, 'request-images');
+  assert.match(requestImage.data.url, /\/media\/request-images\//);
+  const signedRequestUrl = new URL(requestImage.data.url, apiBase);
+  const signedRequestResponse = await fetch(signedRequestUrl);
+  assert.equal(signedRequestResponse.status, 200);
   const invalidProfileForm = new FormData();
   invalidProfileForm.append('file', new Blob(['not an image'], { type: 'text/plain' }), 'api-test.txt');
   await call(`/users/${workerId}/profile-image`, { method: 'POST', body: invalidProfileForm, expected: 400 });
   const invalidRequestForm = new FormData();
   invalidRequestForm.append('file', new Blob(['not an image'], { type: 'text/plain' }), 'api-test.txt');
   await call('/requests/image', { method: 'POST', body: invalidRequestForm, expected: 400 });
+  const fakePngProfileForm = new FormData();
+  fakePngProfileForm.append('file', new Blob(['not a PNG'], { type: 'image/png' }), 'api-test.png');
+  await call(`/users/${workerId}/profile-image`, { method: 'POST', body: fakePngProfileForm, expected: 400 });
   await call('/requests/image', { method: 'POST', body: new FormData(), expected: 400 });
-  pass('profile and request image upload plus missing/invalid-file validation');
+  pass('profile and request image upload, signed access, byte validation, and missing/invalid-file validation');
 
   await call('/places/autocomplete?input=');
   await call('/places/reverse-geocode?latitude=91&longitude=200', { expected: 400 });
@@ -517,6 +634,18 @@ async function run() {
   }
 
   const acceptedRequest = await createRequest('accepted booking', farmDate(6));
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  const outboxRows = await queryDatabase(`
+    SELECT "status", "recipientIds", "payload"->'data'->>'requestId' AS "requestId"
+    FROM "notification_outbox"
+    WHERE "payload"->'data'->>'requestId' = $1
+    ORDER BY "createdAt" DESC
+    LIMIT 1
+  `, [acceptedRequest.id]);
+  assert.equal(outboxRows.length, 1);
+  assert.ok(['pending', 'processing', 'sent', 'failed'].includes(outboxRows[0].status));
+  assert.ok(outboxRows[0].recipientIds.includes(workerId));
+  pass('request notification is persisted in the durable outbox');
   const idempotentCreateBody = {
     title: 'API Test idempotent create',
     workType: 'Harvesting',
@@ -689,7 +818,7 @@ async function run() {
   });
   await call(`/requests/${declinedRequest.id}/respond`, {
     method: 'POST',
-    body: { workerId, status: 'accepted', peopleCount: 1 },
+    body: { workerId, status: 'accepted' },
     expected: 400,
   });
   const workerPast = await call(`/requests/worker/${workerId}?bucket=past`);
@@ -714,7 +843,7 @@ async function run() {
   const reviewRequest = await createRequest('completed review', farmDate(9));
   await call(`/requests/${reviewRequest.id}/respond`, {
     method: 'POST',
-    body: { workerId, status: 'accepted', peopleCount: 2 },
+    body: { workerId, status: 'accepted' },
   });
   const db = new Client({
     host: process.env.DB_HOST || 'localhost',

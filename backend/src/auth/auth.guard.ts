@@ -28,11 +28,14 @@ export class AuthGuard implements CanActivate {
     const token = authorization?.startsWith('Bearer ')
       ? authorization.slice('Bearer '.length).trim()
       : '';
-    const userId = token ? readSessionToken(token) : null;
-    if (!userId) throw new UnauthorizedException('Sign in to continue.');
+    const claims = token ? readSessionToken(token) : null;
+    if (!claims) throw new UnauthorizedException('Sign in to continue.');
 
-    const user = await this.users.findOne({ where: { id: userId } });
+    const user = await this.users.findOne({ where: { id: claims.userId } });
     if (!user) throw new UnauthorizedException('Your session has expired. Sign in again.');
+    if (claims.sessionVersion !== user.sessionVersion) {
+      throw new UnauthorizedException('Your session has been signed out. Sign in again.');
+    }
     request.user = { id: user.id };
     return true;
   }

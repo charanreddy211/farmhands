@@ -36,7 +36,15 @@ export class AuthService {
 
     return {
       user: { id: user.id, phone: user.phone },
-      token: createSessionToken(user.id),
+      token: createSessionToken(user.id, user.sessionVersion),
     };
+  }
+
+  async revokeSession(userId: string): Promise<{ revoked: true }> {
+    const user = await this.users.findOne({ where: { id: userId } });
+    if (!user) throw new BadRequestException('Your session has expired. Sign in again.');
+    user.sessionVersion += 1;
+    await this.users.save(user);
+    return { revoked: true };
   }
 }

@@ -11,7 +11,10 @@
     "android": "npx --no-install expo start --android",
     "ios": "npx --no-install expo start --ios",
     "web": "npx --no-install expo start --web",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build:web": "npx expo export --platform web",
+    "test:offline": "node scripts/offline-recovery-test.cjs",
+    "test:ci": "npm run typecheck && npm run test:offline && npm run build:web"
   },
   "dependencies": {
     "@expo-google-fonts/plus-jakarta-sans": "^0.4.2",

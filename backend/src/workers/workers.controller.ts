@@ -162,6 +162,8 @@ export class WorkersController {
     @Query('tractorMode') tractorMode?: 'with_tractor' | 'driver_only' | 'all',
     @Query('durationHours') durationHours?: string,
     @Query('startAt') startAt?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
     @Req() request?: AuthenticatedRequest,
   ) {
     return this.workersService.findAll({
@@ -179,6 +181,8 @@ export class WorkersController {
       tractorMode,
       durationHours,
       startAt,
+      page,
+      pageSize,
     });
   }
 }

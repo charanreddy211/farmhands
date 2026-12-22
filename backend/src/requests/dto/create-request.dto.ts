@@ -1,4 +1,4 @@
-import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsDateString, IsIn, IsInt, IsNotEmpty, IsOptional, IsPositive, IsString, IsUrl, IsUUID, Max, MaxLength, Min } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsDateString, IsIn, IsInt, IsNotEmpty, IsOptional, IsPositive, IsString, IsUUID, Matches, Max, MaxLength, Min } from 'class-validator';
 
 export class CreateRequestDto {
   @IsOptional()
@@ -72,7 +72,8 @@ export class CreateRequestDto {
   workerIds!: string[];
 
   @IsOptional()
-  @IsUrl({ require_protocol: true, protocols: ['http', 'https'], require_tld: false })
+  @IsString()
+  @Matches(/^(https?:\/\/|\/(?:api\/)?media\/|\/uploads\/)/)
   @MaxLength(2048)
   imageUrl?: string | null;
 }

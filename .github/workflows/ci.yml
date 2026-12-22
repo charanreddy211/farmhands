@@ -1,0 +1,88 @@
+name: Farmhands CI
+
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+
+jobs:
+  verify:
+    name: Typecheck, build, web export, and API flows
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: farmhands
+          POSTGRES_PASSWORD: farmhands
+          POSTGRES_DB: farmhands
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U farmhands -d farmhands"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.0
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            backend/package-lock.json
+
+      - name: Install Expo dependencies
+        run: npm ci
+
+      - name: Install API dependencies
+        run: npm ci
+        working-directory: backend
+
+      - name: Verify Expo app and export web bundle
+        run: npm run test:ci
+
+      - name: Verify API typecheck and production build
+        run: npm run typecheck && npm run build
+        working-directory: backend
+
+      - name: Start API for integration tests
+        shell: bash
+        env:
+          NODE_ENV: test
+          USE_LOCAL_SERVICES: true
+          PORT: 3000
+        run: |
+          npm run start > "$RUNNER_TEMP/farmhands-api.log" 2>&1 &
+          for attempt in {1..30}; do
+            if curl --fail --silent http://127.0.0.1:3000/api/health/live > /dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/farmhands-api.log"
+          exit 1
+        working-directory: backend
+
+      - name: Run cross-role API regression suite
+        run: npm run test:api
+        working-directory: backend
+        env:
+          FARMHANDS_API_URL: http://127.0.0.1:3000/api
+
+      - name: Verify operational release readiness
+        run: npm run test:readiness
+        working-directory: backend
+        env:
+          FARMHANDS_API_URL: http://127.0.0.1:3000/api
+
+      - name: Upload API log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: farmhands-api-log
+          path: ${{ runner.temp }}/farmhands-api.log

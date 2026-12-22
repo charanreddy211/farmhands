@@ -2,9 +2,7 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
-  Logger,
   NotFoundException,
-  OnModuleDestroy,
   OnModuleInit,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -54,6 +52,8 @@ import { PlacesService } from '../places/places.service';
 import { FarmerReview } from '../workers/farmer-review.entity';
 import { NotificationsService } from '../notifications/notifications.service';
 import { BookingMessage } from './booking-message.entity';
+import { AsyncJobsService } from '../jobs/async-jobs.service';
+import { MediaService } from '../media/media.service';
 
 export type RequestStatus = RequestEntity['status'];
 export type WorkerRequestBucket = 'new' | 'accepted' | 'past';
@@ -79,10 +79,7 @@ function coordinatesFrom(latitude: number | null, longitude: number | null): Coo
 }
 
 @Injectable()
-export class RequestsService implements OnModuleInit, OnModuleDestroy {
-  private readonly logger = new Logger(RequestsService.name);
-  private offerExpiryTimer: ReturnType<typeof setInterval> | null = null;
-
+export class RequestsService implements OnModuleInit {
   constructor(
     @InjectRepository(RequestEntity)
     private readonly requests: Repository<RequestEntity>,
@@ -101,24 +98,26 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
     private readonly dataSource: DataSource,
     private readonly places: PlacesService,
     private readonly notifications: NotificationsService,
+    private readonly asyncJobs: AsyncJobsService,
+    private readonly media: MediaService,
   ) {}
 
-  onModuleInit(): void {
-    this.offerExpiryTimer = setInterval(() => {
-      void this.expirePendingRequests().catch((error: unknown) => {
-        this.logger.error(
-          'Could not advance expired tractor offers.',
-          error instanceof Error ? error.stack : String(error),
-        );
-      });
-    }, 10_000);
-  }
-
-  onModuleDestroy(): void {
-    if (this.offerExpiryTimer) clearInterval(this.offerExpiryTimer);
+  async onModuleInit(): Promise<void> {
+    this.asyncJobs.registerHandler('requests.maintenance', async () => {
+      await this.expirePendingRequests();
+      await this.completePastBookings();
+    });
+    await this.asyncJobs.ensureRecurringJob('requests-maintenance', 'requests.maintenance');
   }
 
   async findAll(status?: RequestStatus, farmerId?: string): Promise<RequestEntity[]> {
+    if (farmerId) {
+      const farmer = await this.users.findOne({ where: { id: farmerId } });
+      if (!farmer) throw new NotFoundException('Farmer profile not found.');
+      if (!farmer.roles.includes('farmer')) {
+        throw new ForbiddenException('Only farmer profiles can view farmer requests.');
+      }
+    }
     const requests = await this.requests.find({
       where: status ? { status, ...(farmerId ? { farmerId } : {}) } : (farmerId ? { farmerId } : undefined),
       order: { createdAt: 'DESC' },
@@ -131,6 +130,9 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
   async getOptions(farmerId: string) {
     const farmer = await this.users.findOne({ where: { id: farmerId } });
     if (!farmer) throw new NotFoundException('Farmer profile not found.');
+    if (!farmer.roles.includes('farmer')) {
+      throw new ForbiddenException('Only farmer profiles can load request options.');
+    }
     const farmCrops = (farmer.farms ?? []).map((farm) => farm.crop.trim()).filter(Boolean);
     const workTypes = DEFAULT_WORK_TYPES;
     const crops = [...new Set([...DEFAULT_CROPS, ...farmCrops])];
@@ -142,10 +144,14 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
   }
 
   async create(input: CreateRequestDto): Promise<RequestEntity> {
+    const normalizedImageUrl = this.media.toStorageReference(input.imageUrl);
     const serviceType = input.serviceType ?? 'labour';
     if (serviceType === 'tractor' && input.tractorServiceMode !== 'tractor_driver' && input.tractorServiceMode !== 'driver_only') throw new BadRequestException('Choose a tractor service before sending the request.');
     const farmer = await this.users.findOne({ where: { id: input.farmerId } });
     if (!farmer) throw new NotFoundException('Farmer profile not found.');
+    if (!farmer.roles.includes('farmer')) {
+      throw new ForbiddenException('Only farmer profiles can create work requests.');
+    }
     if (input.farmLocationId && !farmer.farms.some((farm) => farm.id === input.farmLocationId)) {
       throw new BadRequestException('The selected farm does not belong to this profile.');
     }
@@ -261,6 +267,7 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
       const request = await manager.getRepository(RequestEntity).save(
         manager.getRepository(RequestEntity).create({
           ...input,
+          imageUrl: normalizedImageUrl ?? null,
           serviceType,
           tractorServiceMode: serviceType === 'tractor' ? input.tractorServiceMode ?? null : null,
           startAt,
@@ -448,7 +455,7 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
         farmer: farmer ? {
           id: farmer.id,
           name: `${farmer.firstName} ${farmer.lastName}`.trim(),
-          profileImageUrl: farmer.profileImageUrl,
+          profileImageUrl: this.media.toClientUrl(farmer.profileImageUrl),
         } : null,
       };
     });
@@ -769,7 +776,7 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
       ...(repeatedDurationHours ? { durationHours: repeatedDurationHours } : {}),
       peopleNeeded: 1,
       payPerDay: request.payPerDay,
-      imageUrl: request.imageUrl,
+      imageUrl: this.media.toClientUrl(request.imageUrl),
       farmerId,
       workerIds: [workerId],
     });
@@ -1247,7 +1254,7 @@ export class RequestsService implements OnModuleInit, OnModuleDestroy {
     return {
       id: user.id,
       name: name || fallbackName || (user.tractorServiceMode ? 'Tractor owner' : user.roles.includes('farmer') ? 'Farmer' : 'Farm worker'),
-      profileImageUrl: user.profileImageUrl,
+      profileImageUrl: this.media.toClientUrl(user.profileImageUrl),
       area: user.labourArea || user.homeAddress,
     };
   }

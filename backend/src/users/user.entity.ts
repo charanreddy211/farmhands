@@ -1,4 +1,4 @@
-import { Column, CreateDateColumn, Entity, PrimaryGeneratedColumn, ValueTransformer } from 'typeorm';
+import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn, ValueTransformer } from 'typeorm';
 
 export type FarmLocation = {
   id: string;
@@ -22,6 +22,15 @@ const dateArrayTransformer: ValueTransformer = {
   }),
 };
 
+@Index('IDX_users_labour_search', ['labourAvailable', 'labourLatitude', 'labourLongitude'], {
+  where: '"labourAvailable" = true AND "labourLatitude" IS NOT NULL AND "labourLongitude" IS NOT NULL',
+})
+@Index('IDX_users_tractor_live_search', ['tractorOnline', 'tractorInRepair', 'tractorLocationUpdatedAt', 'tractorCurrentLatitude', 'tractorCurrentLongitude'], {
+  where: '"tractorOnline" = true AND "tractorInRepair" = false AND "tractorCurrentLatitude" IS NOT NULL AND "tractorCurrentLongitude" IS NOT NULL',
+})
+@Index('IDX_users_tractor_scheduled_search', ['tractorServiceMode', 'tractorInRepair', 'labourLatitude', 'labourLongitude'], {
+  where: '"tractorServiceMode" IS NOT NULL AND "tractorInRepair" = false AND ("labourLatitude" IS NOT NULL OR "homeLatitude" IS NOT NULL)',
+})
 @Entity('users')
 export class User {
   @PrimaryGeneratedColumn('uuid')
@@ -158,4 +167,7 @@ export class User {
 
   @Column({ type: 'timestamptz', nullable: true })
   lastLoginAt!: Date | null;
+
+  @Column({ type: 'integer', default: 0 })
+  sessionVersion!: number;
 }

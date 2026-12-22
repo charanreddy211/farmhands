@@ -1,5 +1,6 @@
-import { API_URL } from './requests';
+import { API_URL, createIdempotencyKey } from './requests';
 import { fetchWithTimeout, readResponse as readApiResponse } from './http';
+import { registerOfflineMutationHandler, runMutationWithQueue } from './offline-mutation-queue';
 
 export type LabourGroup = {
   leaderId: string;
@@ -22,11 +23,34 @@ export async function fetchSuggestedLabourGroupName(leaderId: string): Promise<s
   return result.name;
 }
 
-export async function saveLabourGroup(leaderId: string, input: Pick<LabourGroup, 'name' | 'memberNames' | 'availableMemberNames' | 'workAsGroup'>): Promise<LabourGroup> {
+async function rawSaveLabourGroup(
+  leaderId: string,
+  input: Pick<LabourGroup, 'name' | 'memberNames' | 'availableMemberNames' | 'workAsGroup'>,
+  idempotencyKey: string,
+): Promise<LabourGroup> {
   const response = await fetchWithTimeout(`${API_URL}/groups/${encodeURIComponent(leaderId)}`, {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
     body: JSON.stringify(input),
   });
   return readApiResponse<LabourGroup>(response, 'Could not save your work group. Please try again.');
 }
+
+export async function saveLabourGroup(leaderId: string, input: Pick<LabourGroup, 'name' | 'memberNames' | 'availableMemberNames' | 'workAsGroup'>): Promise<LabourGroup> {
+  const key = createIdempotencyKey('labour-group.save');
+  return runMutationWithQueue({
+    operation: 'labour-group.save',
+    payload: { leaderId, input },
+    idempotencyKey: key,
+    ownerId: leaderId,
+    action: (retryKey) => rawSaveLabourGroup(leaderId, input, retryKey),
+  });
+}
+
+registerOfflineMutationHandler('labour-group.save', (payload, key) => {
+  const value = payload as {
+    leaderId: string;
+    input: Pick<LabourGroup, 'name' | 'memberNames' | 'availableMemberNames' | 'workAsGroup'>;
+  };
+  return rawSaveLabourGroup(value.leaderId, value.input, key);
+});

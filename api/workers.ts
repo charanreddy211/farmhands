@@ -1,5 +1,6 @@
-import { API_URL } from './requests';
+import { API_URL, createIdempotencyKey } from './requests';
 import { fetchWithTimeout, readResponse as readApiResponse } from './http';
+import { registerOfflineMutationHandler, runMutationWithQueue } from './offline-mutation-queue';
 
 export type WorkerProfile = {
   id: string;
@@ -50,6 +51,8 @@ export type WorkerSearchParams = {
   tractorMode?: 'with_tractor' | 'driver_only' | 'all';
   durationHours?: number;
   startAt?: string;
+  page?: number;
+  pageSize?: number;
 };
 
 export type WorkerSearchResponse = {
@@ -57,6 +60,10 @@ export type WorkerSearchResponse = {
   total: number;
   availableCount: number;
   availablePeopleCount: number;
+  page: number;
+  pageSize: number;
+  hasMore: boolean;
+  nextPage: number | null;
   rangeCounts: Record<3 | 5 | 7 | 10 | 15 | 20, number>;
   unlocatedCount: number;
   availabilityByDate: Array<{ date: string; workerCount: number; peopleCount: number }>;
@@ -68,6 +75,7 @@ export type WorkerSearchResponse = {
     farmerRadius: number;
     driverTravelRadius: number;
   };
+  searchTruncated: boolean;
 };
 
 export type WorkerAttendanceStatus = 'all_attended' | 'fewer_attended' | 'nobody_showed' | 'came_late' | 'everything_fine';
@@ -186,6 +194,8 @@ export async function fetchWorkers(params: WorkerSearchParams, signal?: AbortSig
     ...(params.tractorMode && params.tractorMode !== 'all' ? { tractorMode: params.tractorMode } : {}),
     ...(params.durationHours !== undefined ? { durationHours: String(params.durationHours) } : {}),
     ...(params.startAt ? { startAt: params.startAt } : {}),
+    ...(params.page !== undefined ? { page: String(params.page) } : {}),
+    ...(params.pageSize !== undefined ? { pageSize: String(params.pageSize) } : {}),
   });
   if (process.env.NODE_ENV !== 'production') {
     console.info('[Farmhands] worker search started', {
@@ -217,13 +227,24 @@ export async function fetchWorkers(params: WorkerSearchParams, signal?: AbortSig
   }
 }
 
-export async function saveWorkerSearchAlert(params: WorkerSearchParams & { farmerId: string }): Promise<void> {
+async function rawSaveWorkerSearchAlert(params: WorkerSearchParams & { farmerId: string }, idempotencyKey: string): Promise<void> {
   const response = await fetchWithTimeout(`${API_URL}/workers/alerts`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
     body: JSON.stringify(params),
   });
   await readApiResponse<{ saved: boolean }>(response, 'Could not save your worker alert. Please try again.');
+}
+
+export async function saveWorkerSearchAlert(params: WorkerSearchParams & { farmerId: string }): Promise<void> {
+  const key = createIdempotencyKey('worker-search-alert.create');
+  return runMutationWithQueue({
+    operation: 'worker-search-alert.create',
+    payload: params,
+    idempotencyKey: key,
+    ownerId: params.farmerId,
+    action: (retryKey) => rawSaveWorkerSearchAlert(params, retryKey),
+  });
 }
 
 export async function fetchBookingWorkerReview(
@@ -238,13 +259,24 @@ export async function fetchBookingWorkerReview(
   return readApiResponse<BookingWorkerReview>(response, 'Could not load worker feedback. Please try again.');
 }
 
-export async function submitWorkerReview(input: WorkerReviewInput): Promise<{ id: string; saved: boolean }> {
+async function rawSubmitWorkerReview(input: WorkerReviewInput, idempotencyKey: string): Promise<{ id: string; saved: boolean }> {
   const response = await fetchWithTimeout(`${API_URL}/workers/reviews`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
     body: JSON.stringify(input),
   });
   return readApiResponse<{ id: string; saved: boolean }>(response, 'Could not save worker feedback. Please try again.');
+}
+
+export async function submitWorkerReview(input: WorkerReviewInput): Promise<{ id: string; saved: boolean }> {
+  const key = createIdempotencyKey('worker-review.create');
+  return runMutationWithQueue({
+    operation: 'worker-review.create',
+    payload: input,
+    idempotencyKey: key,
+    ownerId: input.farmerId,
+    action: (retryKey) => rawSubmitWorkerReview(input, retryKey),
+  });
 }
 
 export async function fetchBookingFarmerReview(
@@ -259,13 +291,24 @@ export async function fetchBookingFarmerReview(
   return readApiResponse<BookingFarmerReview>(response, 'Could not load farmer feedback. Please try again.');
 }
 
-export async function submitFarmerReview(input: FarmerReviewInput): Promise<{ id: string }> {
+async function rawSubmitFarmerReview(input: FarmerReviewInput, idempotencyKey: string): Promise<{ id: string }> {
   const response = await fetchWithTimeout(`${API_URL}/workers/farmer-reviews`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
     body: JSON.stringify(input),
   });
   return readApiResponse<{ id: string }>(response, 'Could not save farmer feedback. Please try again.');
+}
+
+export async function submitFarmerReview(input: FarmerReviewInput): Promise<{ id: string }> {
+  const key = createIdempotencyKey('farmer-review.create');
+  return runMutationWithQueue({
+    operation: 'farmer-review.create',
+    payload: input,
+    idempotencyKey: key,
+    ownerId: input.workerId,
+    action: (retryKey) => rawSubmitFarmerReview(input, retryKey),
+  });
 }
 
 export async function fetchFarmerRatingSummary(farmerId: string): Promise<FarmerRatingSummary> {
@@ -279,20 +322,54 @@ export async function fetchSavedWorkers(farmerId: string, freeToday = false): Pr
   return readApiResponse<SavedWorkerProfile[]>(response, 'Could not load saved workers. Please try again.');
 }
 
-export async function saveWorker(
+async function rawSaveWorker(
   farmerId: string,
   workerId: string,
-  notifyWhenAvailable = false,
+  notifyWhenAvailable: boolean,
+  idempotencyKey: string,
 ): Promise<void> {
   const response = await fetchWithTimeout(
     `${API_URL}/workers/${encodeURIComponent(farmerId)}/saved/${encodeURIComponent(workerId)}`,
     {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
       body: JSON.stringify({ notifyWhenAvailable }),
     },
   );
   await readApiResponse<{ saved: boolean; workerId: string }>(response, 'Could not save this worker. Please try again.');
+}
+
+export async function saveWorker(
+  farmerId: string,
+  workerId: string,
+  notifyWhenAvailable = false,
+): Promise<void> {
+  const payload = { farmerId, workerId, notifyWhenAvailable };
+  const key = createIdempotencyKey('saved-worker.create');
+  return runMutationWithQueue({
+    operation: 'saved-worker.create',
+    payload,
+    idempotencyKey: key,
+    ownerId: farmerId,
+    action: (retryKey) => rawSaveWorker(farmerId, workerId, notifyWhenAvailable, retryKey),
+  });
+}
+
+async function rawSetWorkerAvailabilityAlert(
+  farmerId: string,
+  workerId: string,
+  notifyWhenAvailable: boolean,
+  idempotencyKey: string,
+): Promise<void> {
+  const response = await fetchWithTimeout(
+    `${API_URL}/workers/${encodeURIComponent(farmerId)}/saved/${encodeURIComponent(workerId)}/alerts`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify({ notifyWhenAvailable }),
+    },
+  );
+  await readApiResponse<{ workerId: string; notifyWhenAvailable: boolean }>(response, 'Could not update this alert. Please try again.');
 }
 
 export async function setWorkerAvailabilityAlert(
@@ -300,26 +377,60 @@ export async function setWorkerAvailabilityAlert(
   workerId: string,
   notifyWhenAvailable: boolean,
 ): Promise<void> {
+  const payload = { farmerId, workerId, notifyWhenAvailable };
+  const key = createIdempotencyKey('saved-worker.alert');
+  return runMutationWithQueue({
+    operation: 'saved-worker.alert',
+    payload,
+    idempotencyKey: key,
+    ownerId: farmerId,
+    action: (retryKey) => rawSetWorkerAvailabilityAlert(farmerId, workerId, notifyWhenAvailable, retryKey),
+  });
+}
+
+async function rawRemoveSavedWorker(farmerId: string, workerId: string, idempotencyKey: string): Promise<void> {
   const response = await fetchWithTimeout(
-    `${API_URL}/workers/${encodeURIComponent(farmerId)}/saved/${encodeURIComponent(workerId)}/alerts`,
-    {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ notifyWhenAvailable }),
-    },
+    `${API_URL}/workers/${encodeURIComponent(farmerId)}/saved/${encodeURIComponent(workerId)}`,
+    { method: 'DELETE', headers: { 'Idempotency-Key': idempotencyKey } },
   );
-  await readApiResponse<{ workerId: string; notifyWhenAvailable: boolean }>(response, 'Could not update this alert. Please try again.');
+  await readApiResponse<{ saved: boolean; workerId: string }>(response, 'Could not remove this worker. Please try again.');
 }
 
 export async function removeSavedWorker(farmerId: string, workerId: string): Promise<void> {
-  const response = await fetchWithTimeout(
-    `${API_URL}/workers/${encodeURIComponent(farmerId)}/saved/${encodeURIComponent(workerId)}`,
-    { method: 'DELETE' },
-  );
-  await readApiResponse<{ saved: boolean; workerId: string }>(response, 'Could not remove this worker. Please try again.');
+  const payload = { farmerId, workerId };
+  const key = createIdempotencyKey('saved-worker.remove');
+  return runMutationWithQueue({
+    operation: 'saved-worker.remove',
+    payload,
+    idempotencyKey: key,
+    ownerId: farmerId,
+    action: (retryKey) => rawRemoveSavedWorker(farmerId, workerId, retryKey),
+  });
 }
 
 export async function fetchFarmerAlerts(farmerId: string): Promise<FarmerAlert[]> {
   const response = await fetchWithTimeout(`${API_URL}/workers/${encodeURIComponent(farmerId)}/alerts`);
   return readApiResponse<FarmerAlert[]>(response, 'Could not load alerts. Please try again.');
 }
+
+registerOfflineMutationHandler('worker-search-alert.create', (payload, key) =>
+  rawSaveWorkerSearchAlert(payload as WorkerSearchParams & { farmerId: string }, key),
+);
+registerOfflineMutationHandler('worker-review.create', (payload, key) =>
+  rawSubmitWorkerReview(payload as WorkerReviewInput, key),
+);
+registerOfflineMutationHandler('farmer-review.create', (payload, key) =>
+  rawSubmitFarmerReview(payload as FarmerReviewInput, key),
+);
+registerOfflineMutationHandler('saved-worker.create', (payload, key) => {
+  const value = payload as { farmerId: string; workerId: string; notifyWhenAvailable: boolean };
+  return rawSaveWorker(value.farmerId, value.workerId, value.notifyWhenAvailable, key);
+});
+registerOfflineMutationHandler('saved-worker.alert', (payload, key) => {
+  const value = payload as { farmerId: string; workerId: string; notifyWhenAvailable: boolean };
+  return rawSetWorkerAvailabilityAlert(value.farmerId, value.workerId, value.notifyWhenAvailable, key);
+});
+registerOfflineMutationHandler('saved-worker.remove', (payload, key) => {
+  const value = payload as { farmerId: string; workerId: string };
+  return rawRemoveSavedWorker(value.farmerId, value.workerId, key);
+});

@@ -2,6 +2,7 @@ import { CallHandler, ExecutionContext, HttpException, Injectable, Logger, NestI
 import { Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import { Observable, catchError, tap, throwError } from 'rxjs';
+import { MetricsService } from './metrics.service';
 
 type ObservedRequest = Request & { requestId?: string; user?: { id?: string } };
 
@@ -15,6 +16,8 @@ function requestIdFromHeader(value: string | string[] | undefined): string | nul
 @Injectable()
 export class RequestObservabilityInterceptor implements NestInterceptor {
   private readonly logger = new Logger('HTTP');
+
+  constructor(private readonly metrics: MetricsService) {}
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
     const http = context.switchToHttp();
@@ -30,12 +33,16 @@ export class RequestObservabilityInterceptor implements NestInterceptor {
       const entry = {
         requestId,
         method: request.method,
-        path: request.originalUrl || request.url,
+        // Never put query parameters into logs. Search and reverse-geocode
+        // requests can contain exact coordinates and user identifiers.
+        path: request.path || request.url.split('?')[0],
         statusCode,
         durationMs: Date.now() - startedAt,
         userId: request.user?.id ?? null,
         ...(error ? { error: error instanceof Error ? error.message : String(error) } : {}),
       };
+      this.metrics.record(statusCode, entry.durationMs);
+      response.setHeader('X-Response-Time-Ms', String(entry.durationMs));
       const serialized = JSON.stringify(entry);
       if (statusCode >= 500) this.logger.error(serialized);
       else this.logger.log(serialized);

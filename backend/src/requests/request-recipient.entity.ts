@@ -1,9 +1,11 @@
-import { Column, Entity, JoinColumn, ManyToOne, PrimaryColumn } from 'typeorm';
+import { Column, Entity, Index, JoinColumn, ManyToOne, PrimaryColumn } from 'typeorm';
 import { RequestEntity } from './request.entity';
 import { User } from '../users/user.entity';
 
 export type RequestRecipientStatus = 'queued' | 'pending' | 'accepted' | 'declined' | 'expired' | 'cancelled';
 
+@Index('IDX_request_recipients_worker_status', ['workerId', 'status'])
+@Index('IDX_request_recipients_request_status', ['requestId', 'status'])
 @Entity('request_recipients')
 export class RequestRecipient {
   @PrimaryColumn({ type: 'uuid' })

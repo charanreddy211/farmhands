@@ -12,6 +12,8 @@ import { PlacesModule } from '../places/places.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { BookingMessage } from './booking-message.entity';
 import { IdempotencyModule } from './idempotency.module';
+import { AsyncJobsModule } from '../jobs/async-jobs.module';
+import { MediaModule } from '../media/media.module';
 
 @Module({
   imports: [
@@ -19,6 +21,8 @@ import { IdempotencyModule } from './idempotency.module';
     IdempotencyModule,
     PlacesModule,
     NotificationsModule,
+    AsyncJobsModule,
+    MediaModule,
   ],
   controllers: [RequestsController],
   providers: [RequestsService],

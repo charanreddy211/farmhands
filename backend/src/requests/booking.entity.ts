@@ -1,4 +1,4 @@
-import { Column, Entity, JoinColumn, ManyToOne, PrimaryColumn } from 'typeorm';
+import { Column, Entity, Index, JoinColumn, ManyToOne, PrimaryColumn } from 'typeorm';
 import { RequestEntity } from './request.entity';
 import { User } from '../users/user.entity';
 
@@ -14,6 +14,8 @@ export type BookingCancellationReason =
   | 'booked_by_mistake'
   | 'other';
 
+@Index('IDX_bookings_worker_status', ['workerId', 'status'])
+@Index('IDX_bookings_farmer_status', ['farmerId', 'status'])
 @Entity('bookings')
 export class Booking {
   @PrimaryColumn({ type: 'uuid' })

@@ -220,6 +220,7 @@ export default function FindWorkersScreen({
   const [distanceStorageWarning, setDistanceStorageWarning] = useState('');
   const [result, setResult] = useState<WorkerSearchResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [slowNetwork, setSlowNetwork] = useState(false);
   const [slowWarningDismissed, setSlowWarningDismissed] = useState(false);
   const [error, setError] = useState('');
@@ -469,6 +470,25 @@ export default function FindWorkersScreen({
       controller.abort();
     };
   }, [searchParams, retryAttempt, distanceReady, location, requestedWorkersLoaded]);
+
+  async function loadMoreWorkers() {
+    if (!result?.hasMore || loadingMore || loading || offlineResults) return;
+    setLoadingMore(true);
+    try {
+      const nextPage = await fetchWorkers({
+        ...searchParams,
+        page: result.nextPage ?? result.page + 1,
+        pageSize: result.pageSize,
+      });
+      setResult((current) => current
+        ? { ...nextPage, workers: [...current.workers, ...nextPage.workers] }
+        : nextPage);
+    } catch (loadMoreError) {
+      setError(loadMoreError instanceof Error ? loadMoreError.message : 'Could not load more worker profiles.');
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   const calendarDays = useMemo(() => {
     const first = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth(), 1);
@@ -1207,6 +1227,16 @@ export default function FindWorkersScreen({
             </Pressable>
           </View>;
         })}
+        {result.hasMore && <Pressable
+          style={styles.loadMoreButton}
+          onPress={() => { void loadMoreWorkers(); }}
+          disabled={loadingMore || offlineResults}
+          accessibilityRole="button"
+          accessibilityLabel="Load more worker profiles"
+        >
+          {loadingMore && <ActivityIndicator size="small" color={colors.primary} />}
+          <Text style={styles.loadMoreText}>{loadingMore ? 'Loading more…' : `Show more · ${result.total - result.workers.length} remaining`}</Text>
+        </Pressable>}
       </View>}
 
     </ScrollView>
@@ -1516,6 +1546,8 @@ const styles = StyleSheet.create({
   summaryEmphasis: { color: colors.text, fontWeight: '800' },
   workerList: { gap: 10 },
   workerListUpdating: { opacity: 0.48 },
+  loadMoreButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 2, borderWidth: 1, borderColor: colors.primary, borderRadius: 24, backgroundColor: colors.surface },
+  loadMoreText: { color: colors.primary, fontSize: 14, fontWeight: '800' },
   selectAllRow: { minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 13, borderRadius: 13, backgroundColor: colors.surface },
   selectAllText: { color: colors.text, fontSize: 13, fontWeight: '700' },
   selectionSummary: { minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 13, borderRadius: 13, backgroundColor: colors.primarySoft },
