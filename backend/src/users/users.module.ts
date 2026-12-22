@@ -5,9 +5,10 @@ import { UsersController } from './users.controller';
 import { UsersService } from './users.service';
 import { LabourGroup } from '../groups/labour-group.entity';
 import { IdempotencyModule } from '../requests/idempotency.module';
+import { MediaModule } from '../media/media.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([User, LabourGroup]), IdempotencyModule],
+  imports: [TypeOrmModule.forFeature([User, LabourGroup]), IdempotencyModule, MediaModule],
   controllers: [UsersController],
   providers: [UsersService],
 })

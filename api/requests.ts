@@ -1,5 +1,6 @@
 import { fetchWithTimeout, readResponse as readApiResponse } from './http';
 import { API_URL } from './config';
+import { registerOfflineMutationHandler, runMutationWithQueue } from './offline-mutation-queue';
 
 export { API_URL };
 
@@ -16,6 +17,25 @@ function mutationHeaders(idempotencyKey?: string): Record<string, string> {
     'Content-Type': 'application/json',
     ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
   };
+}
+
+async function runQueuedMutation<T>(
+  operation: string,
+  payload: unknown,
+  idempotencyKey: string | undefined,
+  action: (key: string) => Promise<T>,
+): Promise<T> {
+  const key = idempotencyKey ?? createIdempotencyKey(operation);
+  return runMutationWithQueue({ operation, payload, idempotencyKey: key, ownerId: getMutationOwner(operation, payload), action });
+}
+
+function getMutationOwner(operation: string, payload: unknown): string | undefined {
+  if (!payload || typeof payload !== 'object') return undefined;
+  const value = payload as Record<string, unknown>;
+  if (typeof value.farmerId === 'string') return value.farmerId;
+  if (typeof value.userId === 'string') return value.userId;
+  if (operation === 'request.respond' && typeof value.workerId === 'string') return value.workerId;
+  return undefined;
 }
 
 export type CreateRequestInput = {
@@ -52,13 +72,17 @@ export async function fetchRequestOptions(farmerId: string): Promise<RequestOpti
   return options;
 }
 
-export async function createRequest(input: CreateRequestInput, idempotencyKey?: string): Promise<LabourRequest> {
+async function rawCreateRequest(input: CreateRequestInput, idempotencyKey: string): Promise<LabourRequest> {
   const response = await fetchWithTimeout(`${API_URL}/requests`, {
     method: 'POST',
     headers: mutationHeaders(idempotencyKey),
     body: JSON.stringify(input),
   });
   return readApiResponse<LabourRequest>(response, 'Could not send the work request. Please try again.');
+}
+
+export async function createRequest(input: CreateRequestInput, idempotencyKey?: string): Promise<LabourRequest> {
+  return runQueuedMutation('request.create', input, idempotencyKey, (key) => rawCreateRequest(input, key));
 }
 
 export type LabourRequest = Omit<CreateRequestInput, 'serviceType' | 'startAt' | 'durationHours' | 'tractorServiceMode'> & {
@@ -163,12 +187,12 @@ export async function fetchWorkerRequests(workerId: string, bucket: WorkerReques
   return readApiResponse<WorkerRequest[]>(response, 'Could not load work requests. Please try again.');
 }
 
-export async function respondToRequest(
+async function rawRespondToRequest(
   requestId: string,
   workerId: string,
   status: 'accepted' | 'declined',
-  declineReason?: RequestDeclineReason,
-  idempotencyKey?: string,
+  declineReason: RequestDeclineReason | undefined,
+  idempotencyKey: string,
 ): Promise<{ requestId: string; workerId: string; status: string }> {
   const response = await fetchWithTimeout(`${API_URL}/requests/${encodeURIComponent(requestId)}/respond`, {
     method: 'POST',
@@ -176,6 +200,19 @@ export async function respondToRequest(
     body: JSON.stringify({ workerId, status, declineReason }),
   });
   return readApiResponse<{ requestId: string; workerId: string; status: string }>(response, 'Could not save your response. Please try again.');
+}
+
+export async function respondToRequest(
+  requestId: string,
+  workerId: string,
+  status: 'accepted' | 'declined',
+  declineReason?: RequestDeclineReason,
+  idempotencyKey?: string,
+): Promise<{ requestId: string; workerId: string; status: string }> {
+  const payload = { requestId, workerId, status, declineReason };
+  return runQueuedMutation('request.respond', payload, idempotencyKey, (key) =>
+    rawRespondToRequest(requestId, workerId, status, declineReason, key),
+  );
 }
 
 export async function fetchBookings(userId: string, role: 'farmer' | 'labour', bucket: BookingBucket): Promise<BookingListItem[]> {
@@ -205,7 +242,7 @@ export async function fetchBookingMessages(requestId: string, workerId: string, 
   return messages;
 }
 
-export async function sendBookingMessage(requestId: string, workerId: string, userId: string, message: string, idempotencyKey?: string): Promise<BookingMessage> {
+async function rawSendBookingMessage(requestId: string, workerId: string, userId: string, message: string, idempotencyKey: string): Promise<BookingMessage> {
   const response = await fetchWithTimeout(
     `${API_URL}/requests/bookings/${encodeURIComponent(requestId)}/${encodeURIComponent(workerId)}/messages`,
     {
@@ -217,12 +254,19 @@ export async function sendBookingMessage(requestId: string, workerId: string, us
   return readApiResponse<BookingMessage>(response, 'Could not send your message. Please try again.');
 }
 
-export async function cancelBooking(
+export async function sendBookingMessage(requestId: string, workerId: string, userId: string, message: string, idempotencyKey?: string): Promise<BookingMessage> {
+  const payload = { requestId, workerId, userId, message };
+  return runQueuedMutation('booking.message', payload, idempotencyKey, (key) =>
+    rawSendBookingMessage(requestId, workerId, userId, message, key),
+  );
+}
+
+async function rawCancelBooking(
   requestId: string,
   workerId: string,
   userId: string,
   reason: BookingCancellationReason,
-  idempotencyKey?: string,
+  idempotencyKey: string,
 ): Promise<void> {
   const response = await fetchWithTimeout(
     `${API_URL}/requests/bookings/${encodeURIComponent(requestId)}/${encodeURIComponent(workerId)}/cancel`,
@@ -235,12 +279,25 @@ export async function cancelBooking(
   await readApiResponse<{ requestId: string; workerId: string; status: string }>(response, 'Could not cancel this booking. Please try again.');
 }
 
-export async function updateTractorBookingProgress(
+export async function cancelBooking(
+  requestId: string,
+  workerId: string,
+  userId: string,
+  reason: BookingCancellationReason,
+  idempotencyKey?: string,
+): Promise<void> {
+  const payload = { requestId, workerId, userId, reason };
+  return runQueuedMutation('booking.cancel', payload, idempotencyKey, (key) =>
+    rawCancelBooking(requestId, workerId, userId, reason, key),
+  );
+}
+
+async function rawUpdateTractorBookingProgress(
   requestId: string,
   workerId: string,
   userId: string,
   progress: TractorBookingProgress,
-  idempotencyKey?: string,
+  idempotencyKey: string,
 ): Promise<{ requestId: string; workerId: string; status: 'confirmed' | 'completed'; tractorProgress: TractorBookingProgress }> {
   const response = await fetchWithTimeout(
     `${API_URL}/requests/bookings/${encodeURIComponent(requestId)}/${encodeURIComponent(workerId)}/progress`,
@@ -256,11 +313,24 @@ export async function updateTractorBookingProgress(
   );
 }
 
-export async function cancelRequest(
+export async function updateTractorBookingProgress(
+  requestId: string,
+  workerId: string,
+  userId: string,
+  progress: TractorBookingProgress,
+  idempotencyKey?: string,
+): Promise<{ requestId: string; workerId: string; status: 'confirmed' | 'completed'; tractorProgress: TractorBookingProgress }> {
+  const payload = { requestId, workerId, userId, progress };
+  return runQueuedMutation('tractor.progress', payload, idempotencyKey, (key) =>
+    rawUpdateTractorBookingProgress(requestId, workerId, userId, progress, key),
+  );
+}
+
+async function rawCancelRequest(
   requestId: string,
   userId: string,
-  reason?: BookingCancellationReason,
-  idempotencyKey?: string,
+  reason: BookingCancellationReason | undefined,
+  idempotencyKey: string,
 ): Promise<void> {
   const response = await fetchWithTimeout(`${API_URL}/requests/${encodeURIComponent(requestId)}/cancel`, {
     method: 'POST',
@@ -269,4 +339,40 @@ export async function cancelRequest(
   });
   await readApiResponse<{ requestId: string; status: string }>(response, 'Could not cancel this request. Please try again.');
 }
+
+export async function cancelRequest(
+  requestId: string,
+  userId: string,
+  reason?: BookingCancellationReason,
+  idempotencyKey?: string,
+): Promise<void> {
+  const payload = { requestId, userId, reason };
+  return runQueuedMutation('request.cancel', payload, idempotencyKey, (key) =>
+    rawCancelRequest(requestId, userId, reason, key),
+  );
+}
+
+registerOfflineMutationHandler('request.create', (payload, key) =>
+  rawCreateRequest(payload as CreateRequestInput, key),
+);
+registerOfflineMutationHandler('request.respond', (payload, key) => {
+  const value = payload as { requestId: string; workerId: string; status: 'accepted' | 'declined'; declineReason?: RequestDeclineReason };
+  return rawRespondToRequest(value.requestId, value.workerId, value.status, value.declineReason, key);
+});
+registerOfflineMutationHandler('booking.message', (payload, key) => {
+  const value = payload as { requestId: string; workerId: string; userId: string; message: string };
+  return rawSendBookingMessage(value.requestId, value.workerId, value.userId, value.message, key);
+});
+registerOfflineMutationHandler('booking.cancel', (payload, key) => {
+  const value = payload as { requestId: string; workerId: string; userId: string; reason: BookingCancellationReason };
+  return rawCancelBooking(value.requestId, value.workerId, value.userId, value.reason, key);
+});
+registerOfflineMutationHandler('tractor.progress', (payload, key) => {
+  const value = payload as { requestId: string; workerId: string; userId: string; progress: TractorBookingProgress };
+  return rawUpdateTractorBookingProgress(value.requestId, value.workerId, value.userId, value.progress, key);
+});
+registerOfflineMutationHandler('request.cancel', (payload, key) => {
+  const value = payload as { requestId: string; userId: string; reason?: BookingCancellationReason };
+  return rawCancelRequest(value.requestId, value.userId, value.reason, key);
+});
 

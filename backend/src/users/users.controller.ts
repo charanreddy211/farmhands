@@ -2,8 +2,6 @@ import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post,
 import { AuthenticatedRequest } from '../auth/auth.guard';
 import { assertSelf } from '../auth/authorization';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { randomUUID } from 'node:crypto';
-import { rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { getImageExtension } from '../image-upload';
 import { UpdateProfileDto } from './dto/update-profile.dto';
@@ -12,12 +10,14 @@ import { UsersService } from './users.service';
 import { allowedFarmWorkSkills } from '../workers/farm-work-skills';
 import { TRACTOR_BRANDS, TRACTOR_MODELS_BY_BRAND } from './tractor-models';
 import { getIdempotencyKey, IdempotencyService } from '../requests/idempotency.service';
+import { MediaService } from '../media/media.service';
 
 @Controller('users')
 export class UsersController {
   constructor(
     private readonly usersService: UsersService,
     private readonly idempotency: IdempotencyService,
+    private readonly media: MediaService,
   ) {}
 
   @Get('tractor-models')
@@ -92,14 +92,17 @@ export class UsersController {
       tractorCurrentLatitude,
       tractorCurrentLongitude,
       tractorLocationUpdatedAt,
+      sessionVersion,
       ...profile
     } = user;
     void tractorCurrentLatitude;
     void tractorCurrentLongitude;
     void tractorLocationUpdatedAt;
+    void sessionVersion;
     return {
       ...profile,
       labourSkills: allowedFarmWorkSkills(profile.labourSkills),
+      profileImageUrl: this.media.toClientUrl(profile.profileImageUrl),
       labourLatitude: null,
       labourLongitude: null,
       labourLocationSet: labourLatitude !== null && labourLongitude !== null,
@@ -108,8 +111,8 @@ export class UsersController {
 
   @Post(':id/profile-image')
   @UseInterceptors(FileInterceptor('file', {
-    dest: join(__dirname, '..', '..', 'uploads', 'profile-images'),
-    limits: { fileSize: 5 * 1024 * 1024 },
+    dest: join(__dirname, '..', '..', 'private-media', 'profile-images'),
+    limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 10, parts: 12 },
     fileFilter: (_request, file, callback) => {
       if (!getImageExtension(file.mimetype)) {
         callback(new BadRequestException('Upload a JPEG, PNG, WebP, or HEIC image.'), false);
@@ -125,10 +128,7 @@ export class UsersController {
   ) {
     assertSelf(request.user.id, id);
     if (!file) throw new BadRequestException('Choose an image to upload.');
-    const extension = getImageExtension(file.mimetype);
-    if (!extension) throw new BadRequestException('Upload a JPEG, PNG, WebP, or HEIC image.');
-    const fileName = `${randomUUID()}${extension}`;
-    await rename(file.path, join(__dirname, '..', '..', 'uploads', 'profile-images', fileName));
-    return { url: `/uploads/profile-images/${fileName}` };
+    const key = await this.media.storeUploadedFile(file.path, 'profile-images', file.mimetype);
+    return { key, url: this.media.toClientUrl(key) };
   }
 }

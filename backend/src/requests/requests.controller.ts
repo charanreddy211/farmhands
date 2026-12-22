@@ -1,7 +1,5 @@
 import { BadRequestException, Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, Req, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { randomUUID } from 'node:crypto';
-import { rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { getImageExtension } from '../image-upload';
 import { CreateRequestDto } from './dto/create-request.dto';
@@ -13,6 +11,7 @@ import { SendBookingMessageDto } from './dto/send-booking-message.dto';
 import { UpdateTractorBookingProgressDto } from './dto/update-tractor-booking-progress.dto';
 import { AuthenticatedRequest } from '../auth/auth.guard';
 import { getIdempotencyKey, IdempotencyService } from './idempotency.service';
+import { MediaService } from '../media/media.service';
 
 function isWorkerRequestBucket(value: string): value is WorkerRequestBucket {
   return workerRequestBuckets.some((bucket) => bucket === value);
@@ -31,6 +30,7 @@ export class RequestsController {
   constructor(
     private readonly requestsService: RequestsService,
     private readonly idempotency: IdempotencyService,
+    private readonly media: MediaService,
   ) {}
 
   @Get()
@@ -200,8 +200,8 @@ export class RequestsController {
 
   @Post('image')
   @UseInterceptors(FileInterceptor('file', {
-    dest: join(__dirname, '..', '..', 'uploads', 'request-images'),
-    limits: { fileSize: 5 * 1024 * 1024 },
+    dest: join(__dirname, '..', '..', 'private-media', 'request-images'),
+    limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 10, parts: 12 },
     fileFilter: (_request, file, callback) => {
       if (!getImageExtension(file.mimetype)) {
         callback(new BadRequestException('Upload a JPEG, PNG, WebP, or HEIC image.'), false);
@@ -212,10 +212,7 @@ export class RequestsController {
   }))
   async uploadRequestImage(@UploadedFile() file: { path: string; mimetype: string } | undefined) {
     if (!file) throw new BadRequestException('Choose an image to upload.');
-    const extension = getImageExtension(file.mimetype);
-    if (!extension) throw new BadRequestException('Upload a JPEG, PNG, WebP, or HEIC image.');
-    const fileName = `${randomUUID()}${extension}`;
-    await rename(file.path, join(__dirname, '..', '..', 'uploads', 'request-images', fileName));
-    return { url: `/uploads/request-images/${fileName}` };
+    const key = await this.media.storeUploadedFile(file.path, 'request-images', file.mimetype);
+    return { key, url: this.media.toClientUrl(key) };
   }
 }

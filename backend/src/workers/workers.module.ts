@@ -13,9 +13,10 @@ import { LabourGroup } from '../groups/labour-group.entity';
 import { PlacesModule } from '../places/places.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { IdempotencyModule } from '../requests/idempotency.module';
+import { MediaModule } from '../media/media.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([User, WorkerReview, FarmerReview, WorkerSearchAlert, Booking, SavedWorker, RequestRecipient, LabourGroup]), PlacesModule, NotificationsModule, IdempotencyModule],
+  imports: [TypeOrmModule.forFeature([User, WorkerReview, FarmerReview, WorkerSearchAlert, Booking, SavedWorker, RequestRecipient, LabourGroup]), PlacesModule, NotificationsModule, IdempotencyModule, MediaModule],
   controllers: [WorkersController],
   providers: [WorkersService],
 })

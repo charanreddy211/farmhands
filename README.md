@@ -28,7 +28,19 @@ npm install
 npm run start:dev
 ```
 
-The backend uses `USE_LOCAL_SERVICES` to select its database. It defaults to local PostgreSQL in development and to `DATABASE_URL` in production; set `USE_LOCAL_SERVICES=false` explicitly on the production backend. The app uses `EXPO_PUBLIC_API_URL` when configured, otherwise it defaults to `http://localhost:3000/api` in development and the Render API in production. For local backend development, PostgreSQL defaults to `localhost:5432` with database/user/password `farmhands`. For production, set `NODE_ENV=production` and configure `DATABASE_URL` in the backend hosting service (for example, Render's environment settings) with your Neon PostgreSQL connection string. Use Neon’s pooled connection string with SSL enabled. The backend runs its TypeORM migrations on startup in production. Keep the connection string private, and rotate its password if it has been shared.
+The backend uses `USE_LOCAL_SERVICES` to select its database. It defaults to local PostgreSQL in development and to `DATABASE_URL` in non-local environments; set `USE_LOCAL_SERVICES=false` explicitly on staging and production. The app uses `EXPO_PUBLIC_API_URL` when configured, otherwise it defaults to `http://localhost:3000/api` in development and the Render API in production. For local backend development, PostgreSQL defaults to `127.0.0.1:5432` with database/user/password `farmhands` (override with `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`, or `DB_DATABASE`). For staging and production, set `NODE_ENV` and configure `DATABASE_URL` in the backend hosting service (for example, Render's environment settings) with your Neon PostgreSQL connection string. Use Neon’s pooled connection string with SSL enabled. Local disposable services may synchronize; staging and production run reviewed TypeORM migrations on startup and do not synchronize. Keep the connection string private, and rotate its password if it has been shared.
+
+## Quality and scaling checks
+
+Run the same release gates locally that run in GitHub Actions:
+
+```bash
+npm run test:ci
+cd backend
+npm run test:ci
+```
+
+The backend API suite creates isolated farmer, labour, tractor-driver, and outsider accounts, exercises the cross-role booking lifecycle, and removes its temporary records. To inspect PostgreSQL plans without changing data, start PostgreSQL and run `npm run benchmark:search`; set `FARMHANDS_EXPLAIN_ANALYZE=true` with production-like staging data when measured execution time is needed. Worker search has a 5,000-candidate safety ceiling and reports `searchTruncated`, so the next scale step can move to PostGIS or a dedicated search read model without silently returning an unbounded response.
 
 Requests are stored in PostgreSQL and loaded from the API when the Home screen opens. For Expo Go on a physical device, set `EXPO_PUBLIC_API_URL` to the computer's LAN address (for example, `http://192.168.1.20:3000/api`); `localhost` refers to the device itself.
 
@@ -42,7 +54,9 @@ Tractor drivers can set daily online hours, travel time between jobs, and a repa
 
 Tractor requests are dispatched one driver at a time in nearest-first search order. Each driver gets a limited time; a decline or timeout advances the offer to the next queued driver, and the farmer can cancel the queue while it is open. The driver updates the accepted booking through accepted, on-the-way, arrived, working, and done stages. Exact farm coordinates and the live driver pin are available only to the two parties after acceptance. Cancellation reasons and timestamps are stored; a reliability-score penalty is not calculated by the current backend.
 
-Profile and request photos can be selected from the device and are uploaded to `backend/uploads/`. Keep this directory on persistent storage when deploying the backend; uploads are limited to 5 MB per image.
+Profile and request photos can be selected from the device and are stored in the private `backend/private-media/` area. New uploads are returned through short-lived HMAC-signed `/api/media/...` URLs and are limited to JPEG, PNG, WebP, or HEIC files up to 5 MB. Set `MEDIA_SIGNING_SECRET` and keep private media on persistent storage; for production, replace the local media adapter with private object storage before using multiple API instances. Legacy files under `backend/uploads/` remain only for migration compatibility.
+
+Uploads also validate the file signature and image dimensions, reject multipart abuse, and are rate-limited separately from normal API traffic. The API returns `X-RateLimit-*` headers and HTTP 429 with `Retry-After` when a client exceeds its configured budget. The current limiter is process-local; production multi-instance deployments should move the counters to Redis or another shared store.
 
 The Find Workers screen loads labour profiles from PostgreSQL through the workers API. Worker profiles are users with the `labour` role; search exposes display name, labour area, skills, daily rate, travel radius, date availability, driving distance, and review aggregates, never phone number or home address. Workers select their work area by searching Places; farmers select a search location or use a saved farm location for driving-distance filtering. Labour request details show worker-to-farm driving distance when both saved locations have coordinates. Labour setup, skills, and date-specific availability are persisted on the user profile. For each available date, workers choose between themselves and the roster members marked ready; accepting a farmer's request uses that saved headcount, capped at the farmer's remaining need. Farmers can rate workers, and workers can rate farmers, once per completed booking after 5 a.m. India time the day after the work ends. In-app feedback reminders appear for both parties until they submit feedback. My workers combines saved profiles with completed/confirmed booking history. Saved search alerts are evaluated against current worker availability in the Alerts screen; per-worker availability notification preferences are persisted, but background push/SMS for saved-search matches is not configured. No sample workers or reviews are inserted.
 
@@ -54,7 +68,7 @@ The first login flow is mobile OTP. Enter any non-empty OTP during development; 
 
 API routes:
 
-- `GET /api/workers?from=YYYY-MM-DD&to=YYYY-MM-DD` (database-backed worker search; optional latitude/longitude, maxDistanceKm, minRating, skill, query, farmerId, and workedWithMe filters)
+- `GET /api/workers?from=YYYY-MM-DD&to=YYYY-MM-DD` (database-backed worker/tractor search; optional latitude/longitude, maxDistanceKm, minRating, skill, query, farmerId, workedWithMe, serviceType, tractorMode, durationHours, and startAt filters; supports bounded `page`/`pageSize` pagination with `hasMore`)
 - `POST /api/workers/alerts` (save a farmer's worker search criteria; saved-search alerts are in-app only)
 - `GET /api/workers/:farmerId/alerts` (booking/request events, feedback reminders, and saved searches with currently available matches)
 - `POST /api/workers/reviews` and `GET /api/workers/reviews/:requestId/:workerId?farmerId=:id` (submit/query one rating per completed booking, including attendance and tags)

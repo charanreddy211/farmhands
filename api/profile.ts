@@ -1,5 +1,6 @@
-import { API_URL } from './requests';
+import { API_URL, createIdempotencyKey } from './requests';
 import { fetchWithTimeout, readResponse as readApiResponse } from './http';
+import { registerOfflineMutationHandler, runMutationWithQueue } from './offline-mutation-queue';
 import { Platform } from 'react-native';
 import type { ImagePickerAsset } from 'expo-image-picker';
 
@@ -83,19 +84,30 @@ export async function fetchTractorBrands(): Promise<TractorBrandOption[]> {
   return readApiResponse<TractorBrandOption[]>(response, 'Could not load tractor companies. Please try again.');
 }
 
-export async function updateProfile(userId: string, input: UpdateProfileInput): Promise<UserProfile> {
+async function rawUpdateProfile(userId: string, input: UpdateProfileInput, idempotencyKey: string): Promise<UserProfile> {
   const response = await fetchWithTimeout(`${API_URL}/users/${encodeURIComponent(userId)}`, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
     body: JSON.stringify(input),
   });
   return readApiResponse<UserProfile>(response, 'Could not save your profile. Please try again.');
 }
 
+export async function updateProfile(userId: string, input: UpdateProfileInput, idempotencyKey?: string): Promise<UserProfile> {
+  const key = idempotencyKey ?? createIdempotencyKey('profile.update');
+  return runMutationWithQueue({
+    operation: 'profile.update',
+    payload: { userId, input },
+    idempotencyKey: key,
+    ownerId: userId,
+    action: (retryKey) => rawUpdateProfile(userId, input, retryKey),
+  });
+}
+
 export async function updateTractorLocation(userId: string, latitude: number, longitude: number): Promise<void> {
   const response = await fetchWithTimeout(`${API_URL}/users/${encodeURIComponent(userId)}/tractor-location`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': createIdempotencyKey('tractor.location') },
     body: JSON.stringify({ latitude, longitude }),
   });
   await readApiResponse<{ updated: true }>(response, 'Could not update your live location.');
@@ -123,6 +135,14 @@ export async function uploadProfileImage(userId: string, asset: ImagePickerAsset
 }
 
 export async function deleteAccount(userId: string): Promise<void> {
-  const response = await fetchWithTimeout(`${API_URL}/users/${encodeURIComponent(userId)}`, { method: 'DELETE' });
+  const response = await fetchWithTimeout(`${API_URL}/users/${encodeURIComponent(userId)}`, {
+    method: 'DELETE',
+    headers: { 'Idempotency-Key': createIdempotencyKey('account.delete') },
+  });
   await readApiResponse<{ deleted: true }>(response, 'Could not delete your account. Please try again.');
 }
+
+registerOfflineMutationHandler('profile.update', (payload, key) => {
+  const value = payload as { userId: string; input: UpdateProfileInput };
+  return rawUpdateProfile(value.userId, value.input, key);
+});

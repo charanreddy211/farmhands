@@ -22,6 +22,7 @@ import { currentFarmDate, filterCurrentAvailabilityDates, isReviewReminderDue, i
 import { isWithinTractorOnlineHours, tractorIntervalsConflict } from '../common/tractor-availability';
 import { allowedFarmWorkSkills } from './farm-work-skills';
 import { NotificationsService } from '../notifications/notifications.service';
+import { MediaService } from '../media/media.service';
 
 type WorkerSearchInput = {
   from?: string;
@@ -38,10 +39,19 @@ type WorkerSearchInput = {
   tractorMode?: 'with_tractor' | 'driver_only' | 'all';
   durationHours?: string;
   startAt?: string;
+  page?: string;
+  pageSize?: string;
 };
 
 const DISTANCE_RANGES_KM = [3, 5, 7, 10, 15, 20] as const;
 const DISTANCE_EPSILON_KM = 1e-9;
+const DEFAULT_SEARCH_PAGE_SIZE = 100;
+const MAX_SEARCH_PAGE_SIZE = 100;
+// Protect the API from loading an unbounded candidate set while the product
+// still uses application-side distance and availability rules. The query-plan
+// benchmark documents when this ceiling should be replaced by a spatial index.
+const MAX_SEARCH_CANDIDATES = 5000;
+const MAX_ROUTE_DESTINATIONS_PER_SEARCH = 100;
 
 function isWithinDistance(distanceKm: number, radiusKm: number): boolean {
   return distanceKm <= radiusKm + DISTANCE_EPSILON_KM;
@@ -94,6 +104,15 @@ function parseNumber(value: string | undefined, name: string, minimum: number, m
   return parsed;
 }
 
+function parseInteger(value: string | undefined, name: string, minimum: number, maximum: number, fallback: number): number {
+  if (value === undefined || value === '') return fallback;
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < minimum || parsed > maximum) {
+    throw new BadRequestException(`${name} must be a whole number between ${minimum} and ${maximum}.`);
+  }
+  return parsed;
+}
+
 @Injectable()
 export class WorkersService {
   private readonly logger = new Logger(WorkersService.name);
@@ -110,6 +129,7 @@ export class WorkersService {
     private readonly dataSource: DataSource,
     private readonly places: PlacesService,
     private readonly notifications: NotificationsService,
+    private readonly media: MediaService,
   ) {}
 
   private async notifySavedWorkerAvailability(farmerId: string): Promise<void> {
@@ -469,7 +489,7 @@ export class WorkersService {
             farmerName: `${latestReview.farmerFirstName} ${latestReview.farmerLastName}`.trim(),
             createdAt: latestReview.createdAt,
           } : null,
-          profileImageUrl: worker.profileImageUrl,
+          profileImageUrl: this.media.toClientUrl(worker.profileImageUrl),
           saved: Boolean(savedWorker),
           notifyWhenAvailable: savedWorker?.notifyWhenAvailable ?? false,
           bookedThrough,
@@ -697,6 +717,7 @@ export class WorkersService {
   }
 
   async findAll(input: WorkerSearchInput) {
+    const searchStartedAt = Date.now();
     const from = parseDate(input.from, 'from');
     const to = parseDate(input.to, 'to');
     if ((from && !to) || (!from && to) || (from && to && to < from)) {
@@ -723,6 +744,13 @@ export class WorkersService {
     const farmerId = input.farmerId?.trim();
     const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
     if (farmerId && !uuidPattern.test(farmerId)) throw new BadRequestException('farmerId must be a valid user ID.');
+    if (farmerId) {
+      const farmer = await this.users.findOne({ where: { id: farmerId } });
+      if (!farmer) throw new NotFoundException('Farmer profile not found.');
+      if (!farmer.roles.includes('farmer')) {
+        throw new ForbiddenException('Only farmer profiles can search for workers.');
+      }
+    }
     if (input.workedWithMe && !farmerId) {
       throw new BadRequestException('A valid farmerId is required for work-history filtering.');
     }
@@ -730,6 +758,8 @@ export class WorkersService {
     if (input.skill && input.skill.trim().length > 40) throw new BadRequestException('Skill must be 40 characters or fewer.');
 
     const serviceType = input.serviceType === 'tractor' ? 'tractor' : 'labour';
+    const page = parseInteger(input.page, 'page', 1, 10_000, 1);
+    const pageSize = parseInteger(input.pageSize, 'pageSize', 1, MAX_SEARCH_PAGE_SIZE, DEFAULT_SEARCH_PAGE_SIZE);
     const tractorDurationHours = serviceType === 'tractor'
       ? parseNumber(input.durationHours, 'durationHours', 1, 12)
       : undefined;
@@ -776,7 +806,7 @@ export class WorkersService {
         .andWhere('recipient.status IN (:...activeStatuses)', { activeStatuses: ['pending', 'queued'] })
         .getRawMany<{ workerId: string }>()).map(({ workerId }) => workerId))
       : new Set<string>();
-    const workers = await this.users.createQueryBuilder('user')
+    const workerCandidates = await this.users.createQueryBuilder('user')
       .where(':role = ANY(user.roles)', { role: 'labour' })
       // A dual-role account may be available as labour, but it must never be
       // offered to itself when the same account is searching as a farmer.
@@ -797,7 +827,10 @@ export class WorkersService {
       .andWhere(serviceType === 'tractor' && input.tractorMode === 'driver_only' ? 'user.tractorServiceMode = :driverOnlyMode' : '1=1', { driverOnlyMode: 'driver_only' })
       .orderBy('user.firstName', 'ASC')
       .addOrderBy('user.lastName', 'ASC')
+      .take(MAX_SEARCH_CANDIDATES + 1)
       .getMany();
+    const searchTruncated = workerCandidates.length > MAX_SEARCH_CANDIDATES;
+    const workers = workerCandidates.slice(0, MAX_SEARCH_CANDIDATES);
     const workerIds = workers.map((worker) => worker.id);
     const activeBookings = workerIds.length
       ? await this.bookings.createQueryBuilder('booking')
@@ -1000,11 +1033,19 @@ export class WorkersService {
         } : null,
         _coordinates: coordinates,
         _needsRoute: directDistanceKm !== null && directDistanceKm <= routeDistanceLimitKm,
+        _directDistanceKm: directDistanceKm,
         _travelRadiusKm: travelRadiusKm,
       }];
     });
-    const routeCandidates = candidates.filter((worker) => worker._coordinates && worker._needsRoute);
-    const routeDestinations = routeCandidates.flatMap((worker) => worker._coordinates ? [worker._coordinates] : []);
+    // Keep external route-provider usage bounded. The nearest candidates get
+    // road distances; any remaining candidate keeps a clearly marked
+    // straight-line estimate so it is still usable without unbounded API cost.
+    const routeCandidates = candidates
+      .filter((worker) => worker._coordinates && worker._needsRoute)
+      .sort((left, right) => (left._directDistanceKm ?? Number.POSITIVE_INFINITY)
+        - (right._directDistanceKm ?? Number.POSITIVE_INFINITY));
+    const routedCandidates = routeCandidates.slice(0, MAX_ROUTE_DESTINATIONS_PER_SEARCH);
+    const routeDestinations = routedCandidates.flatMap((worker) => worker._coordinates ? [worker._coordinates] : []);
     let roadDistances: Awaited<ReturnType<PlacesService['drivingDistances']>> = [];
     if (center && routeDestinations.length) {
       try {
@@ -1017,10 +1058,14 @@ export class WorkersService {
         }));
       }
     }
-    const roadDistanceByWorker = new Map(routeCandidates.map((worker, index) => [worker.id, roadDistances[index]]));
+    const roadDistanceByWorker = new Map(routedCandidates.map((worker, index) => [worker.id, roadDistances[index]]));
     const allMatching = candidates.flatMap((candidate) => {
-      const { _coordinates, _needsRoute, _travelRadiusKm, ...worker } = candidate;
-      const distanceResult = _needsRoute ? roadDistanceByWorker.get(worker.id) : undefined;
+      const { _coordinates, _needsRoute, _travelRadiusKm, _directDistanceKm, ...worker } = candidate;
+      const distanceResult = _needsRoute
+        ? roadDistanceByWorker.get(worker.id) ?? (_directDistanceKm === null
+          ? undefined
+          : { distanceKm: _directDistanceKm, isApproximate: true })
+        : undefined;
       const distanceKmRaw = distanceResult?.distanceKm ?? null;
       if (serviceType === 'tractor' && maxDistanceKm !== undefined && distanceKmRaw !== null
         && !isWithinDistance(distanceKmRaw, maxDistanceKm)) {
@@ -1085,13 +1130,34 @@ export class WorkersService {
         .map((worker) => worker.id)
       : [];
     const bookedWorkerIdSet = new Set(bookedWorkerIds);
+    const searchableMatches = matchingRange.filter((worker) => !bookedWorkerIdSet.has(worker.id));
+    const pageStart = (page - 1) * pageSize;
+    const pageWorkers = searchableMatches.slice(pageStart, pageStart + pageSize);
+    const hasMore = pageStart + pageWorkers.length < searchableMatches.length;
+    this.logger.log(JSON.stringify({
+      event: 'worker_search',
+      serviceType,
+      page,
+      pageSize,
+      totalMatches: searchableMatches.length,
+      returned: pageWorkers.length,
+      routeCandidates: routeCandidates.length,
+      routedCandidates: routedCandidates.length,
+      approximateDistances: allMatching.filter((worker) => worker.distanceIsApproximate).length,
+      searchTruncated,
+      durationMs: Date.now() - searchStartedAt,
+    }));
     return {
-      workers: matchingRange.filter((worker) => !bookedWorkerIdSet.has(worker.id)).slice(0, 100)
+      workers: pageWorkers
         .map(({ groupSizeByDate: _groupSizeByDate, distanceKmRaw: _distanceKmRaw, ...worker }) => worker),
-      total: matchingRange.length,
-      availableCount: matchingRange.filter((worker) => worker.available).length,
-      availablePeopleCount: matchingRange.filter((worker) => worker.available)
+      total: searchableMatches.length,
+      availableCount: searchableMatches.filter((worker) => worker.available).length,
+      availablePeopleCount: searchableMatches.filter((worker) => worker.available)
         .reduce((total, worker) => total + worker.groupSize, 0),
+      page,
+      pageSize,
+      hasMore,
+      nextPage: hasMore ? page + 1 : null,
       rangeCounts,
       unlocatedCount: center ? candidates.filter((worker) => worker._coordinates === null).length : 0,
       availabilityByDate: [...availabilityByDate.entries()].map(([date, availability]) => ({
@@ -1103,6 +1169,7 @@ export class WorkersService {
       skills,
       ...(serviceType === 'tractor' ? { tractorSearchMode: isScheduledTractorSearch ? 'scheduled' : 'live' } : {}),
       ...(serviceType === 'tractor' ? { distanceExclusions: tractorDistanceExclusions } : {}),
+      searchTruncated,
     };
   }
 }

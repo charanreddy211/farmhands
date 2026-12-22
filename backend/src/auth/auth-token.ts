@@ -27,15 +27,18 @@ function signature(payload: string): string {
   return createHmac('sha256', secret()).update(payload).digest('base64url');
 }
 
-export function createSessionToken(userId: string): string {
+export type SessionClaims = { userId: string; sessionVersion: number };
+
+export function createSessionToken(userId: string, sessionVersion = 0): string {
   const payload = encode(JSON.stringify({
     sub: userId,
+    ver: sessionVersion,
     exp: Math.floor(Date.now() / 1000) + TOKEN_TTL_SECONDS,
   }));
   return `${TOKEN_PREFIX}.${payload}.${signature(payload)}`;
 }
 
-export function readSessionToken(token: string): string | null {
+export function readSessionToken(token: string): SessionClaims | null {
   const [prefix, payload, suppliedSignature] = token.split('.');
   if (prefix !== TOKEN_PREFIX || !payload || !suppliedSignature) return null;
   const expectedSignature = signature(payload);
@@ -45,9 +48,14 @@ export function readSessionToken(token: string): string | null {
   const decoded = decode(payload);
   if (!decoded) return null;
   try {
-    const parsed = JSON.parse(decoded) as { sub?: unknown; exp?: unknown };
+    const parsed = JSON.parse(decoded) as { sub?: unknown; ver?: unknown; exp?: unknown };
     if (typeof parsed.sub !== 'string' || typeof parsed.exp !== 'number' || parsed.exp <= Math.floor(Date.now() / 1000)) return null;
-    return parsed.sub;
+    return {
+      userId: parsed.sub,
+      // Tokens issued before session-version revocation remain compatible as
+      // version zero; newly issued tokens always carry the explicit version.
+      sessionVersion: typeof parsed.ver === 'number' && Number.isInteger(parsed.ver) && parsed.ver >= 0 ? parsed.ver : 0,
+    };
   } catch {
     return null;
   }

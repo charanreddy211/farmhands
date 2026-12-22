@@ -141,7 +141,8 @@ export class UpdateProfileDto {
   homeLongitude?: number | null;
 
   @IsOptional()
-  @IsUrl({ require_protocol: true, protocols: ['http', 'https'], require_tld: false })
+  @IsString()
+  @Matches(/^(https?:\/\/|\/(?:api\/)?media\/|\/uploads\/)/)
   @MaxLength(2048)
   profileImageUrl?: string | null;
 

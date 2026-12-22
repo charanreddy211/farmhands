@@ -133,11 +133,13 @@ export class PlacesService {
       { length: destinations.length },
       () => ({ distanceKm: null, isApproximate: false }),
     );
+    let cacheHits = 0;
     const pendingByKey = new Map<string, { indexes: number[]; destination: Coordinates }>();
     destinations.forEach((destination, index) => {
       const key = `${origin.latitude},${origin.longitude}>${destination.latitude},${destination.longitude}`;
       const cached = this.drivingDistanceCache.get(key);
       if (cached && cached.expiresAt > Date.now()) {
+        cacheHits += 1;
         distances[index] = { distanceKm: cached.distanceKm, isApproximate: cached.isApproximate };
         return;
       }
@@ -147,6 +149,14 @@ export class PlacesService {
       else pendingByKey.set(key, { indexes: [index], destination });
     });
     const uncached = [...pendingByKey.entries()].map(([key, value]) => ({ key, ...value }));
+    this.logger.log(JSON.stringify({
+      event: 'route_distance_lookup',
+      destinations: destinations.length,
+      cacheHits,
+      uncached: uncached.length,
+      providerCalls: apiKey ? Math.ceil(uncached.length / 625) : 0,
+      providerConfigured: Boolean(apiKey),
+    }));
     const cacheDistance = (key: string, result: DistanceResult, ttl: number) => {
       this.drivingDistanceCache.set(key, { ...result, expiresAt: Date.now() + ttl });
       while (this.drivingDistanceCache.size > 10000) {

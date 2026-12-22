@@ -7,12 +7,14 @@ import { User } from './user.entity';
 import { currentFarmDate, filterCurrentAvailabilityDates, isSameDayAvailabilityOpen } from '../common/farm-time';
 import { LabourGroup } from '../groups/labour-group.entity';
 import { labourGroupCapacity } from '../groups/group-capacity';
+import { MediaService } from '../media/media.service';
 
 @Injectable()
 export class UsersService {
   constructor(
     @InjectRepository(User) private readonly users: Repository<User>,
     @InjectRepository(LabourGroup) private readonly labourGroups: Repository<LabourGroup>,
+    private readonly media: MediaService,
   ) {}
 
   async findProfile(id: string): Promise<User> {
@@ -34,28 +36,32 @@ export class UsersService {
 
   async updateProfile(id: string, input: UpdateProfileDto): Promise<User> {
     const user = await this.findProfile(id);
-    const tractorStartTime = input.tractorOnlineStartTime ?? user.tractorOnlineStartTime;
-    const tractorEndTime = input.tractorOnlineEndTime ?? user.tractorOnlineEndTime;
+    const normalizedInput = { ...input };
+    if (Object.prototype.hasOwnProperty.call(normalizedInput, 'profileImageUrl')) {
+      normalizedInput.profileImageUrl = this.media.toStorageReference(input.profileImageUrl);
+    }
+    const tractorStartTime = normalizedInput.tractorOnlineStartTime ?? user.tractorOnlineStartTime;
+    const tractorEndTime = normalizedInput.tractorOnlineEndTime ?? user.tractorOnlineEndTime;
     if (tractorStartTime >= tractorEndTime) {
       throw new BadRequestException('Tractor online hours must end after they start on the same day.');
     }
-    const tractorServiceMode = input.tractorServiceMode === undefined
+    const tractorServiceMode = normalizedInput.tractorServiceMode === undefined
       ? user.tractorServiceMode
-      : input.tractorServiceMode;
-    const tractorInRepair = input.tractorInRepair ?? user.tractorInRepair;
-    const tractorOnline = input.tractorOnline ?? user.tractorOnline;
+      : normalizedInput.tractorServiceMode;
+    const tractorInRepair = normalizedInput.tractorInRepair ?? user.tractorInRepair;
+    const tractorOnline = normalizedInput.tractorOnline ?? user.tractorOnline;
     if (tractorOnline && !tractorServiceMode) {
       throw new BadRequestException('Choose a tractor service mode before going online.');
     }
-    if (input.tractorServiceMode !== undefined
-      && input.tractorServiceMode !== user.tractorServiceMode
+    if (normalizedInput.tractorServiceMode !== undefined
+      && normalizedInput.tractorServiceMode !== user.tractorServiceMode
       && tractorOnline) {
       throw new BadRequestException('Turn off online status before changing tractor service mode.');
     }
     if (!tractorServiceMode && (tractorOnline || tractorInRepair)) {
       throw new BadRequestException('Turn off online and repair status before removing tractor service mode.');
     }
-    if (input.tractorOnline === true && tractorInRepair) {
+    if (normalizedInput.tractorOnline === true && tractorInRepair) {
       throw new BadRequestException('A tractor marked for repair cannot go online.');
     }
     const now = new Date();
@@ -64,17 +70,17 @@ export class UsersService {
     const previousDates = new Set(user.labourAvailableDates);
     const previousCapacities = user.labourAvailablePeopleByDate ?? {};
     if (!sameDayOpen) {
-      const addsToday = input.labourAvailableDates?.some((date) => date.slice(0, 10) === today)
+      const addsToday = normalizedInput.labourAvailableDates?.some((date) => date.slice(0, 10) === today)
         && !user.labourAvailableDates.some((date) => date.slice(0, 10) === today);
-      if (input.labourAvailable === true || addsToday) {
+      if (normalizedInput.labourAvailable === true || addsToday) {
         throw new BadRequestException('Same-day availability can only be set before 7:00 a.m. India time.');
       }
     }
-    Object.assign(user, input);
-    if (input.tractorInRepair === true) user.tractorOnline = false;
+    Object.assign(user, normalizedInput);
+    if (normalizedInput.tractorInRepair === true) user.tractorOnline = false;
     user.labourAvailableDates = filterCurrentAvailabilityDates(user.labourAvailableDates, now);
-    if (input.labourAvailableDates || input.labourAvailablePeopleByDate) {
-      const submittedCapacities = input.labourAvailablePeopleByDate;
+    if (normalizedInput.labourAvailableDates || normalizedInput.labourAvailablePeopleByDate) {
+      const submittedCapacities = normalizedInput.labourAvailablePeopleByDate;
       if (submittedCapacities && Object.keys(submittedCapacities).some((date) => !user.labourAvailableDates.includes(date))) {
         throw new BadRequestException('Availability headcounts can only be set for available dates.');
       }

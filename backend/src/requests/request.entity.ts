@@ -1,6 +1,8 @@
-import { Column, CreateDateColumn, Entity, PrimaryGeneratedColumn } from 'typeorm';
+import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 import type { BookingCancellationReason } from './booking.entity';
 
+@Index('IDX_labour_requests_farmer_dates', ['farmerId', 'startDate', 'endDate'])
+@Index('IDX_labour_requests_service_dates_status', ['serviceType', 'startDate', 'endDate', 'status'])
 @Entity('labour_requests')
 export class RequestEntity {
   @Column({ type: 'varchar', length: 20, default: 'labour' })
