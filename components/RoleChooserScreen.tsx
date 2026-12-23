@@ -57,6 +57,7 @@ export default function RoleChooserScreen({ roles, onChoose, onSignOut }: Props)
         const selected = selectedRole === option.role;
         return <Pressable
           key={option.role}
+          testID={`role-chooser-${option.role}`}
           style={({ pressed }) => [styles.option, selected && styles.optionSelected, pressed && styles.pressed]}
           onPress={() => setSelectedRole(option.role)}
           accessibilityRole="radio"
@@ -80,6 +81,7 @@ export default function RoleChooserScreen({ roles, onChoose, onSignOut }: Props)
 
     <View style={styles.footer}>
       <PrimaryButton
+        testID="role-chooser-continue"
         label={`Continue as ${selectedRole === 'labour' ? 'farm worker' : 'farmer'}`}
         icon="arrow-forward"
         onPress={() => onChoose(selectedRole)}

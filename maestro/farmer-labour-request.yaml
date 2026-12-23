@@ -1,0 +1,63 @@
+appId: com.farmhands.app
+---
+- launchApp:
+    clearState: true
+- tapOn:
+    id: auth-phone
+- inputText: ${FARMER_PHONE}
+- tapOn:
+    id: auth-submit
+- extendedWaitUntil:
+    visible:
+      id: auth-otp-1
+    timeout: 15000
+- tapOn:
+    id: auth-otp-1
+- inputText: "1"
+- tapOn:
+    id: auth-otp-2
+- inputText: "2"
+- tapOn:
+    id: auth-otp-3
+- inputText: "3"
+- tapOn:
+    id: auth-otp-4
+- inputText: "4"
+- tapOn:
+    id: auth-otp-5
+- inputText: "5"
+- tapOn:
+    id: auth-otp-6
+- inputText: "6"
+- tapOn:
+    id: auth-submit
+- extendedWaitUntil:
+    visible:
+      id: find-service-labour
+    timeout: 20000
+- tapOn:
+    id: find-service-labour
+- tapOn:
+    id: find-date-tomorrow
+- tapOn:
+    id: find-radius-5
+- tapOn:
+    id: find-worker-select-${WORKER_ID}
+- tapOn:
+    id: find-send-request
+- tapOn:
+    text: "Seed sowing"
+- tapOn:
+    text: "Paddy (Rice)"
+- tapOn:
+    id: work-request-review
+- assertVisible:
+    text: "Review request"
+- tapOn:
+    id: work-request-send
+- extendedWaitUntil:
+    visible:
+      text: "Workers have been notified"
+    timeout: 20000
+- assertVisible:
+    text: "REQUEST SENT"

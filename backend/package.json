@@ -11,6 +11,8 @@
     "start:dev": "nest start --watch",
     "typecheck": "tsc --noEmit",
     "test:api": "node scripts/api-flow-test.cjs",
+    "test:concurrency": "node scripts/concurrency-edge-test.cjs",
+    "test:rollback": "node scripts/transaction-rollback-test.cjs",
     "test:readiness": "node scripts/release-readiness.cjs",
     "benchmark:search": "node scripts/search-query-plan.cjs",
     "test:ci": "npm run typecheck && npm run build && npm run test:api"

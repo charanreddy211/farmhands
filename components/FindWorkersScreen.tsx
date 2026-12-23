@@ -945,6 +945,7 @@ export default function FindWorkersScreen({
           <Pressable
             style={[styles.serviceOption, serviceType === 'labour' && styles.serviceOptionSelected]}
             onPress={() => chooseServiceType('labour')}
+            testID="find-service-labour"
             accessibilityRole="tab"
             accessibilityLabel="Farm workers"
             accessibilityState={{ selected: serviceType === 'labour' }}
@@ -955,6 +956,7 @@ export default function FindWorkersScreen({
           <Pressable
             style={[styles.serviceOption, serviceType === 'tractor' && styles.serviceOptionSelected]}
             onPress={() => chooseServiceType('tractor')}
+            testID="find-service-tractor"
             accessibilityRole="tab"
             accessibilityLabel="Tractors"
             accessibilityState={{ selected: serviceType === 'tractor' }}
@@ -970,6 +972,7 @@ export default function FindWorkersScreen({
           <Pressable
             style={[styles.pill, styles.dateOption, from === today && to === today && styles.pillActive, !sameDaySearchAvailable && styles.pillDisabled]}
             onPress={() => chooseQuickDate(today)}
+            testID="find-date-today"
             disabled={!sameDaySearchAvailable}
             accessibilityRole="button"
             accessibilityState={{ selected: from === today && to === today, disabled: !sameDaySearchAvailable }}
@@ -979,6 +982,7 @@ export default function FindWorkersScreen({
           <Pressable
             style={[styles.pill, styles.dateOption, from === tomorrow && to === tomorrow && styles.pillActive]}
             onPress={() => chooseQuickDate(tomorrow)}
+            testID="find-date-tomorrow"
             accessibilityRole="button"
             accessibilityState={{ selected: from === tomorrow && to === tomorrow }}
           >
@@ -987,6 +991,7 @@ export default function FindWorkersScreen({
           <Pressable
             style={[styles.pill, styles.dateOption, isCustomDateRange && styles.pillActive]}
             onPress={() => { setSelectingEndDate(false); setPickingDates(true); }}
+            testID="find-date-custom"
             accessibilityRole="button"
             accessibilityState={{ selected: isCustomDateRange }}
           >
@@ -1019,6 +1024,7 @@ export default function FindWorkersScreen({
               key={range}
               style={[styles.distanceChip, distance === range && styles.distanceChipSelected]}
               onPress={() => { void selectDistance(range); }}
+              testID={`find-radius-${range}`}
               accessibilityRole="button"
               accessibilityState={{ selected: distance === range }}
               accessibilityLabel={`${range} kilometres, ${countForRange(range)} ${serviceType === 'tractor' ? 'tractor services' : 'workers'} available`}
@@ -1218,6 +1224,7 @@ export default function FindWorkersScreen({
             <Pressable
               style={[styles.selectionBox, selected && styles.selectionBoxSelected, selectionDisabled && styles.selectionBoxDisabled]}
               onPress={() => toggleWorker(worker)}
+              testID={`find-worker-select-${worker.id}`}
               disabled={selectionDisabled}
               accessibilityRole="checkbox"
               accessibilityLabel={`Select ${worker.name}`}
@@ -1257,6 +1264,7 @@ export default function FindWorkersScreen({
           });
           else setWorkRequestOpen(true);
         }}
+        testID="find-send-request"
         disabled={loading || offlineResults}
       />
     </View>}
@@ -1446,8 +1454,8 @@ function Pill({ label, onPress }: { label: string; onPress: () => void }) {
   return <Pressable style={styles.pill} onPress={onPress} accessibilityRole="button"><Text style={styles.pillText}>{label}</Text></Pressable>;
 }
 
-function PrimaryButton({ label, onPress, disabled }: { label: string; onPress: () => void; disabled: boolean }) {
-  return <SharedPrimaryButton label={label} onPress={onPress} disabled={disabled} loading={disabled} />;
+function PrimaryButton({ label, onPress, disabled, testID }: { label: string; onPress: () => void; disabled: boolean; testID?: string }) {
+  return <SharedPrimaryButton label={label} onPress={onPress} disabled={disabled} loading={disabled} testID={testID} />;
 }
 
 function FilterSection({ title, children }: { title: string; children: React.ReactNode }) {
