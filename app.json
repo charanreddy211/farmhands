@@ -36,7 +36,15 @@
     "plugins": [
       "expo-font",
       "expo-notifications",
-      "expo-location"
+      "expo-location",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Farmhands uses your photos for your profile image.",
+          "cameraPermission": "Farmhands uses your camera to take a profile image.",
+          "microphonePermission": false
+        }
+      ]
     ],
     "extra": {
       "eas": {
