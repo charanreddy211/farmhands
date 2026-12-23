@@ -15,6 +15,7 @@ type ButtonProps = {
   disabled?: boolean;
   loading?: boolean;
   accessibilityLabel?: string;
+  testID?: string;
 };
 
 export function ScreenContainer({ children }: { children: ReactNode }) {
@@ -75,7 +76,7 @@ export function BackButton({ onPress, label = 'Back' }: { onPress: () => void; l
   </MotionPressable>;
 }
 
-export function PrimaryButton({ label, icon, onPress, disabled = false, loading = false, accessibilityLabel }: ButtonProps) {
+export function PrimaryButton({ label, icon, onPress, disabled = false, loading = false, accessibilityLabel, testID }: ButtonProps) {
   const unavailable = disabled || loading;
   return <MotionPressable
     style={({ pressed }) => [styles.primaryButton, unavailable && styles.disabled, pressed && !unavailable && styles.pressed]}
@@ -83,12 +84,13 @@ export function PrimaryButton({ label, icon, onPress, disabled = false, loading 
     disabled={unavailable}
     accessibilityRole="button"
     accessibilityLabel={accessibilityLabel ?? label}
+    testID={testID}
   >
     {loading ? <ActivityIndicator color="#FFFFFF" /> : <>{icon && <Ionicons name={icon} size={18} color="#FFFFFF" />}<Text style={styles.primaryButtonText}>{label}</Text></>}
   </MotionPressable>;
 }
 
-export function SecondaryButton({ label, icon, danger = false, onPress, disabled = false, loading = false, accessibilityLabel }: ButtonProps) {
+export function SecondaryButton({ label, icon, danger = false, onPress, disabled = false, loading = false, accessibilityLabel, testID }: ButtonProps) {
   const unavailable = disabled || loading;
   return <MotionPressable
     style={({ pressed }) => [styles.secondaryButton, unavailable && styles.disabled, pressed && !unavailable && styles.pressed]}
@@ -96,6 +98,7 @@ export function SecondaryButton({ label, icon, danger = false, onPress, disabled
     disabled={unavailable}
     accessibilityRole="button"
     accessibilityLabel={accessibilityLabel ?? label}
+    testID={testID}
   >
     {loading ? <ActivityIndicator color={colors.primary} /> : <>{icon && <Ionicons name={icon} size={18} color={danger ? colors.danger : colors.text} />}<Text style={[styles.secondaryButtonText, danger && styles.dangerText]}>{label}</Text></>}
   </MotionPressable>;

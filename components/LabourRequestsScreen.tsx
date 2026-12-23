@@ -713,6 +713,7 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
           {!selectedRequest?.maxAcceptingPeople && <Text style={styles.errorText}>No places remain. Refresh and try again.</Text>}
           {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
           <Pressable
+            testID="worker-request-confirm-accept"
             style={[styles.primaryButton, (!selectedRequest?.maxAcceptingPeople || responding) && styles.buttonDisabled]}
             onPress={() => { void submitResponse('accepted'); }}
             disabled={!selectedRequest?.maxAcceptingPeople || responding}
@@ -745,6 +746,7 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
           </Pressable>)}
           {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
           <Pressable
+            testID="worker-request-confirm-decline"
             style={[styles.primaryButton, (!declineReason || responding) && styles.buttonDisabled]}
             onPress={() => { void submitResponse('declined'); }}
             disabled={!declineReason || responding}
@@ -833,11 +835,11 @@ function RequestCard({ item, bucket, now, onOpen, onAccept, onCall, onDecline, r
     </Pressable>}
     {bucket === 'new' && <Text style={styles.deadlineText}>{countdown(item.expiresAt, now)}</Text>}
     {bucket === 'new' ? <View style={styles.actionRow}>
-      <Pressable style={[styles.acceptButton, responding && styles.buttonDisabled]} onPress={onAccept} disabled={responding} accessibilityRole="button">
+      <Pressable testID="worker-request-accept" style={[styles.acceptButton, responding && styles.buttonDisabled]} onPress={onAccept} disabled={responding} accessibilityRole="button">
         {responding && <ActivityIndicator color="#FFFFFF" />}
         <Text style={styles.acceptButtonText}>{responding ? 'Saving…' : 'Accept'}</Text>
       </Pressable>
-      <Pressable style={styles.declineButton} onPress={onDecline} disabled={responding} accessibilityRole="button">
+      <Pressable testID="worker-request-decline" style={styles.declineButton} onPress={onDecline} disabled={responding} accessibilityRole="button">
         <Text style={styles.declineButtonText}>Decline</Text>
       </Pressable>
     </View> : item.responseStatus === 'accepted' && item.bookingStatus === 'confirmed'

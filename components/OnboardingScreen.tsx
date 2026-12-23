@@ -338,17 +338,17 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
     </View>
 
     {step === 'role' ? <>
-      <Pressable style={[styles.roleCard, role === 'farmer' && styles.selectedCard]} onPress={() => { clearFieldError('role'); setRole('farmer'); }} accessibilityRole="radio" accessibilityState={{ selected: role === 'farmer' }}>
+      <Pressable testID="onboarding-role-farmer" style={[styles.roleCard, role === 'farmer' && styles.selectedCard]} onPress={() => { clearFieldError('role'); setRole('farmer'); }} accessibilityRole="radio" accessibilityState={{ selected: role === 'farmer' }}>
         <View style={styles.roleIcon}><Ionicons name="people-outline" size={24} color="#0F172A" /></View>
         <View style={styles.roleCopy}><Text style={styles.roleTitle}>I need workers</Text><Text style={styles.roleDescription}>Find workers for your farm</Text></View>
         <View style={[styles.roleCheck, role === 'farmer' && styles.roleCheckSelected]}>{role === 'farmer' && <Ionicons name="checkmark" size={20} color="#FFFFFF" />}</View>
       </Pressable>
-      <Pressable style={[styles.roleCard, role === 'labour' && styles.selectedCard]} onPress={() => { clearFieldError('role'); setRole('labour'); }} accessibilityRole="radio" accessibilityState={{ selected: role === 'labour' }}>
+      <Pressable testID="onboarding-role-labour" style={[styles.roleCard, role === 'labour' && styles.selectedCard]} onPress={() => { clearFieldError('role'); setRole('labour'); }} accessibilityRole="radio" accessibilityState={{ selected: role === 'labour' }}>
         <View style={styles.roleIcon}><Ionicons name="hand-left-outline" size={24} color="#0F172A" /></View>
         <View style={styles.roleCopy}><Text style={styles.roleTitle}>I want work</Text><Text style={styles.roleDescription}>Find farm work nearby</Text></View>
         <View style={[styles.roleCheck, role === 'labour' && styles.roleCheckSelected]}>{role === 'labour' && <Ionicons name="checkmark" size={20} color="#FFFFFF" />}</View>
       </Pressable>
-      <Pressable style={[styles.roleCard, role === 'tractor' && styles.selectedCard]} onPress={() => { clearFieldError('role'); setRole('tractor'); }} accessibilityRole="radio" accessibilityState={{ selected: role === 'tractor' }}>
+      <Pressable testID="onboarding-role-tractor" style={[styles.roleCard, role === 'tractor' && styles.selectedCard]} onPress={() => { clearFieldError('role'); setRole('tractor'); }} accessibilityRole="radio" accessibilityState={{ selected: role === 'tractor' }}>
         <View style={styles.roleIcon}><ServiceIcon icon="tractor-variant" color="#0F172A" /></View>
         <View style={styles.roleCopy}><Text style={styles.roleTitle}>Tractor work</Text><Text style={styles.roleDescription}>Offer tractor or driver services</Text></View>
         <View style={[styles.roleCheck, role === 'tractor' && styles.roleCheckSelected]}>{role === 'tractor' && <Ionicons name="checkmark" size={20} color="#FFFFFF" />}</View>
@@ -460,7 +460,7 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
 
     {!!error && <Text style={styles.error} accessibilityRole="alert">{error}</Text>}
     <View style={styles.actions}>
-      <Pressable style={[styles.continueButton, loading && styles.disabled]} onPress={() => {
+      <Pressable testID="onboarding-continue" style={[styles.continueButton, loading && styles.disabled]} onPress={() => {
         continueSetup();
       }} disabled={loading}>
         {loading ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.continueText}>{step === 'farmer' ? 'Finish setup' : 'Continue'}</Text>}

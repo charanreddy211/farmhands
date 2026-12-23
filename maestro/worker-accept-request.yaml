@@ -1,0 +1,55 @@
+appId: com.farmhands.app
+---
+- launchApp:
+    clearState: true
+- tapOn:
+    id: auth-phone
+- inputText: ${WORKER_PHONE}
+- tapOn:
+    id: auth-submit
+- extendedWaitUntil:
+    visible:
+      id: auth-otp-1
+    timeout: 15000
+- tapOn:
+    id: auth-otp-1
+- inputText: "1"
+- tapOn:
+    id: auth-otp-2
+- inputText: "2"
+- tapOn:
+    id: auth-otp-3
+- inputText: "3"
+- tapOn:
+    id: auth-otp-4
+- inputText: "4"
+- tapOn:
+    id: auth-otp-5
+- inputText: "5"
+- tapOn:
+    id: auth-otp-6
+- inputText: "6"
+- tapOn:
+    id: auth-submit
+- extendedWaitUntil:
+    visible:
+      text: "Ready to work?"
+    timeout: 20000
+- tapOn:
+    text: "Requests"
+- extendedWaitUntil:
+    visible:
+      id: worker-request-accept
+    timeout: 20000
+- tapOn:
+    id: worker-request-accept
+- assertVisible:
+    text: "Accept this work?"
+- tapOn:
+    id: worker-request-confirm-accept
+- extendedWaitUntil:
+    visible:
+      text: "Call farmer"
+    timeout: 20000
+- assertVisible:
+    text: "confirmed"

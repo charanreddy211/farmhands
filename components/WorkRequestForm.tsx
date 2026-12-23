@@ -327,6 +327,7 @@ export default function WorkRequestForm({
       </ScrollView>
       <View style={styles.footer}>
         <Pressable
+          testID="work-request-send"
           style={({ pressed }) => [styles.primaryButton, submitting && styles.buttonDisabled, pressed && !submitting && styles.buttonPressed]}
           onPress={() => { void submitRequest(); }}
           disabled={submitting}
@@ -453,7 +454,7 @@ export default function WorkRequestForm({
       {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
     </ScrollView>
     <View style={styles.footer}>
-        <Pressable style={({ pressed }) => [styles.primaryButton, pressed && styles.buttonPressed]} onPress={() => { if (validateDetails()) setStep('review'); }} accessibilityRole="button">
+        <Pressable testID="work-request-review" style={({ pressed }) => [styles.primaryButton, pressed && styles.buttonPressed]} onPress={() => { if (validateDetails()) setStep('review'); }} accessibilityRole="button">
         <Text style={styles.primaryButtonText}>Review request</Text>
       </Pressable>
     </View>

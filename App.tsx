@@ -926,16 +926,16 @@ export default function App() {
           <Text style={authStyles.formLabel}>{otpRequested ? 'VERIFICATION CODE' : 'MOBILE NUMBER'}</Text>
                     {!otpRequested ? <View style={authStyles.phoneInputRow}>
             <Text style={authStyles.countryCode}>+91</Text>
-            <AppTextInput style={authStyles.phoneInput} value={phone} onChangeText={(value) => { setPhone(normalizePhoneInput(value)); setAuthError(''); }} keyboardType="number-pad" maxLength={10} placeholder="10-digit mobile number" placeholderTextColor="#64748B" accessibilityLabel="10-digit mobile number" />
+            <AppTextInput testID="auth-phone" style={authStyles.phoneInput} value={phone} onChangeText={(value) => { setPhone(normalizePhoneInput(value)); setAuthError(''); }} keyboardType="number-pad" maxLength={10} placeholder="10-digit mobile number" placeholderTextColor="#64748B" accessibilityLabel="10-digit mobile number" />
           </View> : <>
-            <View style={authStyles.otpRow}>{Array.from({ length: 6 }, (_, index) => <AppTextInput key={index} ref={(ref) => { otpRefs.current[index] = ref; }} style={[authStyles.otpCell, !!otp[index] && authStyles.otpCellFilled, !!authError && authStyles.otpCellError]} value={otp[index] ?? ''} onChangeText={(value) => { const digit = value.replace(/\D/g, '').slice(-1); const nextOtp = otp.split(''); nextOtp[index] = digit; setOtp(nextOtp.join('').slice(0, 6)); setAuthError(''); if (digit && index < 5) otpRefs.current[index + 1]?.focus(); }} onKeyPress={({ nativeEvent }) => { if (nativeEvent.key === 'Backspace' && !otp[index] && index > 0) otpRefs.current[index - 1]?.focus(); }} keyboardType="number-pad" maxLength={1} autoFocus={index === 0} accessibilityLabel={`Code digit ${index + 1}`} />)}</View>
+            <View style={authStyles.otpRow}>{Array.from({ length: 6 }, (_, index) => <AppTextInput key={index} testID={`auth-otp-${index + 1}`} ref={(ref) => { otpRefs.current[index] = ref; }} style={[authStyles.otpCell, !!otp[index] && authStyles.otpCellFilled, !!authError && authStyles.otpCellError]} value={otp[index] ?? ''} onChangeText={(value) => { const digit = value.replace(/\D/g, '').slice(-1); const nextOtp = otp.split(''); nextOtp[index] = digit; setOtp(nextOtp.join('').slice(0, 6)); setAuthError(''); if (digit && index < 5) otpRefs.current[index + 1]?.focus(); }} onKeyPress={({ nativeEvent }) => { if (nativeEvent.key === 'Backspace' && !otp[index] && index > 0) otpRefs.current[index - 1]?.focus(); }} keyboardType="number-pad" maxLength={1} autoFocus={index === 0} accessibilityLabel={`Code digit ${index + 1}`} />)}</View>
             <Pressable style={authStyles.resendRow} onPress={requestOtp} accessibilityRole="button"><Text style={authStyles.authLink}>Resend code</Text></Pressable>
           </>}
         </View>
         {!!authError && <Text style={authStyles.authError} accessibilityRole="alert">{authError}</Text>}
         <Text style={authStyles.privacy}><Icon name="information-circle-outline" size={17} color="#64748B" /> {otpRequested ? 'Development sign-in accepts any six-digit code.' : 'Find farm workers and drivers in one place. SMS verification is not enabled yet.'}</Text>
         <View style={authStyles.authFooter}>
-          <Pressable style={[authStyles.publishButton, authLoading && authStyles.disabled]} onPress={otpRequested ? verifyOtp : requestOtp} disabled={authLoading} accessibilityRole="button">
+          <Pressable testID="auth-submit" style={[authStyles.publishButton, authLoading && authStyles.disabled]} onPress={otpRequested ? verifyOtp : requestOtp} disabled={authLoading} accessibilityRole="button">
             {authLoading && <ActivityIndicator color="#FFFFFF" />}
             <Text style={authStyles.publishText}>{authLoading ? 'Please wait…' : authError ? 'Try again' : otpRequested ? 'Verify' : 'Continue'}</Text>
           </Pressable>
