@@ -12,6 +12,7 @@ import { fetchLabourGroup } from '../api/groups';
 import { appHeaderButton, colors, radii, shadows, spacing } from '../theme';
 import LogoutConfirmModal from './LogoutConfirmModal';
 import { FieldError, MotionPressable, PrimaryButton as SharedPrimaryButton } from './ui';
+import PhotoSourceDialog from './PhotoSourceDialog';
 
 const Pressable = MotionPressable;
 
@@ -137,6 +138,7 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
   const [requestCountRetry, setRequestCountRetry] = useState(0);
   const [signingOut, setSigningOut] = useState(false);
   const [profileImageSaving, setProfileImageSaving] = useState(false);
+  const [photoSourceOpen, setPhotoSourceOpen] = useState(false);
   const [languagePickerOpen, setLanguagePickerOpen] = useState(false);
   const responseIdempotencyKeys = useRef(new Map<string, string>());
 
@@ -523,22 +525,34 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
     openAvailabilityChoice(date);
   }
 
-  async function chooseProfileImage() {
+  async function chooseProfileImage(source: 'camera' | 'library') {
     setError('');
+    setPhotoSourceOpen(false);
     try {
       if (Platform.OS !== 'web') {
-        const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        const permission = source === 'camera'
+          ? await ImagePicker.requestCameraPermissionsAsync()
+          : await ImagePicker.requestMediaLibraryPermissionsAsync();
         if (!permission.granted) {
-          setError('Allow photo library access to choose a profile image.');
+          setError(source === 'camera'
+            ? 'Allow camera access to take a profile image. You can enable it in phone settings.'
+            : 'Allow photo library access to choose a profile image.');
           return;
         }
       }
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ImagePicker.MediaTypeOptions.Images,
-        allowsEditing: true,
-        aspect: [1, 1],
-        quality: 0.8,
-      });
+      const result = source === 'camera'
+        ? await ImagePicker.launchCameraAsync({
+          mediaTypes: ImagePicker.MediaTypeOptions.Images,
+          allowsEditing: true,
+          aspect: [1, 1],
+          quality: 0.8,
+        })
+        : await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ImagePicker.MediaTypeOptions.Images,
+          allowsEditing: true,
+          aspect: [1, 1],
+          quality: 0.8,
+        });
       if (result.canceled) return;
 
       setProfileImageSaving(true);
@@ -885,7 +899,7 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
 
       {screen === 'profile' && <>
         <View style={styles.workerHeroCard}>
-          <Pressable style={styles.workerAvatarPressable} onPress={() => { void chooseProfileImage(); }} disabled={profileImageSaving} accessibilityRole="button" accessibilityLabel="Change profile photo">
+          <Pressable style={styles.workerAvatarPressable} onPress={() => setPhotoSourceOpen(true)} disabled={profileImageSaving} accessibilityRole="button" accessibilityLabel="Change profile photo">
             <LinearGradient colors={['#2563EB', '#60A5FA', '#4F46E5']} style={styles.workerAvatarGradient}>
               <View style={styles.workerAvatarInner}>
                 {profile.profileImageUrl
@@ -1106,6 +1120,12 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
         </View>
       </View>
     </Modal>
+    <PhotoSourceDialog
+      visible={photoSourceOpen}
+      onTakePhoto={() => { void chooseProfileImage('camera'); }}
+      onChooseGallery={() => { void chooseProfileImage('library'); }}
+      onCancel={() => setPhotoSourceOpen(false)}
+    />
   </View>;
 }
 

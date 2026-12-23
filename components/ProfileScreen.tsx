@@ -13,6 +13,7 @@ import { fetchSavedWorkers } from '../api/workers';
 import { appHeaderButton, colors, radii, shadows, spacing } from '../theme';
 import LogoutConfirmModal from './LogoutConfirmModal';
 import { FieldError, MotionPressable } from './ui';
+import PhotoSourceDialog from './PhotoSourceDialog';
 
 const Pressable = MotionPressable;
 
@@ -49,6 +50,7 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
   const [saving, setSaving] = useState(false);
   const [editingProfile, setEditingProfile] = useState(false);
   const [selectedImage, setSelectedImage] = useState<ImagePicker.ImagePickerAsset | null>(null);
+  const [photoSourceOpen, setPhotoSourceOpen] = useState(false);
   const [error, setError] = useState('');
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState('');
@@ -134,22 +136,34 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
     setEditingProfile(true);
   }
 
-  async function chooseProfileImage() {
+  async function chooseProfileImage(source: 'camera' | 'library') {
     setError('');
+    setPhotoSourceOpen(false);
     try {
       if (Platform.OS !== 'web') {
-        const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        const permission = source === 'camera'
+          ? await ImagePicker.requestCameraPermissionsAsync()
+          : await ImagePicker.requestMediaLibraryPermissionsAsync();
         if (!permission.granted) {
-          setError('Allow photo library access to choose a profile image.');
+          setError(source === 'camera'
+            ? 'Allow camera access to take a profile image. You can enable it in phone settings.'
+            : 'Allow photo library access to choose a profile image.');
           return;
         }
       }
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ImagePicker.MediaTypeOptions.Images,
-        allowsEditing: true,
-        aspect: [1, 1],
-        quality: 0.8,
-      });
+      const result = source === 'camera'
+        ? await ImagePicker.launchCameraAsync({
+          mediaTypes: ImagePicker.MediaTypeOptions.Images,
+          allowsEditing: true,
+          aspect: [1, 1],
+          quality: 0.8,
+        })
+        : await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ImagePicker.MediaTypeOptions.Images,
+          allowsEditing: true,
+          aspect: [1, 1],
+          quality: 0.8,
+        });
       if (!result.canceled) setSelectedImage(result.assets[0]);
     } catch {
       setError('Could not open your photo library. Please try again.');
@@ -296,7 +310,7 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
     {!loading && profile && <>
       <View style={styles.heroCard}>
         {editingProfile
-          ? <Pressable onPress={() => { void chooseProfileImage(); }} accessibilityRole="button" accessibilityLabel="Choose profile photo">{avatarContent}</Pressable>
+          ? <Pressable onPress={() => setPhotoSourceOpen(true)} accessibilityRole="button" accessibilityLabel="Choose profile photo">{avatarContent}</Pressable>
           : avatarContent}
         <View style={styles.identityRow}>
           <Text style={styles.personName} numberOfLines={1}>{name || 'Your name'}</Text>
@@ -502,6 +516,12 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
       title={mapDialog?.title ?? ''}
       message={mapDialog?.message ?? ''}
       onConfirm={() => setMapDialog(null)}
+    />
+    <PhotoSourceDialog
+      visible={photoSourceOpen}
+      onTakePhoto={() => { void chooseProfileImage('camera'); }}
+      onChooseGallery={() => { void chooseProfileImage('library'); }}
+      onCancel={() => setPhotoSourceOpen(false)}
     />
   </ScrollView>;
 }
