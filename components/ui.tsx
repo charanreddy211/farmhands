@@ -1,4 +1,4 @@
-import { ActivityIndicator, Animated, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Animated, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef } from 'react';
 import type { ComponentProps, ReactNode } from 'react';
@@ -35,15 +35,16 @@ export function ScreenContainer({ children }: { children: ReactNode }) {
 export function ScreenReveal({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
   const opacity = useRef(new Animated.Value(0)).current;
   const offset = useRef(new Animated.Value(8)).current;
+  const usesNativeDriver = Platform.OS !== 'web';
 
   useEffect(() => {
     const animation = Animated.parallel([
-      Animated.timing(opacity, { toValue: 1, duration: 220, useNativeDriver: true }),
-      Animated.timing(offset, { toValue: 0, duration: 220, useNativeDriver: true }),
+      Animated.timing(opacity, { toValue: 1, duration: 220, useNativeDriver: usesNativeDriver }),
+      Animated.timing(offset, { toValue: 0, duration: 220, useNativeDriver: usesNativeDriver }),
     ]);
     animation.start();
     return () => animation.stop();
-  }, [offset, opacity]);
+  }, [offset, opacity, usesNativeDriver]);
 
   return <Animated.View style={[{ opacity, transform: [{ translateY: offset }] }, style]}>{children}</Animated.View>;
 }
@@ -198,7 +199,7 @@ function getMotionLayoutStyle(style: ComponentProps<typeof Pressable>['style']):
 export function MotionPressable({ disabled = false, onPressIn, onPressOut, style, ...props }: ComponentProps<typeof Pressable>) {
   const scale = useRef(new Animated.Value(1)).current;
   const animateTo = (value: number) => {
-    Animated.spring(scale, { toValue: value, friction: 8, tension: 180, useNativeDriver: true }).start();
+    Animated.spring(scale, { toValue: value, friction: 8, tension: 180, useNativeDriver: Platform.OS !== 'web' }).start();
   };
   return <Animated.View style={[getMotionLayoutStyle(style), { transform: [{ scale }] }]}>
     <Pressable

@@ -482,7 +482,12 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
   const activeRequests = visibleRequests[bucket];
   const detail = selectedRequest;
   const homeBackLabel = tractorMode ? 'Back to tractor home' : 'Back to worker home';
-  const acceptingPeopleCount = selectedRequest?.maxAcceptingPeople ?? 0;
+  // Older backend deployments do not include maxAcceptingPeople yet. Treat a
+  // missing value as an unknown capacity and let the accept endpoint perform
+  // the authoritative availability check. Only an explicit zero means that
+  // this request is already full.
+  const acceptingPeopleCount = selectedRequest?.maxAcceptingPeople ?? 1;
+  const noPlacesRemain = selectedRequest?.maxAcceptingPeople === 0;
   const tractorStartsOnFutureDate = detail?.request.serviceType === 'tractor'
     && detail.responseStatus === 'accepted'
     && bookingDetails?.booking.status === 'confirmed'
@@ -710,13 +715,13 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
               : <SummaryValue label="Date" value={formatDateRange(selectedRequest.request.startDate, selectedRequest.request.endDate)} />}
             <SummaryValue label="Distance" value={distanceLabel(selectedRequest.distanceKm, selectedRequest.distanceIsApproximate)} last />
           </View>}
-          {!selectedRequest?.maxAcceptingPeople && <Text style={styles.errorText}>No places remain. Refresh and try again.</Text>}
+          {noPlacesRemain && <Text style={styles.errorText}>No places remain. Refresh and try again.</Text>}
           {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
           <Pressable
             testID="worker-request-confirm-accept"
-            style={[styles.primaryButton, (!selectedRequest?.maxAcceptingPeople || responding) && styles.buttonDisabled]}
+            style={[styles.primaryButton, (noPlacesRemain || responding) && styles.buttonDisabled]}
             onPress={() => { void submitResponse('accepted'); }}
-            disabled={!selectedRequest?.maxAcceptingPeople || responding}
+            disabled={noPlacesRemain || responding}
             accessibilityRole="button"
           >
             {responding && <ActivityIndicator color="#FFFFFF" />}

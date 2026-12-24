@@ -433,7 +433,7 @@ function ScheduleContent({ profile, bookings, saving, error, onCancel, onSave }:
     </ScrollView>
     <View style={styles.futureAvailabilityHint}>
       <Ionicons name="calendar-outline" size={18} color={colors.primary} />
-      <Text style={styles.cardText}>Tap a future date to mark yourself available. Farmers can send requests for that date even when you are offline now.</Text>
+      <Text style={[styles.cardText, styles.futureAvailabilityHintText]}>Tap a future date to mark yourself available. Farmers can send requests for that date even when you are offline now.</Text>
     </View>
     <View style={styles.timelineCard}>
       <View style={styles.timelineHeading}>
@@ -499,8 +499,22 @@ function ScheduleContent({ profile, bookings, saving, error, onCancel, onSave }:
     {!!validationError && <Text style={styles.errorText} accessibilityRole="alert">{validationError}</Text>}
     {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
     <View style={styles.editActions}>
-      <Pressable style={styles.cancelButton} onPress={onCancel} disabled={saving}><Text style={styles.cancelButtonText}>Cancel</Text></Pressable>
-      <Pressable style={[styles.saveScheduleButton, saving && styles.disabled]} onPress={save} disabled={saving}>
+      <Pressable
+        style={styles.cancelButton}
+        onPress={onCancel}
+        disabled={saving}
+        accessibilityRole="button"
+        accessibilityLabel="Cancel schedule changes"
+        accessibilityState={{ disabled: saving }}
+      ><Text style={styles.cancelButtonText}>Cancel</Text></Pressable>
+      <Pressable
+        style={[styles.saveScheduleButton, saving && styles.disabled]}
+        onPress={save}
+        disabled={saving}
+        accessibilityRole="button"
+        accessibilityLabel="Save schedule"
+        accessibilityState={{ disabled: saving, busy: saving }}
+      >
         {saving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Save schedule</Text>}
       </Pressable>
     </View>
@@ -552,7 +566,7 @@ function ProfileContent({ profile, rateLabel, onOpenEarnings, onOpenHelpSupport,
     <View style={styles.profileHero}><View style={styles.avatar}><Text style={styles.avatarText}>{profile.firstName.charAt(0).toUpperCase() || 'D'}</Text></View><Text style={styles.profileName}>{`${profile.firstName} ${profile.lastName}`.trim() || 'Driver'}</Text></View>
     <View style={styles.detailCard}><DetailRow icon="account-outline" label="Service mode" value={bringsTractor ? 'Tractor + driver' : 'Driver only'} />{bringsTractor && <><DetailRow icon="tractor-variant" label="Tractor" value={`${profile.tractorBrand || 'Not set'}${profile.tractorModel ? ` ${profile.tractorModel}` : ''}${profile.tractorHorsepower ? ` · ${profile.tractorHorsepower}` : ''}`} /><DetailRow icon="tools" label="Attachments" value={profile.tractorAttachments.join(', ') || 'None added'} /></>}<DetailRow icon="wallet-outline" label="Rate" value={rateLabel} /><DetailRow icon="map-marker-outline" label="Work location" value={profile.homeAddress || 'Not set'} /><DetailRow icon="map-marker-outline" label="Travel up to" value={`${profile.tractorTravelRadius ?? '—'} km`} /></View>
     <Pressable style={styles.availabilityCard} onPress={onOpenEarnings} accessibilityRole="button"><Text style={styles.sectionTitle}>Earnings</Text><Ionicons name="chevron-forward" size={21} color={colors.muted} /></Pressable>
-    {!!onSwitchRole && <Pressable style={styles.availabilityCard} onPress={onSwitchRole} accessibilityRole="button"><Text style={styles.sectionTitle}>{profile.roles.length > 1 ? 'Switch profile' : 'Add another profile'}</Text><Text style={styles.cardText}>{profile.roles.length > 1 ? 'Choose farmer or farm worker' : 'Add a farmer or farm worker profile'}</Text><Ionicons name="chevron-forward" size={21} color={colors.muted} /></Pressable>}
+    {!!onSwitchRole && <Pressable style={styles.availabilityCard} onPress={onSwitchRole} accessibilityRole="button"><View style={styles.serviceCopy}><Text style={styles.sectionTitle}>{profile.roles.length > 1 ? 'Switch profile' : 'Add another profile'}</Text><Text style={styles.cardText}>{profile.roles.length > 1 ? 'Choose farmer or farm worker' : 'Add a farmer or farm worker profile'}</Text></View><Ionicons name="chevron-forward" size={21} color={colors.muted} /></Pressable>}
     {onOpenHelpSupport && <Pressable style={styles.availabilityCard} onPress={onOpenHelpSupport} accessibilityRole="button"><Text style={styles.sectionTitle}>Help and support</Text><Ionicons name="chevron-forward" size={21} color={colors.muted} /></Pressable>}
     <Pressable style={styles.logoutButton} onPress={onOpenLogout} accessibilityRole="button" accessibilityLabel="Log out"><Ionicons name="log-out-outline" size={19} color={colors.primary} /><Text style={styles.logoutText}>Log out</Text></Pressable>
   </>;
@@ -643,7 +657,7 @@ function EditProfileContent({ profile, serviceOnly, onCancel, onSaved }: { profi
   return <View style={styles.editCard}>
     {!compactService && <EditField label="First name" value={firstName} onChangeText={(value) => { clearFieldError('firstName'); setFirstName(value); }} placeholder="Enter your first name" error={fieldError?.field === 'firstName' ? fieldError.message : undefined} />}
     {!compactService && <EditField label="Last name" value={lastName} onChangeText={(value) => { clearFieldError('lastName'); setLastName(value); }} placeholder="Enter your last name" error={fieldError?.field === 'lastName' ? fieldError.message : undefined} />}
-    <Text style={styles.fieldLabel}>SERVICE MODE</Text>
+    <Text style={styles.fieldLabel}>Service mode</Text>
     <View style={styles.serviceModeOptions} accessibilityRole="radiogroup">
       <ServiceModeOption selected={serviceMode === 'tractor_driver'} onPress={() => chooseServiceMode('tractor_driver')} title="Tractor + driver" description="I bring my tractor and drive it." icon="tractor-variant" />
       <ServiceModeOption selected={serviceMode === 'driver_only'} onPress={() => chooseServiceMode('driver_only')} title="Driver only" description="I drive the farmer’s tractor." icon="account-outline" />
@@ -692,10 +706,24 @@ function EditProfileContent({ profile, serviceOnly, onCancel, onSaved }: { profi
     />}
     {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
     <View style={styles.editActions}>
-      <Pressable style={styles.cancelButton} onPress={onCancel} disabled={saving}>
+      <Pressable
+        style={styles.cancelButton}
+        onPress={onCancel}
+        disabled={saving}
+        accessibilityRole="button"
+        accessibilityLabel="Cancel profile changes"
+        accessibilityState={{ disabled: saving }}
+      >
         <Text style={styles.cancelButtonText}>Cancel</Text>
       </Pressable>
-      <Pressable style={[styles.editSaveButton, saving && styles.disabled]} onPress={() => { void save(); }} disabled={saving}>
+      <Pressable
+        style={[styles.editSaveButton, saving && styles.disabled]}
+        onPress={() => { void save(); }}
+        disabled={saving}
+        accessibilityRole="button"
+        accessibilityLabel="Save profile changes"
+        accessibilityState={{ disabled: saving, busy: saving }}
+      >
         {saving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.editSaveText}>Save changes</Text>}
       </Pressable>
     </View>
@@ -805,6 +833,7 @@ const styles = StyleSheet.create({
   freeSlotTitle: { color: colors.success, fontSize: 13, fontWeight: '800' },
   settingsCard: { padding: 16, marginBottom: 12, borderRadius: 22, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   futureAvailabilityHint: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, marginBottom: 12, borderRadius: 16, backgroundColor: colors.primarySoft },
+  futureAvailabilityHintText: { flex: 1, minWidth: 0 },
   timeInputs: { flexDirection: 'row', gap: 12, marginTop: 12, marginBottom: 14 },
   timeInput: { flex: 1 },
   timeField: { minHeight: 44, paddingHorizontal: 12, borderRadius: 13, borderWidth: 1, borderColor: colors.border, color: colors.text, backgroundColor: colors.surface, fontSize: 14 },
