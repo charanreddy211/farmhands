@@ -189,12 +189,12 @@ export default function BookingChat({ requestId, workerId, userId, otherName, ph
 
 const styles = StyleSheet.create({
   card: { marginTop: 16, padding: 16, borderRadius: radii.xl, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
-  headingRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  headingRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
   icon: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primarySoft },
-  headingCopy: { flex: 1 },
-  heading: { color: colors.text, fontSize: 16, fontWeight: '800' },
+  headingCopy: { flex: 1, minWidth: 0 },
+  heading: { flexShrink: 1, color: colors.text, fontSize: 16, lineHeight: 21, fontWeight: '800' },
   hint: { color: colors.muted, fontSize: 12, lineHeight: 17 },
-  chatActions: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  chatActions: { flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 7 },
   callButton: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: radii.pill, borderWidth: 1, borderColor: colors.primary, backgroundColor: colors.surface },
   openButton: { minHeight: 38, flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 10, borderRadius: radii.pill, borderWidth: 1, borderColor: colors.primary, backgroundColor: colors.primarySoft },
   openButtonText: { color: colors.primary, fontSize: 12, fontWeight: '800' },

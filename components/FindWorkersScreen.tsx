@@ -1016,7 +1016,6 @@ export default function FindWorkersScreen({
               <Icon name="chevron-down" size={15} color={colors.muted} />
             </Pressable>
           </View>
-          <Text style={styles.distanceHint}>Driving distance</Text>
         </View>
         <View style={styles.distanceChips}>
           {QUICK_DISTANCE_RANGES.map((range) => (
@@ -1528,7 +1527,6 @@ const styles = StyleSheet.create({
   distancePanelTitle: { color: colors.text, fontSize: 15, fontWeight: '800' },
   originButton: { maxWidth: 260, minHeight: 34, flexDirection: 'row', alignItems: 'center', gap: 5 },
   originButtonText: { flexShrink: 1, color: colors.muted, fontSize: 13, fontWeight: '600' },
-  distanceHint: { color: colors.muted, fontSize: 11 },
   distanceChips: { flexDirection: 'row', gap: 8 },
   distanceChip: { flex: 1, minHeight: 60, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6, borderRadius: 17, backgroundColor: colors.surfaceMuted, borderWidth: 1, borderColor: colors.border },
   distanceChipSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
@@ -1546,7 +1544,7 @@ const styles = StyleSheet.create({
   pillDisabled: { opacity: 0.45 },
   pillText: { color: colors.text, fontSize: 15, fontWeight: '600' },
   pillActiveText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
-  searchBox: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderColor: colors.border, borderRadius: 17, backgroundColor: colors.surface, paddingHorizontal: 15, marginBottom: 17 },
+  searchBox: { width: '100%', minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderColor: colors.border, borderRadius: 17, backgroundColor: colors.surface, paddingHorizontal: 15, marginBottom: 17 },
   searchInput: { flex: 1, minHeight: 49, color: colors.text, fontSize: 15 },
   availabilitySummary: { color: colors.muted, fontSize: 14, lineHeight: 20, marginHorizontal: 2, marginBottom: 9 },
   offlineBanner: { backgroundColor: '#FFF1D6', borderColor: '#E6C98B', borderWidth: 1, borderRadius: 12, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 },

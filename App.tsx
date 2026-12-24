@@ -75,16 +75,18 @@ function generateDevelopmentOtp(): string {
 const SESSION_STORAGE_KEY = 'farmhands.session';
 const FARMER_ALERTS_SEEN_KEY = 'farmhands.alerts.seenAt';
 const SESSION_DURATION_MS = 30 * 24 * 60 * 60 * 1000;
-const AUTH_REQUEST_TIMEOUT_MS = 15000;
+// Free hosted environments can need a few seconds to wake from sleep. Keep
+// the request bounded, but give the login handshake enough time to complete.
+const AUTH_REQUEST_TIMEOUT_MS = 30000;
 const NOTIFICATION_PREFERENCE_PREFIX = 'farmhands.notification-preferences.';
 
 function authConnectionError(error: unknown, action: 'send' | 'verify'): string {
   const message = error instanceof Error ? `${error.name} ${error.message}` : String(error);
   if (/abort|timeout|timed out/i.test(message)) {
-    return 'The server took too long to respond. Start the backend and Docker database, then try again.';
+    return 'The server is taking longer than expected. Check your connection and try again.';
   }
   if (/failed to fetch|network request failed|network error|connection refused|load failed/i.test(message)) {
-    return 'Cannot connect to Farmhands. Start the backend and Docker database, then try again.';
+    return 'Cannot connect to Farmhands. Check your internet connection and try again.';
   }
   return action === 'send'
     ? 'Could not send the code. Check the backend and try again.'
@@ -915,7 +917,7 @@ export default function App() {
       /> : !userPhone ? <ScrollView style={authStyles.authScroll} contentContainerStyle={authStyles.authScreen} keyboardShouldPersistTaps="handled">
         <View style={authStyles.authHeader}><BrandLogo /></View>
                 <LinearGradient colors={[colors.primaryDark, colors.primary]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={authStyles.authCopy}>
-          <View style={authStyles.heroArt} pointerEvents="none"><Icon name="sunny" size={17} color="#FDE68A" /><Icon name="leaf" size={32} color="#D1FAE5" /></View>
+          <View style={[authStyles.heroArt, { pointerEvents: 'none' }]}><Icon name="sunny" size={17} color="#FDE68A" /><Icon name="leaf" size={32} color="#D1FAE5" /></View>
                     <View style={authStyles.authEyebrow}><Icon name="leaf-outline" size={17} color="#D1FAE5" /><Text style={authStyles.authEyebrowText}>FARMHANDS  ·  SIGN IN</Text></View>
           <Text style={authStyles.authHeading}>{otpRequested ? <>Enter the <Text style={authStyles.authAccent}>code</Text></> : <>Enter your <Text style={authStyles.authAccent}>mobile number</Text></>}</Text>
           {otpRequested
