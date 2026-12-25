@@ -110,14 +110,6 @@ function bookingItemStatus(item: BookingListItem, bucket: BookingBucket): string
   return humanStatus(item.responseStatus);
 }
 
-function statusAccent(status: string): string {
-  const tone = statusToneFor(status);
-  if (tone === 'success') return colors.success;
-  if (tone === 'warning') return colors.warning;
-  if (tone === 'danger') return colors.danger;
-  return colors.primary;
-}
-
 export default function BookingsScreen({
   farmerId,
   alertCount,
@@ -554,14 +546,13 @@ function BookingCard({ item, bucket, onOpen, onCall, onCancel, responding }: {
     : `${formatDateRange(item.request.startDate, item.request.endDate)} · ${item.booking
       ? `${item.booking.peopleCount ?? item.request.peopleNeeded} of ${item.request.peopleNeeded} people confirmed`
       : `${item.request.peopleNeeded} people requested`}`;
-  return <View style={[styles.bookingCard, { borderLeftColor: statusAccent(badge) }]}>
+  return <View style={styles.bookingCard}>
     <Pressable style={styles.cardMain} onPress={onOpen} accessibilityRole="button" accessibilityLabel={`View ${badge.toLowerCase()} booking with ${name}`}>
       {item.worker?.profileImageUrl
         ? <Image source={{ uri: item.worker.profileImageUrl }} style={styles.avatarImage} />
         : <View style={styles.avatar}><Text style={styles.avatarText}>{name.charAt(0).toUpperCase() || '?'}</Text></View>}
       <View style={styles.cardCopy}>
         <View style={styles.nameAndBadge}><Text style={styles.personName}>{name}</Text><StatusBadge label={badge} tone={statusToneFor(badge)} /></View>
-        <Text style={styles.requestLabel}>WORK REQUEST</Text>
         <Text style={styles.cardMeta}>{item.request.workType} · {item.request.crop}</Text>
         <Text style={styles.cardMeta}>{dateAndPeople}</Text>
       </View>
@@ -634,7 +625,7 @@ const styles = StyleSheet.create({
   emptyIcon: { width: 112, height: 112, alignItems: 'center', justifyContent: 'center', borderRadius: 56, backgroundColor: colors.primarySoft },
   emptyTitle: { color: colors.text, fontSize: 24, fontWeight: '800', textAlign: 'center' },
   emptyText: { color: colors.muted, fontSize: 16, lineHeight: 23, textAlign: 'center' },
-  bookingCard: { gap: 12, padding: 16, borderWidth: 1, borderLeftWidth: 4, borderColor: colors.border, borderRadius: radii.xl, backgroundColor: colors.surface, ...shadows.card },
+  bookingCard: { gap: 12, padding: 16, borderWidth: 1, borderColor: colors.border, borderRadius: radii.xl, backgroundColor: colors.surface, ...shadows.card },
   cardMain: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   avatar: { width: 56, height: 56, alignItems: 'center', justifyContent: 'center', borderRadius: 28, backgroundColor: colors.surfaceMuted },
   avatarImage: { width: 56, height: 56, borderRadius: 28, backgroundColor: colors.surfaceMuted },
@@ -644,7 +635,6 @@ const styles = StyleSheet.create({
   personName: { color: colors.text, fontSize: 19, lineHeight: 25, fontWeight: '700' },
   personMeta: { color: colors.muted, fontSize: 15 },
   cardMeta: { color: colors.muted, fontSize: 14, lineHeight: 19 },
-  requestLabel: { color: colors.muted, fontSize: 10, fontWeight: '800', letterSpacing: 0.8, marginTop: 2 },
   statusBadge: { paddingHorizontal: 9, paddingVertical: 5, borderRadius: 10, backgroundColor: colors.successSoft },
   statusText: { color: colors.success, fontSize: 11, fontWeight: '800' },
   pendingBadge: { backgroundColor: colors.warningSoft },

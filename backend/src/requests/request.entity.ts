@@ -1,5 +1,6 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 import type { BookingCancellationReason } from './booking.entity';
+import type { FarmLocation } from '../users/user.entity';
 
 @Index('IDX_labour_requests_farmer_dates', ['farmerId', 'startDate', 'endDate'])
 @Index('IDX_labour_requests_service_dates_status', ['serviceType', 'startDate', 'endDate', 'status'])
@@ -25,6 +26,9 @@ export class RequestEntity {
 
   @Column({ type: 'varchar', length: 80, nullable: true })
   farmLocationId!: string | null;
+
+  @Column({ type: 'jsonb', nullable: true })
+  farmLocationSnapshot!: FarmLocation | null;
 
   @Column({ length: 160 })
   area!: string;

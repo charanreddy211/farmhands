@@ -4,19 +4,19 @@ import { ActivityIndicator, Animated, Easing, Modal, Platform, ScrollView, Style
 import Text from './AppText';
 import AppTextInput from './AppTextInput';
 import FullScreenLoader from './FullScreenLoader';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import PlaceAutocompleteField from './PlaceAutocompleteField';
 import { FarmLocation, updateProfile } from '../api/profile';
 import WorkRequestForm from './WorkRequestForm';
+import MyFarmsScreen from './MyFarmsScreen';
 import { autocompletePlaces, fetchPlaceDetails, PlaceDetails } from '../api/places';
 import { fetchWorkers, saveWorkerSearchAlert, FarmerAlert, WorkerProfile, WorkerSearchParams, WorkerSearchResponse } from '../api/workers';
 import { tractorBookingConfig } from '../api/tractor-booking-config';
-import { appHeaderButton, colors } from '../theme';
+import { appHeaderButton, colors, shadows } from '../theme';
 import { MotionPressable, PrimaryButton as SharedPrimaryButton } from './ui';
 import { RequestErrorState } from './RequestState';
 
 const Pressable = MotionPressable;
-import WorkerAvailabilityMap from './WorkerAvailabilityMap';
 
 type Props = {
   farmerId: string;
@@ -187,10 +187,9 @@ export default function FindWorkersScreen({
   const homeLocationCoordinates = typeof homeLocation.latitude === 'number' && typeof homeLocation.longitude === 'number'
     ? { latitude: homeLocation.latitude, longitude: homeLocation.longitude }
     : null;
-  const initialLocation = homeLocationCoordinates
-    ?? (firstLocatedFarm
-      ? { latitude: firstLocatedFarm.latitude, longitude: firstLocatedFarm.longitude }
-      : null);
+  const initialLocation = firstLocatedFarm
+    ? { latitude: firstLocatedFarm.latitude, longitude: firstLocatedFarm.longitude }
+    : homeLocationCoordinates;
   const [from, setFrom] = useState(defaultDate);
   const [to, setTo] = useState(initialSearchDates?.to ?? defaultDate);
   const isCustomDateRange = !(from === today && to === today) && !(from === tomorrow && to === tomorrow);
@@ -209,11 +208,12 @@ export default function FindWorkersScreen({
   const [workedWithMe, setWorkedWithMe] = useState(false);
   const [query, setQuery] = useState('');
   const [location, setLocation] = useState<{ latitude: number; longitude: number } | null>(() => initialLocation);
-  const [originLabel, setOriginLabel] = useState(homeLocation.address || firstLocatedFarm?.name || '');
-  const [originFarmId, setOriginFarmId] = useState<string | null>(() => homeLocationCoordinates ? null : firstLocatedFarm?.id ?? null);
+  const [originLabel, setOriginLabel] = useState(firstLocatedFarm?.name || homeLocation.address || '');
+  const [originFarmId, setOriginFarmId] = useState<string | null>(() => firstLocatedFarm?.id ?? null);
   const [originQuery, setOriginQuery] = useState('');
   const [editingFarmId, setEditingFarmId] = useState<string | null>(null);
   const [originPickerOpen, setOriginPickerOpen] = useState(false);
+  const [managingFarms, setManagingFarms] = useState(false);
   const [originError, setOriginError] = useState('');
   const [locationResolving, setLocationResolving] = useState(() => !initialLocation && !!homeLocation.address.trim());
   const [locationError, setLocationError] = useState('');
@@ -614,6 +614,7 @@ export default function FindWorkersScreen({
   function chooseFarm(farm: FarmLocation) {
     setOriginError('');
     if (hasFarmCoordinates(farm)) {
+      if (originFarmId !== farm.id) setSelectedWorkersById({});
       setLocation({ latitude: farm.latitude, longitude: farm.longitude });
       setOriginLabel(farm.name);
       setOriginQuery(farm.name);
@@ -623,13 +624,12 @@ export default function FindWorkersScreen({
       setOriginPickerOpen(false);
       return;
     }
-    setEditingFarmId(farm.id);
-    setOriginQuery(farm.address || farm.name);
-    setLocation(null);
-    setOriginError('Search and select this farm’s location to save it.');
+    setOriginPickerOpen(false);
+    setManagingFarms(true);
   }
 
   async function chooseSearchedLocation(place: PlaceDetails) {
+    setSelectedWorkersById({});
     const coordinates = { latitude: place.latitude, longitude: place.longitude };
     const selectedLabel = place.address;
     const selectedFarmId = editingFarmId;
@@ -748,6 +748,9 @@ export default function FindWorkersScreen({
   }
 
   const monthTitle = calendarMonth.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+  if (managingFarms) return <MyFarmsScreen farmerId={farmerId} farms={farms} onFarmsChange={onFarmsChange}
+    onBack={() => setManagingFarms(false)} onSelect={(farm) => { chooseFarm(farm); setManagingFarms(false); }} />;
+
   if (!location && locationResolving) {
     return <FullScreenLoader
       title="Using your saved farm location…"
@@ -831,7 +834,7 @@ export default function FindWorkersScreen({
           <Pressable style={styles.backButton} onPress={() => setSelectedWorkerId(null)} accessibilityRole="button" accessibilityLabel="Back to search results">
             <Icon name="chevron-back" size={22} color={colors.primary} />
           </Pressable>
-          <Text style={styles.pageTitle}>Worker profile</Text>
+          <Text style={styles.pageTitle}>{serviceType === 'tractor' ? 'Tractor driver profile' : 'Worker profile'}</Text>
         </View>
         <View style={styles.profileHero}>
           <View style={styles.profileAvatar}><Text style={styles.profileAvatarText}>{initials(selectedWorker.name)}</Text></View>
@@ -845,11 +848,23 @@ export default function FindWorkersScreen({
           <Stat value={selectedWorker.rating === null ? '—' : selectedWorker.rating.toFixed(1)} label="average rating" />
           <Stat value={selectedWorker.travelRadius === null ? '—' : `${selectedWorker.travelRadius} km`} label="travel radius" />
         </View>
-        <View style={styles.chipRow}>
+        {serviceType === 'tractor' ? <View style={styles.infoCard}>
+          <ProfileRow label="Service" value={selectedWorker.tractorServiceMode === 'driver_only' ? 'Driver only' : 'Tractor + driver'} />
+          {selectedWorker.tractorServiceMode === 'tractor_driver' && <>
+            <View style={styles.divider} />
+            <ProfileRow label="Tractor" value={[selectedWorker.tractorBrand, selectedWorker.tractorModel, selectedWorker.tractorHorsepower?.replace(/\s*HP$/i, '')].filter(Boolean).join(' · ') + (selectedWorker.tractorHorsepower ? ' HP' : '') || 'Not listed'} />
+            {!!selectedWorker.tractorAttachments?.length && <>
+              <View style={styles.divider} />
+              <ProfileRow label="Attachments" value={selectedWorker.tractorAttachments.join(', ')} />
+            </>}
+          </>}
+          <View style={styles.divider} />
+          <ProfileRow label="Listed rate" value={selectedWorker.tractorRate != null && selectedWorker.tractorRateType ? `₹${selectedWorker.tractorRate.toLocaleString('en-IN')} / ${selectedWorker.tractorRateType}` : 'Not listed'} />
+        </View> : <View style={styles.chipRow}>
           {selectedWorker.skills.map((item) => <View key={item} style={styles.outlineChip}><Text style={styles.outlineChipText}>{item}</Text></View>)}
           {!selectedWorker.skills.length && <Text style={styles.mutedText}>No skills added yet.</Text>}
-        </View>
-        <View style={styles.infoCard}>
+        </View>}
+        {serviceType !== 'tractor' && <View style={styles.infoCard}>
           <ProfileRow label="Daily rate" value={selectedWorker.dailyRate === null ? 'Not set' : `₹${selectedWorker.dailyRate}`} />
           {(selectedWorker.groupSize ?? 1) > 1 && <>
             <View style={styles.divider} />
@@ -857,7 +872,7 @@ export default function FindWorkersScreen({
           </>}
           <View style={styles.divider} />
           <ProfileRow label="Your reviews" value={selectedWorker.myReviewCount ? `${selectedWorker.myReviewCount} submitted` : 'None yet'} />
-        </View>
+        </View>}
         <Text style={styles.sectionTitle}>Availability</Text>
         <View style={styles.weekStrip}>
           {Array.from({ length: 7 }, (_, index) => {
@@ -885,6 +900,13 @@ export default function FindWorkersScreen({
         </View>
         {!selectedWorker.available && <Text style={styles.lockHint}>This worker is not free for {rangeLabel(from, to)}.</Text>}
       </ScrollView>
+      <View style={styles.selectionFooter}>
+        <SharedPrimaryButton
+          label={selectedWorkersById[selectedWorker.id] ? 'Remove from request' : 'Add to request'}
+          disabled={!selectedWorker.available || offlineResults || loading}
+          onPress={() => { toggleWorker(selectedWorker); setSelectedWorkerId(null); }}
+        />
+      </View>
     </View>;
   }
 
@@ -902,6 +924,9 @@ export default function FindWorkersScreen({
     return <WorkRequestForm
       farmerId={farmerId}
       farms={farms}
+      initialFarmId={originFarmId}
+      onFarmsChange={onFarmsChange}
+      onChangeSearchFarm={(farm) => { chooseFarm(farm); setWorkRequestOpen(false); }}
       homeLocation={homeLocation}
       selectedWorkers={Object.values(selectedWorkersById)}
       initialDates={{ from, to }}
@@ -950,7 +975,7 @@ export default function FindWorkersScreen({
             accessibilityLabel="Farm workers"
             accessibilityState={{ selected: serviceType === 'labour' }}
           >
-            <Icon name="people-outline" size={18} color={serviceType === 'labour' ? '#FFFFFF' : colors.text} />
+            <Icon name="people-outline" size={18} color={serviceType === 'labour' ? colors.primary : colors.muted} />
             <Text style={[styles.serviceOptionText, serviceType === 'labour' && styles.serviceOptionTextSelected]}>Farm workers</Text>
           </Pressable>
           <Pressable
@@ -961,7 +986,7 @@ export default function FindWorkersScreen({
             accessibilityLabel="Tractors"
             accessibilityState={{ selected: serviceType === 'tractor' }}
           >
-            <Icon name="construct-outline" size={18} color={serviceType === 'tractor' ? '#FFFFFF' : colors.text} />
+            <MaterialCommunityIcons name="tractor" size={19} color={serviceType === 'tractor' ? colors.primary : colors.muted} />
             <Text style={[styles.serviceOptionText, serviceType === 'tractor' && styles.serviceOptionTextSelected]}>Tractor</Text>
           </Pressable>
         </View>
@@ -1067,11 +1092,6 @@ export default function FindWorkersScreen({
           ? `${availableWorkers.length} ${availableWorkers.length === 1 ? 'provider' : 'providers'}`
           : `${availableWorkers.length} ${availableWorkers.length === 1 ? 'group' : 'groups'}`} · {rangeLabel(from, to)}
       </Text>}
-      {!!result && !error && !!location && <WorkerAvailabilityMap
-        locationLabel={originLabel || 'your farm'}
-        workers={availableWorkers}
-        onSelectWorker={(workerId) => setSelectedWorkerId(workerId)}
-      />}
       {offlineResults && !loading && <View style={styles.offlineBanner} accessibilityRole="alert">
         <Icon name="cloud-offline-outline" size={18} color={colors.text} />
         <Text style={styles.offlineText}>You’re offline. Showing saved results for these exact filters; availability may have changed.</Text>
@@ -1211,7 +1231,7 @@ export default function FindWorkersScreen({
               </Text>
               {serviceType === 'tractor' && <Text style={styles.workerMeta} numberOfLines={1}>
                 {worker.tractorServiceMode === 'tractor_driver'
-                  ? `${worker.tractorBrand || 'Tractor'}${worker.tractorModel ? ` ${worker.tractorModel}` : ''}${worker.tractorHorsepower ? ` · ${worker.tractorHorsepower} HP` : ''}`
+                  ? `${worker.tractorBrand || 'Tractor'}${worker.tractorModel ? ` ${worker.tractorModel}` : ''}${worker.tractorHorsepower ? ` · ${worker.tractorHorsepower.replace(/\s*HP$/i, '')} HP` : ''}`
                   : 'Farmer provides the tractor'}
               </Text>}
                 <View style={styles.workerProfileHintRow}>
@@ -1407,6 +1427,10 @@ export default function FindWorkersScreen({
                 </Pressable>
               ))}
             </>}
+            <Pressable style={styles.originFarmOption} onPress={() => { setOriginPickerOpen(false); setManagingFarms(true); }} accessibilityRole="button">
+              <Icon name="add-circle-outline" size={20} color={colors.primary} />
+              <Text style={styles.originFarmName}>Add or manage farms</Text>
+            </Pressable>
             <Text style={styles.originHelp}>Select a saved farm or search for a location.</Text>
             {!!originError && <Text style={styles.errorText} accessibilityRole="alert">{originError}</Text>}
           </ScrollView>
@@ -1515,11 +1539,11 @@ const styles = StyleSheet.create({
   acceptedAction: { color: colors.primary, fontSize: 12, fontWeight: '800' },
   avatarButton: { width: 52, height: 52, alignItems: 'center', justifyContent: 'center', borderRadius: 26, backgroundColor: colors.surfaceMuted },
   filterGroup: { marginBottom: 12 },
-  serviceOptions: { flexDirection: 'row', gap: 8 },
-  serviceOption: { flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 12, borderRadius: 23, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  serviceOptionSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
+  serviceOptions: { flexDirection: 'row', gap: 4, padding: 4, borderRadius: 26, backgroundColor: colors.surfaceMuted },
+  serviceOption: { flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 8, borderRadius: 22, backgroundColor: 'transparent' },
+  serviceOptionSelected: { backgroundColor: colors.surface, ...shadows.card },
   serviceOptionText: { color: colors.text, fontSize: 13, fontWeight: '700' },
-  serviceOptionTextSelected: { color: '#FFFFFF' },
+  serviceOptionTextSelected: { color: colors.primary },
   dateOptions: { flexDirection: 'row', gap: 8 },
   dateOption: { flex: 1, paddingHorizontal: 8 },
   distancePanel: { padding: 14, marginBottom: 13, borderRadius: 24, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, shadowColor: '#193B70', shadowOpacity: 0.05, shadowRadius: 14, shadowOffset: { width: 0, height: 5 }, elevation: 2 },

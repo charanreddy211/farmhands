@@ -75,7 +75,7 @@ export class PlacesService {
       .find((value): value is string => Boolean(value?.trim()));
     return {
       address: result.formattedAddress,
-      area: area ?? result.formattedAddress.split(',')[0].trim(),
+      area,
       mapLink: result.googleMapsUri,
       latitude: result.location.latitude,
       longitude: result.location.longitude,
