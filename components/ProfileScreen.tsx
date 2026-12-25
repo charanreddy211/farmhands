@@ -14,6 +14,7 @@ import { appHeaderButton, colors, radii, shadows, spacing } from '../theme';
 import LogoutConfirmModal from './LogoutConfirmModal';
 import { FieldError, MotionPressable } from './ui';
 import PhotoSourceDialog from './PhotoSourceDialog';
+import MyFarmsScreen from './MyFarmsScreen';
 
 const Pressable = MotionPressable;
 
@@ -49,6 +50,7 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [editingProfile, setEditingProfile] = useState(false);
+  const [managingFarms, setManagingFarms] = useState(false);
   const [selectedImage, setSelectedImage] = useState<ImagePicker.ImagePickerAsset | null>(null);
   const [photoSourceOpen, setPhotoSourceOpen] = useState(false);
   const [error, setError] = useState('');
@@ -236,7 +238,7 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
 
   const name = profile ? `${profile.firstName} ${profile.lastName}`.trim() : '';
   const firstFarm = profile?.farms[0];
-  const farmAddress = firstFarm?.address || profile?.homeAddress || 'Add your farm location';
+  const farmAddress = firstFarm?.address || 'Add your farm location';
   const farmMapLink = firstFarm?.mapLink
     || (typeof firstFarm?.latitude === 'number' && typeof firstFarm.longitude === 'number'
       ? `https://www.google.com/maps/search/?api=1&query=${firstFarm.latitude},${firstFarm.longitude}`
@@ -258,6 +260,13 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
     {editingProfile && <View style={styles.photoPickerBadge}><Icon name="camera" size={13} color="#FFFFFF" /></View>}
   </View>;
 
+  if (managingFarms && profile) return <MyFarmsScreen farmerId={userId} farms={profile.farms}
+    onBack={() => setManagingFarms(false)}
+    onFarmsChange={(farms) => {
+      const next = { ...profile, farms };
+      setProfile(next);
+      onProfileChange(next);
+    }} />;
   return <ScrollView style={styles.page} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
     <View style={styles.headingRow}>
       <View style={styles.headerSlot}>
@@ -339,9 +348,6 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
             homeAddressMapLink: null,
             homeLatitude: null,
             homeLongitude: null,
-            farms: draft.farms.map((farm, index) => index === 0
-              ? { ...farm, address: homeAddress, mapLink: null, latitude: null, longitude: null }
-              : farm),
           }); }}
           onSelect={(place) => {
             const homeAddress = place.address;
@@ -351,15 +357,6 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
               homeAddressMapLink: place.mapLink,
               homeLatitude: place.latitude,
               homeLongitude: place.longitude,
-              farms: draft.farms.map((farm, index) => index === 0
-                ? {
-                  ...farm,
-                  address: place.address,
-                  mapLink: place.mapLink,
-                  latitude: place.latitude,
-                  longitude: place.longitude,
-                }
-                : farm),
             });
           }}
           hint={draft.homeLatitude !== null && draft.homeLongitude !== null
@@ -402,20 +399,20 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
           <AccountRow icon="mail-outline" label="Email" value={profile.email || 'Add your email address'} trailing={profile.email ? <Icon name="checkmark-circle" size={17} /> : null} />
           <Pressable
             style={({ pressed }) => [styles.accountRow, pressed && styles.pressed]}
-            onPress={() => farmMapLink ? void openMap(farmMapLink) : beginProfileEdit()}
+            onPress={() => setManagingFarms(true)}
             accessibilityRole="button"
-            accessibilityLabel={farmMapLink ? 'Open farm location on map' : 'Add farm location'}
+            accessibilityLabel="Manage my farms"
           >
             <View style={styles.accountIcon}><Icon name="location-outline" size={19} /></View>
             <View style={styles.accountCopy}>
-              <Text style={styles.accountLabel}>Farm location</Text>
+              <Text style={styles.accountLabel}>My farms</Text>
               <View style={styles.locationValueRow}>
                 <Text style={[styles.accountValue, styles.locationAddress]} numberOfLines={1}>{farmAddress}</Text>
                 <View style={styles.memberDot} />
                 <Text style={[styles.pinStatus, farmMapLink ? styles.pinSet : styles.pinNeeded]}>{farmMapLink ? 'pin set' : 'add pin'}</Text>
               </View>
             </View>
-            <View style={styles.rowChevron}><Icon name={farmMapLink ? 'open-outline' : 'chevron-forward'} size={16} color={colors.muted} /></View>
+            <View style={styles.rowChevron}><Icon name="chevron-forward" size={16} color={colors.muted} /></View>
           </Pressable>
           <View
             style={styles.accountRow}

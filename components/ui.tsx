@@ -56,13 +56,42 @@ export function ScreenHeader({ title, subtitle, onBack, backLabel = 'Back' }: {
   backLabel?: string;
 }) {
   return <View style={styles.header}>
-    {onBack ? <BackButton onPress={onBack} label={backLabel} /> : <View style={styles.headerEndSpacer} />}
+    {onBack && <BackButton onPress={onBack} label={backLabel} />}
     <View style={styles.headerCopy}>
-      <Text style={styles.title}>{title}</Text>
+      <Text style={styles.title}>{title.includes(' ')
+        ? <>{title.slice(0, title.lastIndexOf(' ') + 1)}<Text style={styles.titleAccent}>{title.slice(title.lastIndexOf(' ') + 1)}</Text></>
+        : title}</Text>
       {subtitle && <Text style={styles.subtitle}>{subtitle}</Text>}
     </View>
-    <View style={styles.headerEndSpacer} />
   </View>;
+}
+
+/** A large, labelled selection target shared by role and service setup. */
+export function ChoiceCard({ title, description, icon, selected, onPress, testID }: {
+  title: string;
+  description: string;
+  icon: ReactNode;
+  selected: boolean;
+  onPress: () => void;
+  testID?: string;
+}) {
+  return <MotionPressable
+    testID={testID}
+    accessibilityRole="radio"
+    accessibilityLabel={title}
+    accessibilityState={{ selected }}
+    onPress={onPress}
+    style={({ pressed }) => [styles.choice, selected && styles.choiceSelected, pressed && styles.pressed]}
+  >
+    <View style={styles.choiceIcon}>{icon}</View>
+    <View style={styles.choiceCopy}>
+      <Text style={styles.choiceTitle}>{title}</Text>
+      <Text style={styles.choiceDescription}>{description}</Text>
+    </View>
+    <View style={[styles.choiceCheck, selected && styles.choiceCheckSelected]}>
+      {selected && <Ionicons name="checkmark" size={17} color="#FFFFFF" />}
+    </View>
+  </MotionPressable>;
 }
 
 export function BackButton({ onPress, label = 'Back' }: { onPress: () => void; label?: string }) {
@@ -280,13 +309,21 @@ export function SurfaceCard({ children, style }: { children: ReactNode; style?: 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: 'transparent' },
   content: { width: '100%', maxWidth: controls.screenMaxWidth, alignSelf: 'center', paddingTop: spacing.lg, paddingBottom: 32 },
-  header: { ...appHeader, marginBottom: spacing.xl },
+  header: { ...appHeader, paddingHorizontal: 0, marginBottom: spacing.lg },
   headerCopy: { flex: 1 },
-  headerEndSpacer: { width: 44, height: 44 },
+  choice: { minHeight: 88, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  choiceSelected: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
+  choiceIcon: { width: 46, height: 46, flexShrink: 0, borderRadius: radii.md, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' },
+  choiceCopy: { flex: 1, minWidth: 0 },
+  choiceTitle: { color: colors.text, fontSize: 18, lineHeight: 24, fontWeight: '800' },
+  choiceDescription: { color: colors.muted, fontSize: 14, lineHeight: 20, marginTop: 3 },
+  choiceCheck: { width: 24, height: 24, flexShrink: 0, borderRadius: radii.pill, borderWidth: 1.5, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
+  choiceCheckSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
   title: { color: colors.text, fontSize: 29, lineHeight: 36, fontWeight: '800', letterSpacing: -0.6 },
+  titleAccent: { color: colors.primary },
   subtitle: { color: colors.muted, fontSize: 14, lineHeight: 21, marginTop: 6 },
   backButton: { ...appHeaderButton },
-  primaryButton: { minHeight: controls.buttonHeight, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 20, borderRadius: radii.lg, backgroundColor: colors.primary, ...shadows.card },
+  primaryButton: { minHeight: controls.buttonHeight, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 20, borderRadius: radii.pill, backgroundColor: colors.primary, ...shadows.card },
   primaryButtonText: { color: '#FFFFFF', fontSize: 15, lineHeight: 20, fontWeight: '800', textAlign: 'center' },
   secondaryButton: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 18, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   secondaryButtonText: { color: colors.text, fontSize: 15, lineHeight: 20, fontWeight: '700', textAlign: 'center' },

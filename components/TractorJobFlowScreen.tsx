@@ -13,16 +13,18 @@ import {
 } from '../api/requests';
 import { fetchWorkers, type WorkerProfile, type WorkerSearchResponse } from '../api/workers';
 import type { FarmLocation } from '../api/profile';
+import FarmSelector, { hasFarmPin } from './FarmSelector';
+import MyFarmsScreen from './MyFarmsScreen';
 import { colors, radii, shadows, spacing } from '../theme';
 import { tractorBookingConfig } from '../api/tractor-booking-config';
-import TractorDriverSearchMap from './TractorDriverSearchMap';
-import { FieldError, MotionPressable, PrimaryButton as SharedPrimaryButton, ScreenContainer, ScreenHeader, TextField } from './ui';
+import { ChoiceCard as SharedChoiceCard, FieldError, MotionPressable, PrimaryButton as SharedPrimaryButton, ScreenContainer, ScreenHeader, TextField } from './ui';
 
 const Pressable = MotionPressable;
 
 type Props = {
   farmerId: string;
   farms: FarmLocation[];
+  onFarmsChange: (farms: FarmLocation[]) => void;
   homeLocation: { address: string; latitude: number | null; longitude: number | null };
   initialWorkerId?: string | null;
   initialScheduledDate?: string | null;
@@ -65,6 +67,7 @@ function driverRateLabel(worker: WorkerProfile): string {
 export default function TractorJobFlowScreen({
   farmerId,
   farms,
+  onFarmsChange,
   homeLocation,
   initialWorkerId = null,
   initialScheduledDate = null,
@@ -80,7 +83,9 @@ export default function TractorJobFlowScreen({
     ? initialScheduledDate
     : addFarmDays(today, 1);
   const startsLater = firstScheduledDate > today;
-  const defaultFarmId = initialFarmId === undefined ? farms[0]?.id ?? '' : initialFarmId ?? '';
+  const defaultFarmId = farms.find((farm) => farm.id === initialFarmId && hasFarmPin(farm))?.id
+    ?? farms.find(hasFarmPin)?.id ?? '';
+  const [managingFarms, setManagingFarms] = useState(false);
   const [step, setStep] = useState<Step>('details');
   const [detailStep, setDetailStep] = useState<DetailStep>('start');
   const [workType, setWorkType] = useState(WORK_OPTIONS[0]);
@@ -116,23 +121,16 @@ export default function TractorJobFlowScreen({
       setSelectedFarmId('');
       return;
     }
-    if (selectedFarmId === '' && initialFarmId === null) return;
+    if (selectedFarmId === '') return;
     if (!farms.some((location) => location.id === selectedFarmId)) {
       setSelectedFarmId(farms[0].id);
     }
   }, [farms, initialFarmId, selectedFarmId]);
 
   const farm = farms.find((location) => location.id === selectedFarmId);
-  const searchCoordinates = farm
-    ? typeof farm.latitude === 'number' && typeof farm.longitude === 'number'
-      ? { latitude: farm.latitude, longitude: farm.longitude }
-      : null
-    : initialSearchLocation
-      ? { latitude: initialSearchLocation.latitude, longitude: initialSearchLocation.longitude }
-      : typeof homeLocation.latitude === 'number' && typeof homeLocation.longitude === 'number'
-        ? { latitude: homeLocation.latitude, longitude: homeLocation.longitude }
-      : null;
-  const searchLocationLabel = farm?.address || initialSearchLocation?.address || homeLocation.address || 'Farm location';
+  const searchCoordinates = farm && hasFarmPin(farm)
+    ? { latitude: farm.latitude!, longitude: farm.longitude! } : null;
+  const searchLocationLabel = farm?.address || '';
   const scheduledDateOptions = Array.from({ length: tractorBookingConfig.scheduleDays }, (_, index) => {
     const value = addFarmDays(today, index);
     return { label: scheduleDateLabel(value), value };
@@ -382,12 +380,17 @@ export default function TractorJobFlowScreen({
     return () => subscription.remove();
   }, [detailStep, onBack, openDropdown, selectedDriverId, step]);
 
+  if (managingFarms) return <MyFarmsScreen farmerId={farmerId} farms={farms} onFarmsChange={onFarmsChange}
+    onBack={() => setManagingFarms(false)} onSelect={(selected) => { setSelectedFarmId(selected.id); setManagingFarms(false); }} />;
   if (step === 'details') return <Screen onBack={handleDetailsBack} title="Book a tractor" subtitle="A few quick choices, then we’ll show available services." progress={detailStepNumber} footer={
     <PrimaryButton
       label={detailStep === 'start' ? 'Continue to job details' : detailStep === 'job' ? 'Continue to offer' : 'Find available services'}
       onPress={() => {
         setError('');
-        if (detailStep === 'start') setDetailStep('job');
+        if (detailStep === 'start') {
+          if (!searchCoordinates) { setFieldErrors({ farm: 'Choose a saved farm with a map pin.' }); return; }
+          setDetailStep('job');
+        }
         else if (detailStep === 'job') setDetailStep('offer');
         else if (offerChoice === 'custom' && (!Number.isInteger(Number(customOfferAmount)) || Number(customOfferAmount) < 1)) {
           setFieldErrors({ offer: 'Enter a whole-number offer in rupees.' });
@@ -400,17 +403,10 @@ export default function TractorJobFlowScreen({
     <Text style={styles.stepHeading}>{detailStepTitle}</Text>
     {detailStep === 'start' && <>
       <Text style={styles.question}>Choose the farm and time for your tractor work.</Text>
-      {farms.length > 1
-        ? <DropdownField
-          label="YOUR FARM"
-          value={farm?.name || farm?.address || searchLocationLabel}
-          options={[{ label: 'Home location', value: '' }, ...farms.map((location) => ({ label: location.name || location.address, value: location.id }))]}
-          onSelect={(value) => { setSelectedFarmId(value); setOpenDropdown(null); }}
-          open={openDropdown === 'farm'}
-          onToggle={() => setOpenDropdown(openDropdown === 'farm' ? null : 'farm')}
-          error={fieldErrors.farm}
-        />
-        : <><Text style={styles.label}>YOUR FARM</Text><View style={styles.locationCard}><Ionicons name="location-outline" size={20} color={colors.primary} /><View style={styles.locationCopy}><Text style={styles.cardTitle}>{farm?.name || 'Farm location'}</Text><Text style={styles.cardText}>{searchLocationLabel || 'Farm location not set'}</Text></View></View><FieldError>{fieldErrors.farm}</FieldError></>}
+      <FarmSelector farms={farms} selectedId={selectedFarmId} onSelect={(selected) => {
+        setSelectedFarmId(selected.id); setFieldErrors((current) => ({ ...current, farm: undefined }));
+      }} onManage={() => setManagingFarms(true)} />
+      <FieldError>{fieldErrors.farm}</FieldError>
       {!searchCoordinates && <View style={styles.warningCard}><Ionicons name="warning-outline" size={19} color={colors.warning} /><Text style={styles.warningText}>Choose a location with a saved map pin before we can find nearby tractor services.</Text></View>}
       <Text style={styles.label}>WHEN DO YOU NEED IT?</Text>
       <View style={styles.timingCards}>
@@ -544,11 +540,6 @@ export default function TractorJobFlowScreen({
   </Screen>;
 
   return <Screen onBack={openDetails} title={tractorMode === 'with_tractor' ? 'Tractors near you' : 'Drivers near you'} subtitle={`${jobName} · ${durationHours} ${durationHours === 1 ? 'hour' : 'hours'} · ${startLabel}`}>
-    <TractorDriverSearchMap
-      farmName={searchLocationLabel}
-      drivers={matchingDrivers}
-      onSelectDriver={(driverId) => { setSelectedDriverId(driverId); setStep('profile'); }}
-    />
     <View style={styles.modeTabs}><ModeButton label="With tractor" selected={tractorMode === 'with_tractor'} onPress={() => { setTractorMode('with_tractor'); void findDrivers('with_tractor'); }} /><ModeButton label="Driver only" selected={tractorMode === 'driver_only'} onPress={() => { setTractorMode('driver_only'); void findDrivers('driver_only'); }} /></View>
     <View style={styles.jobSummary}>
       <View style={styles.summaryCopy}><Text style={styles.label}>YOUR OFFER</Text><Text style={styles.cardTitle}>{unknownAcres ? 'Field size unknown' : `${acres} acres`} · {durationHours}h</Text><Text style={styles.cardText}>₹{offerAmount.toLocaleString('en-IN')} total</Text></View>
@@ -598,11 +589,8 @@ function Screen({ onBack, title, subtitle, progress, footer, children }: { onBac
 }
 function ModeButton({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) { return <Pressable style={[styles.modeButton, selected && styles.modeButtonSelected]} onPress={onPress} accessibilityRole="button" accessibilityState={{ selected }}><Text style={[styles.modeButtonText, selected && styles.modeButtonTextSelected]}>{label}</Text></Pressable>; }
 function ChoiceCard({ icon, title, description, selected, onPress }: { icon: keyof typeof Ionicons.glyphMap; title: string; description: string; selected: boolean; onPress: () => void }) {
-  return <Pressable style={[styles.choiceCard, selected && styles.choiceCardSelected]} onPress={onPress} accessibilityRole="radio" accessibilityState={{ selected }}>
-    <View style={[styles.choiceIcon, selected && styles.choiceIconSelected]}><Ionicons name={icon} size={20} color={selected ? '#FFFFFF' : colors.primary} /></View>
-    <View style={styles.choiceCopy}><Text style={[styles.choiceTitle, selected && styles.choiceTitleSelected]}>{title}</Text><Text style={styles.choiceDescription}>{description}</Text></View>
-    <View style={[styles.choiceRadio, selected && styles.choiceRadioSelected]}>{selected && <View style={styles.choiceRadioDot} />}</View>
-  </Pressable>;
+  return <SharedChoiceCard title={title} description={description} selected={selected} onPress={onPress}
+    icon={<Ionicons name={icon} size={22} color={colors.primary} />} />;
 }
 function TextInput({ value, onChange, placeholder, keyboardType = 'default', error }: { value: string; onChange: (value: string) => void; placeholder: string; keyboardType?: 'default' | 'number-pad'; error?: string }) { return <View><TextField value={value} onChangeText={onChange} placeholder={placeholder} keyboardType={keyboardType} /><FieldError>{error}</FieldError></View>; }
 function DropdownField({ label, value, options, onSelect, open, onToggle, error }: { label: string; value: string; options: Array<{ label: string; value: string }>; onSelect: (value: string) => void; open: boolean; onToggle: () => void; error?: string }) {

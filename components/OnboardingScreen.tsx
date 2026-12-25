@@ -9,7 +9,7 @@ import type { ProfileDetails, TractorModelOption, UserProfile } from '../api/pro
 import { FALLBACK_TRACTOR_MODELS, OTHER_MODEL, TRACTOR_ATTACHMENT_OPTIONS, TRACTOR_BRAND_FALLBACKS } from './onboarding/constants';
 import type { DriverMode, LabourService, OnboardingRole, SetupStep, TractorRateType } from './onboarding/types';
 import { appHeaderButton, colors, radii, shadows, spacing } from '../theme';
-import { MotionPressable } from './ui';
+import { ChoiceCard, MotionPressable } from './ui';
 
 const Pressable = MotionPressable;
 
@@ -337,24 +337,12 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
       </View>
     </View>
 
-    {step === 'role' ? <>
-      <Pressable testID="onboarding-role-farmer" style={[styles.roleCard, role === 'farmer' && styles.selectedCard]} onPress={() => { clearFieldError('role'); setRole('farmer'); }} accessibilityRole="radio" accessibilityState={{ selected: role === 'farmer' }}>
-        <View style={styles.roleIcon}><Ionicons name="people-outline" size={24} color="#0F172A" /></View>
-        <View style={styles.roleCopy}><Text style={styles.roleTitle}>I need workers</Text><Text style={styles.roleDescription}>Find workers for your farm</Text></View>
-        <View style={[styles.roleCheck, role === 'farmer' && styles.roleCheckSelected]}>{role === 'farmer' && <Ionicons name="checkmark" size={20} color="#FFFFFF" />}</View>
-      </Pressable>
-      <Pressable testID="onboarding-role-labour" style={[styles.roleCard, role === 'labour' && styles.selectedCard]} onPress={() => { clearFieldError('role'); setRole('labour'); }} accessibilityRole="radio" accessibilityState={{ selected: role === 'labour' }}>
-        <View style={styles.roleIcon}><Ionicons name="hand-left-outline" size={24} color="#0F172A" /></View>
-        <View style={styles.roleCopy}><Text style={styles.roleTitle}>I want work</Text><Text style={styles.roleDescription}>Find farm work nearby</Text></View>
-        <View style={[styles.roleCheck, role === 'labour' && styles.roleCheckSelected]}>{role === 'labour' && <Ionicons name="checkmark" size={20} color="#FFFFFF" />}</View>
-      </Pressable>
-      <Pressable testID="onboarding-role-tractor" style={[styles.roleCard, role === 'tractor' && styles.selectedCard]} onPress={() => { clearFieldError('role'); setRole('tractor'); }} accessibilityRole="radio" accessibilityState={{ selected: role === 'tractor' }}>
-        <View style={styles.roleIcon}><ServiceIcon icon="tractor-variant" color="#0F172A" /></View>
-        <View style={styles.roleCopy}><Text style={styles.roleTitle}>Tractor work</Text><Text style={styles.roleDescription}>Offer tractor or driver services</Text></View>
-        <View style={[styles.roleCheck, role === 'tractor' && styles.roleCheckSelected]}>{role === 'tractor' && <Ionicons name="checkmark" size={20} color="#FFFFFF" />}</View>
-      </Pressable>
+    {step === 'role' ? <View style={styles.choiceList}>
+      <ChoiceCard testID="onboarding-role-farmer" title="I need workers" description="Find workers for your farm" icon={<Ionicons name="people-outline" size={24} color={colors.primary} />} selected={role === 'farmer'} onPress={() => { clearFieldError('role'); setRole('farmer'); }} />
+      <ChoiceCard testID="onboarding-role-labour" title="I want work" description="Find farm work nearby" icon={<Ionicons name="hand-left-outline" size={24} color={colors.primary} />} selected={role === 'labour'} onPress={() => { clearFieldError('role'); setRole('labour'); }} />
+      <ChoiceCard testID="onboarding-role-tractor" title="Tractor work" description="Offer tractor or driver services" icon={<ServiceIcon icon="tractor-variant" color={colors.primary} />} selected={role === 'tractor'} onPress={() => { clearFieldError('role'); setRole('tractor'); }} />
       <FieldError message={fieldError?.field === 'role' ? fieldError.message : undefined} />
-    </> : step === 'language' ? <>
+      </View> : step === 'language' ? <>
       <Text style={styles.fieldLabel}>APP LANGUAGE</Text>
       <View style={styles.languageRow}>
         <View style={[styles.languageChoice, styles.languageSelected]} accessibilityRole="radio" accessibilityState={{ selected: true }}>
@@ -493,6 +481,7 @@ function FieldError({ message }: { message?: string }) {
 }
 
 const styles = StyleSheet.create({
+  choiceList: { gap: spacing.md },
   page: { flexGrow: 1, width: '100%', maxWidth: 760, alignSelf: 'center', padding: spacing.xl, paddingTop: spacing.xxxl, paddingBottom: 26, backgroundColor: 'transparent' },
   topBar: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md, marginBottom: 18 },
   titleBlock: { flex: 1 },

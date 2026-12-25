@@ -2,10 +2,8 @@ import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Text from './AppText';
-import { MotionPressable, PrimaryButton, SecondaryButton, ScreenContainer } from './ui';
+import { ChoiceCard, PrimaryButton, SecondaryButton, ScreenContainer } from './ui';
 import { colors, radii, shadows, spacing } from '../theme';
-
-const Pressable = MotionPressable;
 
 export type ActiveRole = 'farmer' | 'labour';
 
@@ -55,27 +53,15 @@ export default function RoleChooserScreen({ roles, onChoose, onSignOut }: Props)
     <View style={styles.options}>
       {availableOptions.map((option) => {
         const selected = selectedRole === option.role;
-        return <Pressable
+        return <ChoiceCard
           key={option.role}
           testID={`role-chooser-${option.role}`}
-          style={({ pressed }) => [styles.option, selected && styles.optionSelected, pressed && styles.pressed]}
+          title={option.title}
+          description={option.subtitle}
+          icon={<Ionicons name={option.icon} size={24} color={colors.primary} />}
+          selected={selected}
           onPress={() => setSelectedRole(option.role)}
-          accessibilityRole="radio"
-          accessibilityState={{ selected }}
-          accessibilityLabel={`Continue as ${option.title}`}
-        >
-          <View style={[styles.optionIcon, selected && styles.optionIconSelected]}>
-            <Ionicons name={option.icon} size={24} color={selected ? '#FFFFFF' : colors.primary} />
-          </View>
-          <View style={styles.optionCopy}>
-            <Text style={styles.optionTitle}>{option.title}</Text>
-            <Text style={styles.optionSubtitle}>{option.subtitle}</Text>
-            <Text style={styles.optionDetail}>{option.detail}</Text>
-          </View>
-          <View style={[styles.radio, selected && styles.radioSelected]}>
-            {selected && <View style={styles.radioDot} />}
-          </View>
-        </Pressable>;
+        />;
       })}
     </View>
 

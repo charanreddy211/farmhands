@@ -10,12 +10,17 @@ import type { LabourRequest } from '../api/requests';
 import type { WorkerProfile } from '../api/workers';
 import { colors, radii, shadows, spacing } from '../theme';
 import { FieldError, MotionPressable, ScreenReveal } from './ui';
+import FarmSelector, { hasFarmPin } from './FarmSelector';
+import MyFarmsScreen from './MyFarmsScreen';
 
 const Pressable = MotionPressable;
 
 type Props = {
   farmerId: string;
   farms: FarmLocation[];
+  initialFarmId: string | null;
+  onFarmsChange: (farms: FarmLocation[]) => void;
+  onChangeSearchFarm: (farm: FarmLocation) => void;
   homeLocation: { address: string; latitude: number | null; longitude: number | null };
   selectedWorkers: WorkerProfile[];
   initialDates: { from: string; to: string };
@@ -87,6 +92,9 @@ function Icon({ name, size = 20, color = colors.text }: {
 export default function WorkRequestForm({
   farmerId,
   farms,
+  initialFarmId,
+  onFarmsChange,
+  onChangeSearchFarm,
   homeLocation,
   selectedWorkers,
   initialDates,
@@ -94,13 +102,14 @@ export default function WorkRequestForm({
   onRequestCreated,
   onViewRequests,
 }: Props) {
-  const initialFarm = farms[0] ?? null;
+  const initialFarm = farms.find((farm) => farm.id === initialFarmId && hasFarmPin(farm)) ?? null;
+  const [managingFarms, setManagingFarms] = useState(false);
   const [workType, setWorkType] = useState('');
   const [customWorkType, setCustomWorkType] = useState('');
   const [crop, setCrop] = useState(initialFarm?.crop ?? '');
   const [customCrop, setCustomCrop] = useState('');
   const [farmLocationId, setFarmLocationId] = useState<string | null>(initialFarm?.id ?? null);
-  const [area, setArea] = useState(initialFarm?.address || homeLocation.address);
+  const [area, setArea] = useState(initialFarm?.address || '');
   const selectedCapacity = selectedWorkers.reduce((total, worker) => total + (worker.groupSize ?? 1), 0);
   const [people, setPeople] = useState(String(Math.min(Math.max(selectedCapacity, 1), 100)));
   const [pay, setPay] = useState('');
@@ -164,7 +173,7 @@ export default function WorkRequestForm({
     if (workType === 'Other farm work' && !customWorkType.trim()) nextFieldErrors.customWork = 'Tell us what work is needed.';
     if (!selectedCrop) nextFieldErrors.crop = 'Choose the crop.';
     if (crop === 'Other crop' && !customCrop.trim()) nextFieldErrors.customCrop = 'Tell us which crop you are growing.';
-    if (!farmArea) nextFieldErrors.area = 'Choose a farm or enter the farm location.';
+    if (!farmLocationId || !farms.some((farm) => farm.id === farmLocationId && hasFarmPin(farm))) nextFieldErrors.area = 'Choose a saved farm with a map pin.';
     if (work.length > 80 || selectedCrop.length > 80 || farmArea.length > 160
       || work.length + selectedCrop.length + 1 > 160) {
       if (work.length > 80 || work.length + selectedCrop.length + 1 > 160) nextFieldErrors.work = 'Keep the work description under 80 characters.';
@@ -232,6 +241,22 @@ export default function WorkRequestForm({
       setSubmitting(false);
     }
   }
+
+  function selectFarm(farm: FarmLocation) {
+    if (farm.id !== initialFarmId) {
+      // Availability and distance were calculated from the previous field.
+      onChangeSearchFarm(farm);
+      return;
+    }
+    setFarmLocationId(farm.id);
+    setArea(farm.address);
+    if (farm.crop) setCrop(farm.crop);
+    clearFieldError('area');
+    setManagingFarms(false);
+  }
+
+  if (managingFarms) return <MyFarmsScreen farmerId={farmerId} farms={farms}
+    onFarmsChange={onFarmsChange} onBack={() => setManagingFarms(false)} onSelect={selectFarm} />;
 
   if (createdRequest) {
     return <View style={styles.page}>
@@ -307,7 +332,7 @@ export default function WorkRequestForm({
         </View>
 
         <View style={styles.reviewCard}>
-          <ReviewRow icon="calendar-outline" label="Dates" value={`${formatDate(initialDates.from)} – ${formatDate(initialDates.to)}`} />
+          <ReviewRow icon="calendar-outline" label="Dates" value={`${formatDate(initialDates.from)}${initialDates.from === initialDates.to ? '' : ` – ${formatDate(initialDates.to)}`}`} />
           <ReviewRow icon="list-outline" label="Work" value={effectiveWorkType.trim()} />
           <ReviewRow icon="leaf-outline" label="Crop" value={effectiveCrop.trim()} />
           <ReviewRow icon="location-outline" label={selectedFarm?.name || 'Farm'} value={area.trim()} />
@@ -392,27 +417,8 @@ export default function WorkRequestForm({
 
       <View style={styles.sectionCard}>
         <Text style={styles.sectionTitle}>Where will the work happen?</Text>
-        {farms.length > 0 && <View style={styles.farmChoices}>
-          {farms.map((farm) => <Pressable
-            key={farm.id}
-            style={[styles.farmChoice, farmLocationId === farm.id && styles.farmChoiceSelected]}
-            onPress={() => {
-              setFarmLocationId(farm.id);
-              setArea(farm.address);
-              if (!crop && farm.crop) setCrop(farm.crop);
-            }}
-            accessibilityRole="radio"
-            accessibilityState={{ selected: farmLocationId === farm.id }}
-          >
-            <Icon name="location-outline" color={farmLocationId === farm.id ? colors.primary : colors.muted} />
-            <View style={styles.farmCopy}>
-              <Text style={styles.farmName}>{farm.name}</Text>
-              <Text style={styles.farmAddress}>{farm.address}</Text>
-            </View>
-            {farmLocationId === farm.id && <Icon name="checkmark-circle" color={colors.primary} />}
-          </Pressable>)}
-        </View>}
-        <Field label="Farm location" value={area} onChangeText={(value) => { setArea(value); setFarmLocationId(null); clearFieldError('area'); }} placeholder="Enter farm location" error={fieldErrors.area} />
+        <FarmSelector farms={farms} selectedId={farmLocationId} onSelect={selectFarm} onManage={() => setManagingFarms(true)} />
+        <FieldError>{fieldErrors.area}</FieldError>
         <View style={styles.dateCard}>
           <Icon name="calendar-outline" color={colors.primary} />
           <View style={styles.dateCopy}><Text style={styles.dateLabel}>Work date</Text><Text style={styles.dateText}>{formatDate(initialDates.from)}{initialDates.from === initialDates.to ? '' : ` – ${formatDate(initialDates.to)}`}</Text></View>

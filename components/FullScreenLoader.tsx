@@ -17,9 +17,9 @@ const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 
 export default function FullScreenLoader({
-  title = 'Finding nearby farmhands…',
-  subtitle = 'Checking availability across 25 km & syncing seasonal crop skills',
-  statusLabel = 'AI Dispatch Active',
+  title = 'Finding nearby workers…',
+  subtitle = 'Checking availability near your farm.',
+  statusLabel = 'Farmhands search',
   slowTitle,
   slowSubtitle = 'The first connection can take up to a minute.',
 }: Props) {

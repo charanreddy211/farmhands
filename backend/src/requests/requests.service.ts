@@ -133,7 +133,7 @@ export class RequestsService implements OnModuleInit {
     if (!farmer.roles.includes('farmer')) {
       throw new ForbiddenException('Only farmer profiles can load request options.');
     }
-    const farmCrops = (farmer.farms ?? []).map((farm) => farm.crop.trim()).filter(Boolean);
+    const farmCrops = (farmer.farms ?? []).map((farm) => farm.crop?.trim() ?? '').filter(Boolean);
     const workTypes = DEFAULT_WORK_TYPES;
     const crops = [...new Set([...DEFAULT_CROPS, ...farmCrops])];
     return {
@@ -152,8 +152,11 @@ export class RequestsService implements OnModuleInit {
     if (!farmer.roles.includes('farmer')) {
       throw new ForbiddenException('Only farmer profiles can create work requests.');
     }
-    if (input.farmLocationId && !farmer.farms.some((farm) => farm.id === input.farmLocationId)) {
-      throw new BadRequestException('The selected farm does not belong to this profile.');
+    const selectedFarm = farmer.farms.find((farm) => farm.id === input.farmLocationId);
+    if (!selectedFarm || typeof selectedFarm.latitude !== 'number' || !Number.isFinite(selectedFarm.latitude)
+      || Math.abs(selectedFarm.latitude) > 90 || typeof selectedFarm.longitude !== 'number'
+      || !Number.isFinite(selectedFarm.longitude) || Math.abs(selectedFarm.longitude) > 180) {
+      throw new BadRequestException('Choose a saved farm with a map pin before sending a request.');
     }
     const start = new Date(`${input.startDate}T00:00:00.000Z`);
     const end = new Date(`${input.endDate}T00:00:00.000Z`);
@@ -267,6 +270,8 @@ export class RequestsService implements OnModuleInit {
       const request = await manager.getRepository(RequestEntity).save(
         manager.getRepository(RequestEntity).create({
           ...input,
+          area: selectedFarm.address.slice(0, 160),
+          farmLocationSnapshot: { ...selectedFarm },
           imageUrl: normalizedImageUrl ?? null,
           serviceType,
           tractorServiceMode: serviceType === 'tractor' ? input.tractorServiceMode ?? null : null,
@@ -369,17 +374,15 @@ export class RequestsService implements OnModuleInit {
     for (const recipient of visible) {
       const booking = bookingByRequestId.get(recipient.requestId);
       const farmer = recipient.request.farmerId ? farmerById.get(recipient.request.farmerId) : undefined;
-      const farm = recipient.request.farmLocationId
+      const farm = recipient.request.farmLocationSnapshot ?? (recipient.request.farmLocationId
         ? farmer?.farms?.find((location) => location.id === recipient.request.farmLocationId)
-        : undefined;
-      const exactFarmLocationShared = recipient.request.serviceType !== 'tractor'
-        || (recipient.status === 'accepted' && booking?.status !== 'cancelled' && booking !== undefined);
-      // Before acceptance, calculate only from the farmer's saved home area;
-      // the selected farm pin remains private until the driver accepts.
-      const latitude = exactFarmLocationShared && typeof farm?.latitude === 'number' && Number.isFinite(farm.latitude)
+        : undefined);
+      const exactFarmLocationShared = recipient.status === 'accepted' && booking?.status !== 'cancelled' && booking !== undefined;
+      // Calculate distance from the requested field without exposing its coordinates.
+      const latitude = typeof farm?.latitude === 'number' && Number.isFinite(farm.latitude)
         ? farm.latitude
         : farmer?.homeLatitude;
-      const longitude = exactFarmLocationShared && typeof farm?.longitude === 'number' && Number.isFinite(farm.longitude)
+      const longitude = typeof farm?.longitude === 'number' && Number.isFinite(farm.longitude)
         ? farm.longitude
         : farmer?.homeLongitude;
       if (typeof latitude === 'number' && Number.isFinite(latitude)
@@ -417,11 +420,10 @@ export class RequestsService implements OnModuleInit {
           title: recipient.request.title,
           workType: recipient.request.workType,
           crop: recipient.request.crop,
-          area: recipient.request.serviceType === 'tractor'
-            && !(recipient.status === 'accepted'
+          area: !(recipient.status === 'accepted'
               && bookingByRequestId.get(recipient.requestId)?.status !== 'cancelled'
               && bookingByRequestId.get(recipient.requestId) !== undefined)
-            ? 'Area only'
+            ? recipient.request.farmLocationSnapshot?.areaName || 'Area only'
             : recipient.request.area,
           startDate: recipient.request.startDate,
           endDate: recipient.request.endDate,
@@ -885,9 +887,9 @@ export class RequestsService implements OnModuleInit {
     if (userId !== booking.workerId && userId !== booking.farmerId) {
       throw new ForbiddenException('You are not part of this booking.');
     }
-    const farm = booking.request.farmLocationId
+    const farm = booking.request.farmLocationSnapshot ?? (booking.request.farmLocationId
       ? booking.farmer.farms.find((location) => location.id === booking.request.farmLocationId)
-      : undefined;
+      : undefined);
     const now = new Date();
     const trackingActive = booking.request.serviceType === 'tractor'
       && booking.status === 'confirmed'
@@ -1244,9 +1246,7 @@ export class RequestsService implements OnModuleInit {
 
   private workerRequestSummary(request: RequestEntity) {
     const summary = this.requestSummary(request);
-    return request.serviceType === 'tractor'
-      ? { ...summary, area: 'Area only', farmLocationId: null }
-      : summary;
+    return { ...summary, area: request.farmLocationSnapshot?.areaName || 'Farm area', farmLocationId: null };
   }
 
   private userSummary(user: User, fallbackName?: string) {

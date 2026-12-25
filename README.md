@@ -54,6 +54,16 @@ Farmer and worker locations are selected by searching Google Places suggestions;
 
 The farmer tractor-search screen shows a privacy-preserving schematic map: driver markers are approximate, snapped to a coarse grid, and do not expose drivers' exact GPS coordinates. This view needs no additional map API. For real Google map tiles on web and native apps, separately enable the Maps JavaScript API and Maps SDK for Android/iOS, then configure a client key restricted to the app; do not reuse the backend-only key.
 
+### Farm pin map on web
+
+The web farm editor uses MapLibre GL JS with the free OpenFreeMap Liberty style. It supports panning, zooming, tapping and dragging the field pin. No Google Maps JavaScript key is required. OpenFreeMap provides vector maps, so field boundaries and village labels depend on OpenStreetMap coverage. It does not provide satellite photographs. If the main map cannot load, the editor tries the OpenStreetMap raster map and offers a retry. Both services require internet access.
+
+The web editor defaults to a Satellite / Map switch. The free satellite layer uses [EOxCloudless 2016](https://cloudless.eox.at/documentation/faq), available under CC BY 4.0 with attribution and reasonable traffic. It is approximately 10 m resolution and may be blurry when zoomed into individual fields. Village labels come from OpenFreeMap. Public tile services have no uptime guarantee.
+
+For higher-detail imagery, optionally create an ArcGIS Location Platform API token with basemap access and restrict it to your app origins. Set `EXPO_PUBLIC_ARCGIS_IMAGERY_TOKEN=your_restricted_token` in the root `.env` or web build environment. ArcGIS imagery has its own licensing and usage pricing. Check your account limits before production. Restart Expo with `npx expo start --clear` after changing environment variables. See the [Esri imagery documentation](https://developers.arcgis.com/maplibre-gl-js/maps/raster-tile-basemaps/display-multiple-basemap-layers/).
+
+The native farm editor uses the existing Google native map SDK and offers a satellite toggle. Its native SDK configuration remains necessary. Location search and reverse geocoding still use the backend `GOOGLE_MAPS_API_KEY`.
+
 Tractor drivers can set daily online hours, travel time between jobs, and a repair mode from My schedule. These settings are saved on the profile; search and offer creation honor the online hours and travel buffer, and repair mode hides the driver from farmer search and turns online status off.
 
 Tractor requests are dispatched one driver at a time in nearest-first search order. Each driver gets a limited time; a decline or timeout advances the offer to the next queued driver, and the farmer can cancel the queue while it is open. The driver updates the accepted booking through accepted, on-the-way, arrived, working, and done stages. Exact farm coordinates and the live driver pin are available only to the two parties after acceptance. Cancellation reasons and timestamps are stored; a reliability-score penalty is not calculated by the current backend.

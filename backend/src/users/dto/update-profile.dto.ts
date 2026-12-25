@@ -40,16 +40,27 @@ export class FarmLocationDto {
   @MaxLength(100)
   name!: string;
 
+  @IsOptional()
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0.01)
   @Max(100000)
-  acres!: number;
+  acres?: number | null;
 
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
   @MaxLength(80)
-  crop!: string;
+  crop?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  landmark?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  areaName?: string | null;
 
   @IsString()
   @IsNotEmpty()

@@ -3,8 +3,10 @@ import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn, ValueT
 export type FarmLocation = {
   id: string;
   name: string;
-  acres: number;
-  crop: string;
+  acres?: number | null;
+  crop?: string | null;
+  landmark?: string | null;
+  areaName?: string | null;
   address: string;
   mapLink: string | null;
   latitude?: number | null;

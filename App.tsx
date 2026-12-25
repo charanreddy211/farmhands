@@ -5,7 +5,7 @@ import Constants from 'expo-constants';
 import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
 import * as Location from 'expo-location';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFonts } from 'expo-font';
@@ -109,6 +109,8 @@ function Icon({ name, size = 20, color = '#2563EB' }: { name: keyof typeof Ionic
 
 export default function App() {
   const [fontsLoaded, fontError] = useFonts({
+    ...Ionicons.font,
+    ...MaterialCommunityIcons.font,
     PlusJakartaSans_400Regular,
     PlusJakartaSans_500Medium,
     PlusJakartaSans_600SemiBold,
@@ -935,7 +937,10 @@ export default function App() {
           </>}
         </View>
         {!!authError && <Text style={authStyles.authError} accessibilityRole="alert">{authError}</Text>}
-        <Text style={authStyles.privacy}><Icon name="information-circle-outline" size={17} color="#64748B" /> {otpRequested ? 'Development sign-in accepts any six-digit code.' : 'Find farm workers and drivers in one place. SMS verification is not enabled yet.'}</Text>
+        <View style={authStyles.privacy}>
+          <Icon name={otpRequested ? 'shield-checkmark-outline' : 'information-circle-outline'} size={20} color={colors.primary} />
+          <Text style={authStyles.privacyCopy}>{otpRequested ? 'Development sign-in accepts any six-digit code.' : 'Find farm workers and drivers in one place. SMS verification is not enabled yet.'}</Text>
+        </View>
         <View style={authStyles.authFooter}>
           <Pressable testID="auth-submit" style={[authStyles.publishButton, authLoading && authStyles.disabled]} onPress={otpRequested ? verifyOtp : requestOtp} disabled={authLoading} accessibilityRole="button">
             {authLoading && <ActivityIndicator color="#FFFFFF" />}
@@ -1089,6 +1094,7 @@ export default function App() {
         {supportScreen === null && tractorFlowOpen && userId ? <TractorJobFlowScreen
           farmerId={userId}
           farms={profile?.farms ?? []}
+          onFarmsChange={(farms) => setProfile((current) => current ? { ...current, farms } : current)}
           homeLocation={{ address: profile?.homeAddress ?? '', latitude: profile?.homeLatitude ?? null, longitude: profile?.homeLongitude ?? null }}
           initialWorkerId={tractorFlowSelection?.initialWorkerId ?? null}
           initialScheduledDate={tractorFlowSelection?.scheduledDate ?? null}
@@ -1221,10 +1227,10 @@ const authStyles = StyleSheet.create({
   authHeader: { minHeight: 48, justifyContent: 'center', marginBottom: 28 },
   authCopy: { marginBottom: 24, borderRadius: radii.xl, padding: 22, borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)', overflow: 'hidden', ...shadows.card },
   authHeading: { color: '#FFFFFF', fontSize: 34, lineHeight: 42, fontWeight: '800', letterSpacing: -0.8 },
-  authAccent: { color: '#D1FAE5' },
+  authAccent: { color: '#FFFFFF' },
   authSubheading: { color: '#DBEAFE', fontSize: 16, lineHeight: 23, marginTop: 7 },
   authLink: { color: '#FFFFFF', fontWeight: '700', textDecorationLine: 'underline' },
-    authForm: { backgroundColor: 'transparent' },
+  authForm: { backgroundColor: colors.surface, borderRadius: radii.xl, borderWidth: 1, borderColor: colors.border, padding: spacing.lg, ...shadows.card },
   phoneInputRow: { minHeight: 56, backgroundColor: colors.surface, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 15, marginBottom: 16, ...shadows.card },
   countryCode: { color: colors.text, fontSize: 16, fontWeight: '700', paddingRight: 13, borderRightWidth: 1, borderRightColor: colors.border },
   phoneInput: { flex: 1, height: 54, paddingHorizontal: 13, color: colors.text, fontSize: 16, fontWeight: '600' },
@@ -1233,7 +1239,8 @@ const authStyles = StyleSheet.create({
   otpCellFilled: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
   otpCellError: { borderColor: colors.danger },
   resendRow: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', paddingVertical: 8 },
-  privacy: { flexDirection: 'row', alignItems: 'center', gap: 10, color: colors.muted, fontSize: 13, lineHeight: 19, marginTop: 16 },
+  privacy: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderRadius: radii.md, backgroundColor: colors.primarySoft, marginTop: 16 },
+  privacyCopy: { flex: 1, color: colors.text, fontSize: 13, lineHeight: 20 },
   authError: { color: colors.danger, fontSize: 14, lineHeight: 20, marginTop: 8 },
   authFooter: { marginTop: 'auto', paddingTop: 24 },
   publishButton: { minHeight: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, backgroundColor: colors.primary, borderRadius: radii.xl, paddingHorizontal: 18, ...shadows.card },

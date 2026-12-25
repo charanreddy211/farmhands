@@ -412,7 +412,7 @@ function ScheduleContent({ profile, bookings, saving, error, onCancel, onSave }:
   }
 
   return <>
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.dayTabs} accessibilityRole="tablist">
+    <View style={styles.dayTabs}>
       {dates.map((date, index) => <Pressable
         key={date}
         style={[styles.dayTab, availableDates.includes(date) && styles.dayTabAvailable, selectedDate === date && styles.dayTabSelected]}
@@ -423,14 +423,16 @@ function ScheduleContent({ profile, bookings, saving, error, onCancel, onSave }:
           }
         }}
         accessibilityRole="checkbox"
+        accessibilityLabel={`${scheduleDayLabel(date)}, ${date === today ? 'today' : availableDates.includes(date) ? 'available' : 'off'}`}
         accessibilityState={{ checked: availableDates.includes(date) }}
       >
         <Text style={[styles.dayTabText, selectedDate === date && styles.dayTabTextSelected]}>
-          {index === 0 ? 'Today' : index === 1 ? 'Tomorrow' : scheduleDayLabel(date)}
+          {index === 0 ? 'Today' : new Date(`${date}T00:00:00.000Z`).toLocaleDateString('en-IN', { timeZone: 'UTC', weekday: 'short' })}
         </Text>
-        <Text style={[styles.dayTabStatus, availableDates.includes(date) && styles.dayTabStatusAvailable, selectedDate === date && styles.dayTabTextSelected]}>{date === today ? 'Live' : availableDates.includes(date) ? 'Available' : 'Off'}</Text>
+        <Text style={[styles.dayTabNumber, selectedDate === date && styles.dayTabTextSelected]}>{Number(date.slice(-2))}</Text>
+        <Text style={[styles.dayTabStatus, availableDates.includes(date) && styles.dayTabStatusAvailable, selectedDate === date && styles.dayTabTextSelected]}>{date === today ? (profile.tractorOnline ? 'Live' : 'Off') : availableDates.includes(date) ? 'Free' : 'Off'}</Text>
       </Pressable>)}
-    </ScrollView>
+    </View>
     <View style={styles.futureAvailabilityHint}>
       <Ionicons name="calendar-outline" size={18} color={colors.primary} />
       <Text style={[styles.cardText, styles.futureAvailabilityHintText]}>Tap a future date to mark yourself available. Farmers can send requests for that date even when you are offline now.</Text>
@@ -811,11 +813,12 @@ const styles = StyleSheet.create({
   scheduleMeta: { alignItems: 'flex-end', gap: 6 },
   scheduleOffer: { color: colors.text, fontSize: 13, fontWeight: '800' },
   scheduleEmpty: { padding: 13, marginBottom: 12, borderRadius: 18, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
-  dayTabs: { flexDirection: 'row', gap: 8, paddingHorizontal: 1, marginBottom: 12 },
-  dayTab: { flexShrink: 0, minWidth: 76, minHeight: 52, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 13, borderRadius: 18, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  dayTabs: { flexDirection: 'row', gap: 4, marginBottom: 12 },
+  dayTab: { flex: 1, minWidth: 0, minHeight: 72, alignItems: 'center', justifyContent: 'center', paddingVertical: 7, borderRadius: 16, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   dayTabAvailable: { borderColor: colors.success, backgroundColor: colors.successSoft },
   dayTabSelected: { borderColor: colors.primary, backgroundColor: colors.primary },
   dayTabText: { color: colors.text, fontSize: 12, fontWeight: '700' },
+  dayTabNumber: { color: colors.text, fontSize: 18, lineHeight: 23, fontWeight: '800' },
   dayTabStatus: { color: colors.muted, fontSize: 9, marginTop: 2 },
   dayTabStatusAvailable: { color: colors.success, fontWeight: '800' },
   dayTabTextSelected: { color: '#FFFFFF' },
