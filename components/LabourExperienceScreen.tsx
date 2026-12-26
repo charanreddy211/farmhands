@@ -406,7 +406,9 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
 
     const nextErrors: Record<string, string> = {};
     if (!firstName) nextErrors.name = 'Enter your name.';
-    if (!area.trim()) nextErrors.location = 'Search and select your work location.';
+    if (!area.trim() || !locationCoordinates) {
+      nextErrors.location = 'Select a village from the suggestions or use your current location.';
+    }
     if (!skills.length) nextErrors.skills = 'Choose at least one skill.';
     if (firstName.length > 80 || lastName.length > 80 || area.trim().length > 120) {
       if (firstName.length > 80 || lastName.length > 80) nextErrors.name = 'Keep your name under 80 characters.';
@@ -819,6 +821,13 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
       </>}
 
       {screen === 'home' && <>
+        {(profile.labourLatitude == null || profile.labourLongitude == null) && <View style={styles.infoCard}>
+          <Text style={styles.cardHeading}>Add your work location</Text>
+          <Text style={styles.cardText}>Farmers need your saved location to find you by distance.</Text>
+          <Pressable onPress={() => navigateScreen('setup')} accessibilityRole="button">
+            <Text style={styles.calendarLink}>Set work location</Text>
+          </Pressable>
+        </View>}
         <View style={styles.weeklySection}>
           <View style={styles.weeklyHeading}>
             <View style={styles.availabilityCopy}>
@@ -913,7 +922,7 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
           </Pressable>
           <View style={styles.workerIdentity}>
             <Text style={styles.profileName} numberOfLines={1}>{`${profile.firstName} ${profile.lastName}`.trim()}</Text>
-            <View style={styles.roleBadge}><Text style={styles.roleBadgeText}>LABOUR</Text></View>
+            <View style={styles.roleBadge}><Text style={styles.roleBadgeText}>FARM WORKER</Text></View>
           </View>
           <View style={styles.profileMetricRow}>
             <View style={styles.profileMetric}><Text style={styles.profileMetricValue}>{selectedDates.size}</Text><Text style={styles.profileMetricLabel}>available days</Text></View>

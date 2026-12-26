@@ -287,7 +287,7 @@ export class WorkersService {
         relations: { request: true },
       }),
     ]);
-    if (!worker || !worker.roles.includes('labour')) throw new ForbiddenException('Only labour profiles can review farmers.');
+    if (!worker || !worker.roles.includes('labour')) throw new ForbiddenException('Only worker profiles can review farmers.');
     if (!farmer || !farmer.roles.includes('farmer')) throw new NotFoundException('Farmer profile not found.');
     if (!booking || booking.farmerId !== input.farmerId) {
       throw new ForbiddenException('This booking does not belong to this worker.');

@@ -4,6 +4,7 @@ dist/
 web-build/
 .git/
 backend/
+admin-web/
 *.log
 .env
 .env.*

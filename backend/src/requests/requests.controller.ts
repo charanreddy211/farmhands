@@ -50,7 +50,7 @@ export class RequestsController {
     @Query('bucket') bucket?: string,
     @Req() request?: AuthenticatedRequest,
   ) {
-    if (!role || !isBookingPartyRole(role)) throw new BadRequestException('Choose farmer or labour as the booking role.');
+    if (!role || !isBookingPartyRole(role)) throw new BadRequestException('Choose a valid booking role.');
     const selectedBucket = bucket ?? 'upcoming';
     if (!isBookingBucket(selectedBucket)) throw new BadRequestException('Choose upcoming, pending, or past bookings.');
     return this.requestsService.listBookings(request!.user.id, role, selectedBucket);

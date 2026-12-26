@@ -18,6 +18,7 @@ type Props = {
   onSelect: (place: PlaceDetails) => void | Promise<void>;
   placeholder?: string;
   hint?: string;
+  showCurrentLocation?: boolean;
   inputStyle?: StyleProp<TextStyle>;
   containerStyle?: StyleProp<ViewStyle>;
 };
@@ -37,6 +38,7 @@ export default function PlaceAutocompleteField({
   onSelect,
   placeholder = 'Location, town or area',
   hint = 'Select a suggestion to save its map location.',
+  showCurrentLocation = true,
   inputStyle,
   containerStyle,
 }: Props) {
@@ -165,10 +167,10 @@ export default function PlaceAutocompleteField({
       placeholderTextColor={colors.muted}
       accessibilityLabel={label}
     />
-    <Pressable style={styles.currentLocation} onPress={() => { void useCurrentLocation(); }} disabled={locating} accessibilityRole="button" accessibilityLabel="Use my current location">
+    {showCurrentLocation && <Pressable style={styles.currentLocation} onPress={() => { void useCurrentLocation(); }} disabled={locating} accessibilityRole="button" accessibilityLabel="Use my current location">
       {locating ? <ActivityIndicator size="small" color={colors.primary} /> : <Icon name="navigate-outline" size={17} />}
       <Text style={styles.currentLocationText}>{locating ? 'Finding your location…' : 'Use my current location'}</Text>
-    </Pressable>
+    </Pressable>}
     {searching && <View style={styles.status}>
       <ActivityIndicator size="small" color={colors.primary} />
       <Text style={styles.hint}>Searching places…</Text>

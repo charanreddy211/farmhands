@@ -173,11 +173,17 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
   }
 
   async function saveProfile() {
-    if (!draft) return;
+    if (!draft || !profile) return;
     const nextErrors: { firstName?: string; lastName?: string; roles?: string; homeAddress?: string } = {};
     if (!draft.firstName.trim()) nextErrors.firstName = 'Enter your first name.';
     if (!draft.lastName.trim()) nextErrors.lastName = 'Enter your last name.';
     if (!draft.homeAddress.trim()) nextErrors.homeAddress = 'Add your home address.';
+    const homeLocationChanged = draft.homeAddress.trim() !== profile.homeAddress
+      || draft.homeLatitude !== profile.homeLatitude || draft.homeLongitude !== profile.homeLongitude
+      || draft.homeAddressMapLink !== profile.homeAddressMapLink;
+    if (homeLocationChanged && (draft.homeLatitude == null || draft.homeLongitude == null)) {
+      nextErrors.homeAddress = 'Select your home location from the suggestions.';
+    }
     if (!draft.roles.length) nextErrors.roles = 'Keep at least one account role selected.';
     setFieldErrors(nextErrors);
     if (Object.keys(nextErrors).length) {
@@ -190,14 +196,17 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
       const profileImageUrl = selectedImage
         ? await uploadProfileImage(userId, selectedImage)
         : draft.profileImageUrl?.trim() || null;
-      const { labourLatitude: _labourLatitude, labourLongitude: _labourLongitude, ...profileFields } = draft;
       const savedProfile = await updateProfile(userId, {
-        ...profileFields,
         firstName: draft.firstName.trim(),
         lastName: draft.lastName.trim(),
         email: draft.email?.trim() || null,
-        homeAddress: draft.homeAddress.trim(),
-        homeAddressMapLink: draft.homeAddressMapLink,
+        roles: draft.roles,
+        ...(homeLocationChanged ? {
+          homeAddress: draft.homeAddress.trim(),
+          homeAddressMapLink: draft.homeAddressMapLink,
+          homeLatitude: draft.homeLatitude,
+          homeLongitude: draft.homeLongitude,
+        } : {}),
         profileImageUrl,
       });
       setProfile(savedProfile);
@@ -243,7 +252,6 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
     || (typeof firstFarm?.latitude === 'number' && typeof firstFarm.longitude === 'number'
       ? `https://www.google.com/maps/search/?api=1&query=${firstFarm.latitude},${firstFarm.longitude}`
       : null)
-    || (!firstFarm ? profile?.homeAddressMapLink : null)
     || null;
   const maxMonthlyBookings = Math.max(0, ...(activity?.recentBookings.map((item) => item.count) ?? []));
   const avatarImageUrl = editingProfile && draft
@@ -371,7 +379,7 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
             const selected = draft.roles.includes(role);
             return <Pressable key={role} style={({ pressed }) => [styles.roleChoice, selected && styles.roleChoiceSelected, pressed && styles.pressed]} onPress={() => { setFieldErrors((current) => ({ ...current, roles: undefined })); setDraft({ ...draft, roles: selected ? draft.roles.filter((item) => item !== role) : [...draft.roles, role] }); }}>
               <Icon name={selected ? 'checkbox' : 'square-outline'} size={16} color={selected ? colors.primary : colors.muted} />
-              <Text style={styles.roleChoiceText}>{role === 'labour' ? 'Labour' : 'Farmer'}</Text>
+              <Text style={styles.roleChoiceText}>{role === 'labour' ? 'Farm Worker' : 'Farmer'}</Text>
             </Pressable>;
           })}
         </View>
@@ -397,6 +405,7 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
           </View>
           <AccountRow icon="phone-portrait-outline" label="Mobile" value={phone || profile.phone} trailing={<View style={styles.verifiedBadge}><Icon name="checkmark-circle-outline" size={13} /><Text style={styles.verifiedBadgeText}>VERIFIED</Text></View>} />
           <AccountRow icon="mail-outline" label="Email" value={profile.email || 'Add your email address'} trailing={profile.email ? <Icon name="checkmark-circle" size={17} /> : null} />
+          <AccountRow icon="home-outline" label="Home location" value={profile.homeAddress || 'Add your home location'} multiline />
           <Pressable
             style={({ pressed }) => [styles.accountRow, pressed && styles.pressed]}
             onPress={() => setManagingFarms(true)}
@@ -617,15 +626,16 @@ function ProfileActionRow({ icon, title, subtitle, meta, tone = 'primary', onPre
   </Pressable>;
 }
 
-function AccountRow({ icon, label, value, trailing }: {
+function AccountRow({ icon, label, value, trailing, multiline = false }: {
   icon: keyof typeof Ionicons.glyphMap;
   label: string;
   value: string;
   trailing?: ReactNode;
+  multiline?: boolean;
 }) {
   return <View style={styles.accountRow}>
     <View style={styles.accountIcon}><Icon name={icon} size={19} /></View>
-    <View style={styles.accountCopy}><Text style={styles.accountLabel}>{label}</Text><Text style={styles.accountValue} numberOfLines={1}>{value}</Text></View>
+    <View style={styles.accountCopy}><Text style={styles.accountLabel}>{label}</Text><Text style={styles.accountValue} numberOfLines={multiline ? undefined : 1}>{value}</Text></View>
     {trailing}
   </View>;
 }

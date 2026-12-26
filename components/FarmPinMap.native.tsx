@@ -9,11 +9,12 @@ import { MotionPressable } from './ui';
 export default function FarmPinMap({ point, onPointChange }: FarmPinMapProps) {
   const map = useRef<MapView>(null);
   const [satellite, setSatellite] = useState(true);
+  const [mapReady, setMapReady] = useState(false);
   useEffect(() => {
-    if (point) map.current?.animateCamera({ center: point, zoom: 16 }, { duration: 250 });
-  }, [point?.latitude, point?.longitude]);
+    if (mapReady && point) map.current?.animateCamera({ center: point, zoom: 16 }, { duration: 250 });
+  }, [mapReady, point?.latitude, point?.longitude]);
   return <View style={styles.frame}>
-    <MapView ref={map} provider={PROVIDER_GOOGLE} style={styles.map} mapType={satellite ? 'hybrid' : 'standard'}
+    <MapView ref={map} provider={PROVIDER_GOOGLE} style={styles.map} mapType={satellite ? 'hybrid' : 'standard'} onMapReady={() => setMapReady(true)}
       initialRegion={{ ...(point ?? { latitude: 20.6, longitude: 78.9 }), latitudeDelta: point ? 0.02 : 18, longitudeDelta: point ? 0.02 : 18 }}
       onPress={(event) => onPointChange(event.nativeEvent.coordinate)}>
       {point && <Marker coordinate={point} title="Farm pin" draggable

@@ -1144,6 +1144,9 @@ export default function FindWorkersScreen({
         <Text style={styles.emptyText}>{widerRange
           ? `${countForRange(widerRange) - selectedRangeCount} more within ${widerRange} km. Widen your search.`
           : 'Try different dates or filters.'}</Text>
+        {serviceType === 'labour' && <Text style={styles.emptyText}>
+          Workers appear when they have saved a work location and selected available dates.
+        </Text>}
         {widerRange && <Pressable style={styles.widenButton} onPress={() => { void selectDistance(widerRange); }} accessibilityRole="button">
           <Text style={styles.widenButtonText}>Widen to {widerRange} km</Text>
           <Icon name="arrow-forward" size={17} color={colors.primary} />

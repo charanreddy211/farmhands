@@ -29,6 +29,7 @@ type Props = {
   alertCount: number;
   alertCountError: string;
   initialBucket?: BookingBucket;
+  initialFocus?: { requestId: string; workerId?: string };
   onFindWorkers: () => void;
   onBack: () => void;
   onOpenAlerts: () => void;
@@ -115,6 +116,7 @@ export default function BookingsScreen({
   alertCount,
   alertCountError,
   initialBucket = 'upcoming',
+  initialFocus,
   onFindWorkers,
   onBack,
   onOpenAlerts,
@@ -139,6 +141,7 @@ export default function BookingsScreen({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const refreshInProgress = useRef(false);
+  const focusedBooking = useRef<string | null>(null);
   const cancelIdempotencyKey = useRef<string | null>(null);
   const activeBucket = isBookingBucket(bucket) ? bucket : 'upcoming';
   const activeItems = items[activeBucket];
@@ -169,6 +172,22 @@ export default function BookingsScreen({
     }, 10000);
     return () => clearInterval(refreshInterval);
   }, [loadBookings]);
+
+  useEffect(() => {
+    if (!initialFocus || loading) return;
+    const focusKey = `${initialFocus.requestId}:${initialFocus.workerId ?? ''}`;
+    if (focusedBooking.current === focusKey) return;
+    for (const view of buckets) {
+      const item = items[view].find((entry) => entry.request.id === initialFocus.requestId
+        && (!initialFocus.workerId || (entry.booking?.workerId ?? entry.worker?.id) === initialFocus.workerId));
+      if (item) {
+        focusedBooking.current = focusKey;
+        setBucket(view);
+        void openItem(item);
+        return;
+      }
+    }
+  }, [initialFocus, items, loading]);
 
   useEffect(() => {
     if (!selectedItem || selectedItem.type !== 'booking' || !selectedItem.booking || !detail) return undefined;

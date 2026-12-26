@@ -310,7 +310,7 @@ export class RequestsService implements OnModuleInit {
   async findForWorker(workerId: string, bucket: WorkerRequestBucket) {
     const worker = await this.users.findOne({ where: { id: workerId } });
     if (!worker) throw new NotFoundException('Worker profile not found.');
-    if (!worker.roles.includes('labour')) throw new ForbiddenException('Only labour profiles can view worker requests.');
+    if (!worker.roles.includes('labour')) throw new ForbiddenException('Only worker profiles can view work requests.');
 
     await this.expirePendingRequests();
     await this.completePastBookings();
@@ -471,7 +471,7 @@ export class RequestsService implements OnModuleInit {
   ): Promise<{ requestId: string; workerId: string; status: RequestRecipientStatus }> {
     const worker = await this.users.findOne({ where: { id: workerId } });
     if (!worker) throw new NotFoundException('Worker profile not found.');
-    if (!worker.roles.includes('labour')) throw new ForbiddenException('Only labour profiles can respond to requests.');
+    if (!worker.roles.includes('labour')) throw new ForbiddenException('Only worker profiles can respond to requests.');
 
     await this.expirePendingRequests();
     const result = await this.dataSource.transaction(async (manager) => {
@@ -617,6 +617,7 @@ export class RequestsService implements OnModuleInit {
         type: status === RequestResponseAction.ACCEPT ? 'request_accepted' : 'request_declined',
         recipientRole: 'farmer',
         requestId,
+        workerId,
       },
     });
     if (result.nextWorkerId) {
@@ -996,7 +997,7 @@ export class RequestsService implements OnModuleInit {
     void this.notifications.sendToUsers([recipientId], {
       title: 'New booking message',
       body: `${sender} sent you a message about "${booking.request.title}".`,
-      data: { type: 'booking_message', recipientRole: userId === booking.workerId ? 'farmer' : 'worker', requestId },
+      data: { type: 'booking_message', recipientRole: userId === booking.workerId ? 'farmer' : 'worker', requestId, workerId },
     });
     return { id: message.id, senderId: message.senderId, message: message.message, createdAt: message.createdAt };
   }
@@ -1057,7 +1058,7 @@ export class RequestsService implements OnModuleInit {
     void this.notifications.sendToUsers([result.booking.farmerId], {
       title: 'Tractor booking update',
       body: `Your driver ${progressLabels[progress]} for "${result.requestTitle}".`,
-      data: { type: 'booking_progress', recipientRole: 'farmer', requestId },
+      data: { type: 'booking_progress', recipientRole: 'farmer', requestId, workerId },
     });
     return {
       requestId,
@@ -1125,7 +1126,7 @@ export class RequestsService implements OnModuleInit {
     void this.notifications.sendToUsers([recipientId], {
       title: 'Booking cancelled',
       body: `${actor} cancelled the booking for "${result.requestTitle}".`,
-      data: { type: 'booking_cancelled', recipientRole: userId === workerId ? 'farmer' : 'worker', requestId },
+      data: { type: 'booking_cancelled', recipientRole: userId === workerId ? 'farmer' : 'worker', requestId, workerId },
     });
     if (result.nextWorkerId) {
       void this.notifications.sendToUsers([result.nextWorkerId], {
