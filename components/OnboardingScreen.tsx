@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, BackHandler, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import Text from './AppText';
 import AppTextInput from './AppTextInput';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
@@ -27,9 +27,10 @@ type Props = {
   initialStep?: SetupStep;
   onProfileChange: (profile: UserProfile) => void;
   onBack: () => void;
+  backLabel?: string;
 };
 
-export default function OnboardingScreen({ userId, profile, initialStep, onProfileChange, onBack }: Props) {
+export default function OnboardingScreen({ userId, profile, initialStep, onProfileChange, onBack, backLabel = 'Back' }: Props) {
   const [role, setRole] = useState<OnboardingRole | null>(() => profile.roles[0] ?? null);
   const language = 'en';
   const showLanguageStep = false;
@@ -48,7 +49,7 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
   const [horsepower, setHorsepower] = useState(profile.tractorHorsepower ?? '');
   const [attachments, setAttachments] = useState<string[]>(profile.tractorAttachments ?? []);
   const [otherAttachment, setOtherAttachment] = useState('');
-  const [rateType, setRateType] = useState<TractorRateType | null>(profile.tractorRateType ?? null);
+  const [rateType, setRateType] = useState<TractorRateType>(profile.tractorRateType ?? 'hour');
   const [rate, setRate] = useState(profile.tractorRate ? String(profile.tractorRate) : '');
   const [travelRadius, setTravelRadius] = useState(profile.tractorTravelRadius ? String(profile.tractorTravelRadius) : '10');
   const [firstName, setFirstName] = useState(profile.firstName);
@@ -101,10 +102,6 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
   }
 
   function validateRateDetails(): boolean {
-    if (!rateType) {
-      showFieldError('rateType', 'Choose how you charge.');
-      return false;
-    }
     const rateAmount = Number(rate);
     if (!rate.trim() || !Number.isFinite(rateAmount) || rateAmount <= 0) {
       showFieldError('rate', 'Enter a rate greater than ₹0.');
@@ -161,7 +158,7 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
     if (role === 'farmer' && (!firstName.trim() || !address.trim() || !homeCoordinates)) {
       showFieldError(!firstName.trim() ? 'firstName' : 'address', !firstName.trim()
         ? 'Enter your first name.'
-        : 'Select your farm location from the suggestions.');
+          : 'Select your home location from the suggestions.');
       return;
     }
     const isTractorSetup = role === 'tractor' || (role === 'labour' && selectedService === 'tractor');
@@ -210,7 +207,7 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
               ? [...selectedAttachments.filter((item) => item !== 'Other'), otherAttachment.trim()]
               : selectedAttachments;
           })(),
-          tractorRateType: rateType!,
+          tractorRateType: rateType,
           tractorRate: Number(rate),
           tractorTravelRadius: Number(travelRadius),
         } : {}),
@@ -289,6 +286,18 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
     else if (step === 'farmer') setStep(showLanguageStep ? 'language' : 'role');
   }
 
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!loading) {
+        if (step === 'role') onBack();
+        else goBack();
+      }
+      return true;
+    });
+    return () => subscription.remove();
+  });
+
   const toggleAttachment = (value: string) => setAttachments((current) => {
     const selected = current.filter((item) => item !== 'All');
     if (value === 'All') {
@@ -302,8 +311,9 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
       <Pressable
         style={styles.stepBackButton}
         onPress={step === 'role' ? onBack : goBack}
+        disabled={loading}
         accessibilityRole="button"
-        accessibilityLabel={step === 'role' ? 'Back to sign in' : 'Go back'}
+        accessibilityLabel={step === 'role' ? backLabel : 'Go back'}
       >
         <Ionicons name="chevron-back" size={22} color="#2563EB" />
       </Pressable>
@@ -320,7 +330,7 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
                   ? <>Your <Text style={styles.titleAccent}>tractor</Text></>
                     : step === 'rates'
                       ? <>Rates and <Text style={styles.titleAccent}>area</Text></>
-                      : <>Tell us about <Text style={styles.titleAccent}>your farm</Text></>}</Text>
+                      : <>Tell us about <Text style={styles.titleAccent}>yourself</Text></>}</Text>
         <Text style={styles.subtitle}>{step === 'role'
           ? 'You can change this later in your profile.'
           : step === 'language'
@@ -333,7 +343,7 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
                 ? 'Farmers will see these details on your service card.'
                   : step === 'rates'
                     ? 'Set a clear price and how far you can travel.'
-                    : 'Add your farm location to get started.'}</Text>
+                    : 'Add your home location. You can add separate farm pins in My farms.'}</Text>
       </View>
     </View>
 
@@ -362,7 +372,7 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
       </View>
     </> : step === 'service' ? <>
       <Text style={styles.fieldLabel}>CHOOSE YOUR SERVICE</Text>
-      <SetupChoice selected={service === 'labour'} icon="account-group-outline" title="Farm labour" description="Sowing, weeding, fertilizer, and harvesting." onPress={() => { clearFieldError('service'); setService('labour'); }} />
+      <SetupChoice selected={service === 'labour'} icon="account-group-outline" title="Farm Worker" description="Sowing, weeding, fertilizer, and harvesting." onPress={() => { clearFieldError('service'); setService('labour'); }} />
       <SetupChoice selected={service === 'tractor'} icon="tractor-variant" title="Tractor driver" description="Bring your tractor or drive the farmer’s tractor." onPress={() => { clearFieldError('service'); setService('tractor'); }} />
       <FieldError message={fieldError?.field === 'service' ? fieldError.message : undefined} />
     </> : step === 'driverMode' ? <>
@@ -406,8 +416,8 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
       <View style={styles.rateTabs} accessibilityRole="tablist">{RATE_OPTIONS.map((item) => <Pressable key={item.key} style={[styles.rateTab, rateType === item.key && styles.rateTabSelected]} onPress={() => { clearFieldError('rateType'); setRateType(item.key); }} accessibilityRole="tab" accessibilityState={{ selected: rateType === item.key }}><Text style={[styles.rateTabText, rateType === item.key && styles.rateTabTextSelected]}>{item.label}</Text></Pressable>)}</View>
       <FieldError message={fieldError?.field === 'rateType' ? fieldError.message : undefined} />
       <Text style={styles.fieldLabel}>RATE AMOUNT</Text>
-      <Text style={styles.rateUnit}>{rateType ? `Currency: ₹ · Per ${rateType}` : 'Choose a rate type above'}</Text>
-      <AppTextInput style={styles.input} value={rate} onChangeText={(value) => { clearFieldError('rate'); setRate(value); }} placeholder="Enter amount" placeholderTextColor="#94A3B8" keyboardType="number-pad" editable={Boolean(rateType)} />
+      <Text style={styles.rateUnit}>{`Currency: ₹ · Per ${rateType}`}</Text>
+      <AppTextInput style={styles.input} value={rate} onChangeText={(value) => { clearFieldError('rate'); setRate(value); }} placeholder="Enter amount" placeholderTextColor="#94A3B8" keyboardType="number-pad" />
       <FieldError message={fieldError?.field === 'rate' ? fieldError.message : undefined} />
       <Text style={styles.fieldLabel}>HOW FAR CAN YOU TRAVEL?</Text>
       <View style={styles.chipRow}>{['10', '15', '25'].map((value) => <OptionChip key={value} label={`${value} km`} selected={travelRadius === value} onPress={() => { clearFieldError('travelRadius'); setTravelRadius(value); }} />)}</View>
@@ -432,7 +442,7 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
       <FieldError message={fieldError?.field === 'firstName' ? fieldError.message : undefined} />
       <AppTextInput style={styles.input} value={lastName} onChangeText={setLastName} placeholder="Last name" autoComplete="family-name" />
       <PlaceAutocompleteField
-        label="FARM LOCATION"
+        label="HOME LOCATION"
         value={address}
         onChangeText={(value) => { clearFieldError('address'); setAddress(value); setMapLink(null); setHomeCoordinates(null); }}
         onSelect={(place) => {

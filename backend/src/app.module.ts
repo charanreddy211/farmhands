@@ -33,6 +33,10 @@ import { AsyncJob } from './jobs/async-job.entity';
 import { ObservabilityModule } from './observability/observability.module';
 import { MediaModule } from './media/media.module';
 import { RateLimitInterceptor } from './observability/rate-limit.interceptor';
+import { AdminModule } from './admin/admin.module';
+import { AdminOperationsModule } from './admin-operations/admin-operations.module';
+import { AdminOperationAudit, AdminReportReview } from './admin-operations/admin-operations.entity';
+import { Staff, StaffSession } from './admin/staff.entity';
 
 const isProduction = process.env.NODE_ENV === 'production';
 const databaseUrl = USE_LOCAL_SERVICES ? undefined : process.env.DATABASE_URL;
@@ -58,7 +62,7 @@ if (!USE_LOCAL_SERVICES && !databaseUrl) {
             database: process.env.DB_DATABASE ?? 'farmhands',
           }
         : { url: databaseUrl! }),
-      entities: [User, RequestEntity, RequestRecipient, Booking, BookingMessage, IdempotencyKey, WorkerReview, FarmerReview, WorkerSearchAlert, SavedWorker, LabourGroup, ExpoPushToken, NotificationOutbox, AsyncJob, SupportReport, SupportTicket],
+      entities: [User, RequestEntity, RequestRecipient, Booking, BookingMessage, IdempotencyKey, WorkerReview, FarmerReview, WorkerSearchAlert, SavedWorker, LabourGroup, ExpoPushToken, NotificationOutbox, AsyncJob, SupportReport, SupportTicket, Staff, StaffSession, AdminOperationAudit, AdminReportReview],
       migrations: [__dirname + '/**/migrations/*{.js,.ts}'],
       // Local development may synchronize the disposable Docker database.
       // Staging and production must use reviewed migrations only.
@@ -76,6 +80,8 @@ if (!USE_LOCAL_SERVICES && !databaseUrl) {
     AsyncJobsModule,
     ObservabilityModule,
     MediaModule,
+    AdminModule,
+    AdminOperationsModule,
   ],
   controllers: [HealthController],
   providers: [

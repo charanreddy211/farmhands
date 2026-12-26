@@ -33,6 +33,7 @@ import FullScreenLoader from './components/FullScreenLoader';
 import HelpSupportScreen from './components/HelpSupportScreen';
 import ReportBlockScreen from './components/ReportBlockScreen';
 import AccountSettingsScreen from './components/AccountSettingsScreen';
+import AppDialog from './components/AppDialog';
 import RoleChooserScreen, { type ActiveRole } from './components/RoleChooserScreen';
 import NetworkStatusBanner from './components/NetworkStatusBanner';
 import type { ReportTarget } from './components/supportTypes';
@@ -127,6 +128,10 @@ export default function App() {
   const [initialWorkerDates, setInitialWorkerDates] = useState<{ from: string; to: string } | null>(null);
   const [initialWorkerToRequest, setInitialWorkerToRequest] = useState<WorkerProfile | null>(null);
   const [initialBookingBucket, setInitialBookingBucket] = useState<'upcoming' | 'pending' | 'past'>('upcoming');
+  const [initialBookingFocus, setInitialBookingFocus] = useState<{ requestId: string; workerId?: string } | undefined>();
+  const [workerPushFocus, setWorkerPushFocus] = useState<string | undefined>();
+  const [pushNavigationVersion, setPushNavigationVersion] = useState(0);
+  const [roleSwitchPrompt, setRoleSwitchPrompt] = useState<{ role: ActiveRole; data: Record<string, unknown> } | null>(null);
   const [ratingTarget, setRatingTarget] = useState<{ requestId: string; workerId: string } | null>(null);
   const [phone, setPhone] = useState('');
   const [otp, setOtp] = useState('');
@@ -303,6 +308,7 @@ export default function App() {
   }
 
   function resetNetworkTab(nextTab: NetworkTab) {
+    setInitialBookingFocus(undefined);
     networkHistory.current = [];
     setNetworkTab(nextTab);
   }
@@ -314,30 +320,35 @@ export default function App() {
   }
 
   function openTractorRequests() {
+    setWorkerPushFocus(undefined);
     setTractorDriverInitialScreen('home');
     setTractorBookingsOpen(false);
     setLabourRequestsOpen(true);
   }
 
   function openLabourRequests() {
+    setWorkerPushFocus(undefined);
     setLabourBookingsOpen(false);
     setLabourRequestsOpen(true);
     setLabourHomeScreen('home');
   }
 
   function openLabourBookings() {
+    setWorkerPushFocus(undefined);
     setLabourRequestsOpen(false);
     setLabourBookingsOpen(true);
     setLabourHomeScreen('home');
   }
 
   function closeLabourList() {
+    setWorkerPushFocus(undefined);
     setLabourRequestsOpen(false);
     setLabourBookingsOpen(false);
     setLabourHomeScreen('home');
   }
 
   function openTractorBookings(requestId?: string) {
+    setWorkerPushFocus(undefined);
     setTractorBookingFocusId(requestId ?? null);
     setTractorDriverInitialScreen('home');
     setLabourRequestsOpen(false);
@@ -352,6 +363,7 @@ export default function App() {
   }
 
   function closeTractorList() {
+    setWorkerPushFocus(undefined);
     setLabourRequestsOpen(false);
     setTractorBookingsOpen(false);
     setTractorBookingFocusId(null);
@@ -389,8 +401,17 @@ export default function App() {
     resetNetworkTab('find');
   }
 
+  function cancelAdditionalProfileSetup() {
+    setReturningToWorkSelection(false);
+    // The existing session and role remain active while adding a profile.
+    if (selectedRole === 'farmer') setProfileOpen(true);
+    else if (profile?.tractorServiceMode) setTractorDriverInitialScreen('profile');
+    else setLabourHomeScreen('profile');
+  }
+
   function chooseActiveRole(role: ActiveRole) {
     if (!profile?.roles.includes(role)) return;
+    setWorkerPushFocus(undefined);
     setActiveRole(role);
     setReturningToWorkSelection(false);
     setProfileOpen(false);
@@ -420,6 +441,8 @@ export default function App() {
   useEffect(() => {
     if (Platform.OS !== 'android') return undefined;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      // Onboarding handles back navigation while adding another profile.
+      if (returningToWorkSelection) return false;
       if (supportScreen) {
         closeSupport();
         return true;
@@ -448,93 +471,104 @@ export default function App() {
       return false;
     });
     return () => subscription.remove();
-  }, [accountSettingsOpen, networkTab, profileOpen, ratingTarget, supportScreen, tractorFlowOpen]);
+  }, [accountSettingsOpen, networkTab, profileOpen, ratingTarget, returningToWorkSelection, supportScreen, tractorFlowOpen]);
 
-  const routePushNotification = useCallback((rawData: Record<string, unknown>) => {
-    const type = typeof rawData.type === 'string' ? rawData.type : '';
-    const recipientRole = rawData.recipientRole === 'farmer' || rawData.recipientRole === 'worker'
-      ? rawData.recipientRole
-      : null;
-    const requestId = typeof rawData.requestId === 'string' ? rawData.requestId : '';
-    const workerId = typeof rawData.workerId === 'string' ? rawData.workerId : '';
-    if (!userId || !profile) {
-      setPendingPushData(rawData);
+  function openPushDestination(data: Record<string, unknown>, role: ActiveRole) {
+    setPushNavigationVersion((version) => version + 1);
+    const type = typeof data.type === 'string' ? data.type : '';
+    const requestId = typeof data.requestId === 'string' ? data.requestId : '';
+    const workerId = typeof data.workerId === 'string' ? data.workerId : '';
+    setSupportScreen(null);
+    setAccountSettingsOpen(false);
+    setRatingTarget(null);
+    if (role === 'labour') {
+      setLabourGroupOpen(false);
+      setLabourReviewsOpen(false);
+      setLabourHomeScreen('home');
+      setTractorDriverInitialScreen('home');
+      if (type === 'booking_progress' || type === 'booking_message') {
+        if (profile?.tractorServiceMode) openTractorBookings();
+        else openLabourBookings();
+      } else {
+        setTractorBookingsOpen(false);
+        setLabourBookingsOpen(false);
+        setLabourRequestsOpen(true);
+      }
+      setWorkerPushFocus(requestId || undefined);
+      return;
+    }
+    setProfileOpen(false);
+    setTractorFlowOpen(false);
+    if (type === 'review' && requestId && workerId) {
+      setRatingTarget({ requestId, workerId });
+    } else if (type === 'request_accepted' || type === 'booking_message' || type === 'booking_progress'
+      || type === 'request_declined' || type === 'booking_cancelled' || type === 'review') {
+      resetNetworkTab('bookings');
+      setInitialBookingBucket(type === 'request_declined' || type === 'booking_cancelled' || type === 'review' ? 'past' : 'upcoming');
+      if (requestId) setInitialBookingFocus({ requestId, workerId: workerId || undefined });
+    } else if (type === 'availability') {
+      const from = typeof data.from === 'string' ? data.from : '';
+      const to = typeof data.to === 'string' ? data.to : '';
+      if (from && to) setInitialWorkerDates({ from, to });
+      resetNetworkTab('find');
+    } else {
+      resetNetworkTab('alerts');
+    }
+  }
+
+  const routePushNotification = useCallback((data: Record<string, unknown>) => {
+    if (!userId || !profile || !profile.onboardingComplete) {
+      setPendingPushData(data);
       return;
     }
     setPendingPushData(null);
-    // A multi-role account must not jump into the other role because a push
-    // notification arrived before the user chose which profile to use.
-    if (hasMultipleRoles && !selectedRole) {
-      setPendingPushData(rawData);
+    if (typeof data.recipientUserId === 'string' && data.recipientUserId !== userId) {
+      setRoleSwitchPrompt(null);
       return;
     }
-    if (selectedRole === 'labour' && recipientRole === 'farmer') return;
-    if (selectedRole === 'farmer' && recipientRole === 'worker') return;
-    // The explicit audience matters for multi-role accounts. Without it, a
-    // farmer who also offers tractor work could receive a farmer update and
-    // have it incorrectly routed to the worker inbox.
-    if (selectedRole === 'labour' && recipientRole !== 'farmer') {
-      if (type === 'request_created' && profile.tractorServiceMode) {
-        setLabourRequestsOpen(false);
-        setTractorBookingsOpen(false);
-        setSupportScreen(null);
-        setTractorDriverInitialScreen('home');
-        setTractorOfferFocusKey((key) => key + 1);
-        return;
-      }
-      if (type === 'booking_progress') {
-        setTractorBookingsOpen(true);
-        setLabourRequestsOpen(false);
-      } else if (type === 'request_created' || type === 'booking_cancelled' || type === 'booking_message') {
-        setTractorBookingsOpen(false);
-        setLabourReviewsOpen(false);
-        setLabourGroupOpen(false);
-        setLabourHomeScreen('home');
-        setLabourRequestsOpen(true);
-      }
+    const type = typeof data.type === 'string' ? data.type : '';
+    const target: ActiveRole | null = data.recipientRole === 'farmer' ? 'farmer'
+      : data.recipientRole === 'worker' ? 'labour'
+      : type === 'request_created' ? 'labour'
+      : ['request_accepted', 'request_declined', 'booking_progress', 'review', 'availability'].includes(type) ? 'farmer'
+      : selectedRole;
+    if (!target || !profile.roles.includes(target)) {
+      setRoleSwitchPrompt(null);
       return;
     }
-    if (type === 'request_accepted' || type === 'booking_message' || type === 'booking_progress') {
-      setInitialBookingBucket('upcoming');
-      setProfileOpen(false);
-      resetNetworkTab('bookings');
-    } else if (type === 'request_declined' || type === 'booking_cancelled') {
-      setInitialBookingBucket('past');
-      setProfileOpen(false);
-      resetNetworkTab('bookings');
-    } else if (type === 'review' && requestId && workerId) {
-      setProfileOpen(false);
-      setRatingTarget({ requestId, workerId });
-    } else if (type === 'availability') {
-      const from = typeof rawData.from === 'string' ? rawData.from : '';
-      const to = typeof rawData.to === 'string' ? rawData.to : '';
-      if (from && to) setInitialWorkerDates({ from, to });
-      setProfileOpen(false);
-      resetNetworkTab('find');
-    } else {
-      setProfileOpen(false);
-      resetNetworkTab('alerts');
+    if (selectedRole !== target) {
+      setRoleSwitchPrompt({ role: target, data });
+      return;
     }
-  }, [hasMultipleRoles, profile, selectedRole, userId]);
+    setRoleSwitchPrompt(null);
+    openPushDestination(data, target);
+  }, [profile, selectedRole, userId]);
+
+  const pushHandlerRef = useRef(routePushNotification);
+  pushHandlerRef.current = routePushNotification;
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
-
-    const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
+    const handled = new Set<string>();
+    const handleResponse = (response: Notifications.NotificationResponse) => {
+      const key = response.notification.request.identifier + ':' + response.actionIdentifier;
+      if (handled.has(key)) return;
+      handled.add(key);
       const data = response.notification.request.content.data;
-      routePushNotification(data && typeof data === 'object' ? data as Record<string, unknown> : {});
-    });
+      if (data && typeof data === 'object') pushHandlerRef.current(data as Record<string, unknown>);
+      void Notifications.clearLastNotificationResponseAsync().catch(() => {});
+    };
+    const subscription = Notifications.addNotificationResponseReceivedListener(handleResponse);
     void Notifications.getLastNotificationResponseAsync().then((response) => {
-      const data = response?.notification.request.content.data;
-      if (data && typeof data === 'object') routePushNotification(data as Record<string, unknown>);
+      if (response) handleResponse(response);
     }).catch((error: unknown) => {
       if (__DEV__) console.warn('[Farmhands] Push response is unavailable.', error);
     });
     return () => subscription.remove();
-  }, [routePushNotification]);
+  }, []);
 
   useEffect(() => {
-    if (pendingPushData && userId && profile) routePushNotification(pendingPushData);
+    if (pendingPushData && userId && profile?.onboardingComplete) routePushNotification(pendingPushData);
   }, [pendingPushData, profile, routePushNotification, userId]);
 
   useEffect(() => {
@@ -863,6 +897,9 @@ export default function App() {
     setOtp('');
     setOtpRequested(false);
     setProfile(null);
+    setPendingPushData(null);
+    setRoleSwitchPrompt(null);
+    setWorkerPushFocus(undefined);
     setProfileError('');
     setAuthError(options.message ?? '');
     setProfileOpen(false);
@@ -981,16 +1018,17 @@ export default function App() {
           resetNetworkTab('find');
         }}
         initialStep={returningToWorkSelection ? 'role' : undefined}
-        onBack={() => { void signOut(); }}
+        onBack={returningToWorkSelection ? cancelAdditionalProfileSetup : () => { void signOut(); }}
+        backLabel={returningToWorkSelection ? 'Back to profile' : 'Back to sign in'}
       /> : profile && profile.onboardingComplete && hasMultipleRoles && !activeRole && userId ? <RoleChooserScreen
         key={`role-chooser-${userId}`}
         roles={profile.roles.filter((role): role is ActiveRole => role === 'farmer' || role === 'labour')}
         onChoose={chooseActiveRole}
         onSignOut={() => { void signOut(); }}
       /> : accountSettingsOpen && userId ? <AccountSettingsScreen userId={userId} onBack={() => setAccountSettingsOpen(false)} onDeleted={signOut}             /> : selectedRole === 'labour' && profile?.tractorServiceMode ? supportScreen === 'help' && userId ? <HelpSupportScreen userId={userId} onBack={closeSupport} /> : supportScreen === 'report' && userId ? <ReportBlockScreen reporterId={userId} target={reportTarget} onBack={closeSupport} /> : tractorBookingsOpen && userId ? <LabourRequestsScreen
-        key={`tractor-bookings-${userId}-${dataRefreshNonce}`}
+        key={`tractor-bookings-${userId}-${dataRefreshNonce}-${pushNavigationVersion}`}
         workerId={userId}
-        initialRequestId={tractorBookingFocusId ?? undefined}
+        initialRequestId={tractorBookingFocusId ?? workerPushFocus}
         bookingsMode
         tractorMode
         showBookingTabs
@@ -1000,8 +1038,9 @@ export default function App() {
         onOpenProfile={openTractorProfile}
         onReportUser={(target) => openReport(target)}
       /> : labourRequestsOpen && userId ? <LabourRequestsScreen
-        key={`tractor-requests-${userId}-${dataRefreshNonce}`}
+        key={`tractor-requests-${userId}-${dataRefreshNonce}-${pushNavigationVersion}`}
         workerId={userId}
+        initialRequestId={workerPushFocus}
         tractorMode
         showBookingTabs
         onBackToHome={closeTractorList}
@@ -1034,8 +1073,9 @@ export default function App() {
         role="labour"
         onBack={() => setLabourReviewsOpen(false)}
       /> : labourBookingsOpen ? <LabourRequestsScreen
-        key={`bookings-${userId}-${dataRefreshNonce}`}
+        key={`bookings-${userId}-${dataRefreshNonce}-${pushNavigationVersion}`}
         workerId={userId}
+        initialRequestId={workerPushFocus}
         bookingsMode
         showBookingTabs
         onBackToHome={closeLabourList}
@@ -1044,8 +1084,9 @@ export default function App() {
         onOpenProfile={() => { closeLabourList(); setLabourHomeScreen('profile'); }}
         onReportUser={(target) => openReport(target)}
       /> : labourRequestsOpen ? <LabourRequestsScreen
-        key={`requests-${userId}-${dataRefreshNonce}`}
+        key={`requests-${userId}-${dataRefreshNonce}-${pushNavigationVersion}`}
         workerId={userId}
+        initialRequestId={workerPushFocus}
         showBookingTabs
         onBackToHome={closeLabourList}
         onOpenBookings={openLabourBookings}
@@ -1163,11 +1204,12 @@ export default function App() {
             onInitialWorkerRequestConsumed={() => setInitialWorkerToRequest(null)}
           />}
           {networkTab === 'bookings' && userId && <BookingsScreen
-            key={`farmer-bookings-${userId}-${dataRefreshNonce}`}
+            key={`farmer-bookings-${userId}-${dataRefreshNonce}-${pushNavigationVersion}`}
             farmerId={userId}
             alertCount={farmerAlertCount}
             alertCountError={farmerAlertError || farmerAlertReadError}
             initialBucket={initialBookingBucket}
+            initialFocus={initialBookingFocus}
             onFindWorkers={() => resetNetworkTab('find')}
             onBack={() => goBackNetworkTab()}
             onOpenAlerts={() => navigateNetworkTab('alerts')}
@@ -1211,6 +1253,21 @@ export default function App() {
           />}
         </> : null}
       </View>}
+      <AppDialog
+        visible={Boolean(roleSwitchPrompt)}
+        title={roleSwitchPrompt?.role === 'farmer' ? 'Switch to Farmer?' : profile?.tractorServiceMode ? 'Switch to Tractor Driver?' : 'Switch to Farm Worker?'}
+        message="This update belongs to your other profile. Switch to it to review the details."
+        confirmLabel="Switch & review"
+        cancelLabel="Later"
+        onCancel={() => setRoleSwitchPrompt(null)}
+        onConfirm={() => {
+          if (!roleSwitchPrompt) return;
+          const { role, data } = roleSwitchPrompt;
+          setRoleSwitchPrompt(null);
+          chooseActiveRole(role);
+          openPushDestination(data, role);
+        }}
+      />
     </SafeAreaView>
   );
 }

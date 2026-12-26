@@ -36,6 +36,12 @@ export class UsersService {
 
   async updateProfile(id: string, input: UpdateProfileDto): Promise<User> {
     const user = await this.findProfile(id);
+    // Approval is an administrative decision. A profile owner may retain an
+    // existing approval, but cannot grant one through the profile endpoint.
+    if ((input.tractorLicenceStatus === 'approved' && user.tractorLicenceStatus !== 'approved')
+      || (input.tractorIdStatus === 'approved' && user.tractorIdStatus !== 'approved')) {
+      throw new BadRequestException('Verification approval requires an authorized review.');
+    }
     const normalizedInput = { ...input };
     if (Object.prototype.hasOwnProperty.call(normalizedInput, 'profileImageUrl')) {
       normalizedInput.profileImageUrl = this.media.toStorageReference(input.profileImageUrl);

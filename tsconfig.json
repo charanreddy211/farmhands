@@ -13,6 +13,6 @@
     "**/*.ts",
     "**/*.tsx"
   ],
-  "exclude": ["node_modules", "backend", "dist", ".expo"],
+  "exclude": ["node_modules", "backend", "admin-web", "dist", ".expo"],
   "extends": "expo/tsconfig.base"
 }

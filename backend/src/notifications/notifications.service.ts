@@ -108,7 +108,7 @@ export class NotificationsService implements OnModuleInit {
     try {
       const tokens = await this.pushTokens.find({
         where: { userId: In(item.recipientIds) },
-        select: { token: true },
+        select: { token: true, userId: true },
       });
       if (!tokens.length) {
         await this.markSent(item.id);
@@ -125,7 +125,7 @@ export class NotificationsService implements OnModuleInit {
     }
   }
 
-  private async sendExpoBatch(tokens: Array<Pick<ExpoPushToken, 'token'>>, notification: PushNotificationPayload): Promise<void> {
+  private async sendExpoBatch(tokens: Array<Pick<ExpoPushToken, 'token' | 'userId'>>, notification: PushNotificationPayload): Promise<void> {
     const response = await fetch('https://exp.host/--/api/v2/push/send', {
       method: 'POST',
       headers: {
@@ -134,12 +134,12 @@ export class NotificationsService implements OnModuleInit {
         'Content-Type': 'application/json',
         ...(process.env.EXPO_ACCESS_TOKEN ? { Authorization: `Bearer ${process.env.EXPO_ACCESS_TOKEN}` } : {}),
       },
-      body: JSON.stringify(tokens.map(({ token }) => ({
+      body: JSON.stringify(tokens.map(({ token, userId }) => ({
         to: token,
         sound: 'default',
         title: notification.title,
         body: notification.body,
-        data: notification.data,
+        data: { ...notification.data, recipientUserId: userId },
         priority: notification.priority ?? 'high',
         ...(notification.channelId ? { channelId: notification.channelId } : {}),
       }))),

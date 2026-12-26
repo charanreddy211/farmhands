@@ -585,7 +585,7 @@ function EditProfileContent({ profile, serviceOnly, onCancel, onSaved }: { profi
   const [tractorHorsepower, setTractorHorsepower] = useState(profile.tractorHorsepower);
   const [attachments, setAttachments] = useState(profile.tractorAttachments.join(', '));
   const [serviceMode, setServiceMode] = useState<TractorServiceMode>(profile.tractorServiceMode ?? 'tractor_driver');
-  const [rateType, setRateType] = useState<'hour' | 'acre' | 'day'>(profile.tractorRateType ?? 'day');
+  const [rateType, setRateType] = useState<'hour' | 'acre' | 'day'>(profile.tractorRateType ?? 'hour');
   const [rate, setRate] = useState(profile.tractorRate?.toString() ?? '');
   const [travelRadius, setTravelRadius] = useState(profile.tractorTravelRadius?.toString() ?? '10');
   const [saving, setSaving] = useState(false);
@@ -606,7 +606,7 @@ function EditProfileContent({ profile, serviceOnly, onCancel, onSaved }: { profi
     if (next !== serviceMode) {
       setRate(next === profile.tractorServiceMode ? profile.tractorRate?.toString() ?? '' : '');
       setServiceMode(next);
-      if (next === profile.tractorServiceMode) setRateType(profile.tractorRateType ?? 'day');
+      if (next === profile.tractorServiceMode) setRateType(profile.tractorRateType ?? 'hour');
       clearFieldError('serviceMode');
       setError('');
     }
@@ -692,9 +692,9 @@ function EditProfileContent({ profile, serviceOnly, onCancel, onSaved }: { profi
       <EditField label="Attachments" value={attachments} onChangeText={setAttachments} placeholder="Comma-separated, e.g. Plough, Rotavator" />
     </>}
     <Text style={styles.fieldLabel}>Rate unit</Text>
-    <View style={styles.bufferOptions}>
-      {(['hour', 'acre', 'day'] as const).map((value) => <Pressable key={value} style={[styles.bufferOption, rateType === value && styles.bufferOptionSelected]} onPress={() => setRateType(value)} accessibilityRole="radio" accessibilityState={{ checked: rateType === value }}>
-        <Text style={[styles.bufferText, rateType === value && styles.bufferTextSelected]}>Per {value}</Text>
+    <View style={styles.rateTabs} accessibilityRole="tablist">
+      {(['hour', 'acre', 'day'] as const).map((value) => <Pressable key={value} style={[styles.rateTab, rateType === value && styles.rateTabSelected]} onPress={() => setRateType(value)} accessibilityRole="tab" accessibilityState={{ selected: rateType === value }}>
+        <Text style={[styles.rateTabText, rateType === value && styles.rateTabTextSelected]}>Per {value}</Text>
       </Pressable>)}
     </View>
     <EditField label={`Rate (₹ / ${rateType})`} value={rate} onChangeText={(value) => { clearFieldError('rate'); setRate(value); }} placeholder="For example: 700" keyboardType="number-pad" error={fieldError?.field === 'rate' ? fieldError.message : undefined} />
@@ -841,6 +841,11 @@ const styles = StyleSheet.create({
   timeInput: { flex: 1 },
   timeField: { minHeight: 44, paddingHorizontal: 12, borderRadius: 13, borderWidth: 1, borderColor: colors.border, color: colors.text, backgroundColor: colors.surface, fontSize: 14 },
   bufferOptions: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 8 },
+  rateTabs: { flexDirection: 'row', backgroundColor: colors.primarySoft, borderRadius: 12, padding: 4, gap: 4, marginTop: 8 },
+  rateTab: { flex: 1, minHeight: 44, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  rateTabSelected: { backgroundColor: colors.primary },
+  rateTabText: { color: colors.muted, fontSize: 12, fontWeight: '700' },
+  rateTabTextSelected: { color: '#FFFFFF' },
   bufferOption: { minHeight: 34, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10, borderRadius: 17, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   bufferOptionSelected: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
   serviceModeOptions: { gap: 8, marginBottom: 8 },

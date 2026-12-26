@@ -1,5 +1,6 @@
-import { useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import * as Location from 'expo-location';
 import { Ionicons } from '@expo/vector-icons';
 import { type FarmLocation, updateProfile } from '../api/profile';
 import { reverseGeocode } from '../api/places';
@@ -27,8 +28,58 @@ export default function MyFarmsScreen({ farmerId, farms, onFarmsChange, onBack, 
   const [confirmed, setConfirmed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [locating, setLocating] = useState(false);
+  const [locationMessage, setLocationMessage] = useState('');
+  const locationRequest = useRef(0);
+  useEffect(() => () => { locationRequest.current += 1; }, []);
+
+  function stopLocating() {
+    locationRequest.current += 1;
+    setLocating(false);
+    setLocationMessage('');
+  }
+
+  async function locateCurrentPosition() {
+    const request = ++locationRequest.current;
+    setLocating(true);
+    setLocationMessage('');
+    try {
+      const permission = await Location.requestForegroundPermissionsAsync();
+      if (request !== locationRequest.current) return;
+      if (permission.status !== Location.PermissionStatus.GRANTED) {
+        setLocationMessage('Location access is off. Search your village or allow location access to use GPS.');
+        return;
+      }
+      const position = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+      if (request !== locationRequest.current) return;
+      const next = { latitude: position.coords.latitude, longitude: position.coords.longitude };
+      setPoint(next);
+      setConfirmed(false);
+      setAddress('');
+      setAreaName('');
+      setLocationMessage('Map centered on your location. Move the pin to your field and confirm it.');
+      try {
+        const place = await reverseGeocode(next.latitude, next.longitude);
+        if (request === locationRequest.current) {
+          setAddress(place.address);
+          setAreaName(place.area ?? '');
+        }
+      } catch {
+        if (request === locationRequest.current) {
+          setLocationMessage('Map centered on your location. Search your village to add its name.');
+        }
+      }
+    } catch {
+      if (request === locationRequest.current) {
+        setLocationMessage('Could not get your location. Check location access or search your village.');
+      }
+    } finally {
+      if (request === locationRequest.current) setLocating(false);
+    }
+  }
 
   function edit(farm: FarmLocation | 'new') {
+    stopLocating();
     setEditing(farm);
     setName(farm === 'new' ? '' : farm.name);
     setAddress(farm === 'new' ? '' : farm.address);
@@ -37,6 +88,7 @@ export default function MyFarmsScreen({ farmerId, farms, onFarmsChange, onBack, 
     setPoint(farm !== 'new' && hasFarmPin(farm) ? { latitude: farm.latitude!, longitude: farm.longitude! } : null);
     setConfirmed(farm !== 'new' && hasFarmPin(farm));
     setError('');
+    if (farm === 'new') void locateCurrentPosition();
   }
   async function save() {
     if (!name.trim() || !address.trim() || !point || !confirmed || !editing) {
@@ -69,16 +121,24 @@ export default function MyFarmsScreen({ farmerId, farms, onFarmsChange, onBack, 
     } finally { setSaving(false); }
   }
   if (editing) return <ScreenContainer>
-    <ScreenHeader title={editing === 'new' ? 'Add a farm' : 'Edit farm'} subtitle="Place the pin on your field so workers can find it." onBack={() => { setEditing(null); setError(''); }} />
+    <ScreenHeader title={editing === 'new' ? 'Add a farm' : 'Edit farm'} subtitle="Place the pin on your field so workers can find it." onBack={() => { stopLocating(); setEditing(null); setError(''); }} />
     <View style={styles.card}>
       <Text style={styles.label}>Farm name</Text>
       <AppTextInput style={styles.input} value={name} onChangeText={setName} maxLength={100} placeholder="e.g. Paddy field" accessibilityLabel="Farm name" />
-      <PlaceAutocompleteField label="Village or nearby place" value={address} onChangeText={(value) => {
-        setAddress(value); setAreaName(''); setPoint(null); setConfirmed(false);
+      <PlaceAutocompleteField label="Village or nearby place" value={address} showCurrentLocation={false} onChangeText={(value) => {
+        // Keep the GPS/map pin while the farmer enters a village name manually.
+        stopLocating(); setAddress(value); setAreaName(''); setConfirmed(false);
       }} onSelect={(place) => {
+        stopLocating();
         setAddress(place.address); setAreaName(place.area ?? ''); setPoint({ latitude: place.latitude, longitude: place.longitude }); setConfirmed(false);
-      }} hint="Search your village, then move the pin to your field." />
-      <FarmPinMap point={point} onPointChange={(next) => { setPoint(next); setConfirmed(false); }} />
+      }} hint="Search your village or use GPS, then move the pin to your field." />
+      <MotionPressable style={styles.confirm} onPress={() => { void locateCurrentPosition(); }} disabled={locating}
+        accessibilityRole="button" accessibilityLabel="Use my current location">
+        {locating ? <ActivityIndicator color={colors.primary} /> : <Ionicons name="navigate-outline" size={20} color={colors.primary} />}
+        <Text style={styles.link}>{locating ? 'Finding your location…' : 'Use my current location'}</Text>
+      </MotionPressable>
+      {!!locationMessage && <Text style={styles.muted} accessibilityLiveRegion="polite">{locationMessage}</Text>}
+      <FarmPinMap point={point} onPointChange={(next) => { stopLocating(); setPoint(next); setConfirmed(false); }} />
       <MotionPressable style={[styles.confirm, confirmed && styles.confirmed]} disabled={!point} onPress={() => setConfirmed(true)}
         accessibilityRole="button" accessibilityState={{ disabled: !point, selected: confirmed }}>
         <Ionicons name={confirmed ? 'checkmark-circle' : 'location-outline'} size={20} color={colors.primary} />

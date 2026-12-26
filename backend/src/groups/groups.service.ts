@@ -104,7 +104,7 @@ export class GroupsService {
   private async requireLabourLeader(leaderId: string): Promise<User> {
     const user = await this.users.findOne({ where: { id: leaderId } });
     if (!user) throw new NotFoundException('Worker profile not found.');
-    if (!user.roles.includes('labour')) throw new ForbiddenException('Only labour profiles can manage a work group.');
+    if (!user.roles.includes('labour')) throw new ForbiddenException('Only worker profiles can manage a work group.');
     return user;
   }
 }

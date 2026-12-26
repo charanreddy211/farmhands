@@ -295,13 +295,16 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
   }, [bookingDetails?.booking.requestId, selectedRequest?.request.id, selectedRequest?.responseStatus, workerId]);
 
   useEffect(() => {
-    if (!initialRequestId || focusedRequestHandled.current === initialRequestId) return;
-    const request = requests.accepted.find((item) => item.request.id === initialRequestId);
-    if (request) {
+    if (!initialRequestId || loading || focusedRequestHandled.current === initialRequestId) return;
+    const matchingBucket = buckets.find((view) =>
+      requests[view].some((item) => item.request.id === initialRequestId));
+    const request = matchingBucket && requests[matchingBucket].find((item) => item.request.id === initialRequestId);
+    if (matchingBucket && request) {
       focusedRequestHandled.current = initialRequestId;
+      setBucket(matchingBucket);
       void openRequestDetails(request);
     }
-  }, [initialRequestId, requests.accepted]);
+  }, [initialRequestId, loading, requests]);
 
   async function openRequestDetails(request: WorkerRequest) {
     setSelectedRequest(request);

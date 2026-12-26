@@ -57,7 +57,7 @@ export class WorkersController {
     @Query('role') role?: 'farmer' | 'labour',
     @Req() request?: AuthenticatedRequest,
   ) {
-    if (role !== 'farmer' && role !== 'labour') throw new BadRequestException('role must be farmer or labour.');
+    if (role !== 'farmer' && role !== 'labour') throw new BadRequestException('Choose a valid profile role.');
     return this.workersService.getReceivedReviews(request!.user.id, role);
   }
 

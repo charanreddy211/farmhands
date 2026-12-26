@@ -42,11 +42,14 @@ async function bootstrap() {
     .split(',')
     .map((origin) => origin.trim())
     .filter(Boolean);
-  const allowedOrigins = configuredOrigins.length
+  const baseOrigins = configuredOrigins.length
     ? configuredOrigins
     : process.env.NODE_ENV === 'production'
       ? []
       : ['http://localhost:8081', 'http://127.0.0.1:8081', 'http://localhost:8082', 'http://127.0.0.1:8082'];
+  const allowedOrigins = process.env.NODE_ENV === 'production' ? baseOrigins : [
+    ...baseOrigins, 'http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:5174', 'http://127.0.0.1:5174',
+  ];
   app.enableCors({
     origin: (origin, callback) => {
       if (!origin || allowedOrigins.includes(origin)) {
