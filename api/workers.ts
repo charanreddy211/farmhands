@@ -79,6 +79,19 @@ export type WorkerSearchResponse = {
   searchTruncated: boolean;
 };
 
+export type TractorTimeSlot = {
+  time: string;
+  status: 'available' | 'booked' | 'travel' | 'unavailable';
+};
+
+export async function fetchTractorAvailability(driverId: string, date: string, durationHours: number, signal?: AbortSignal) {
+  const query = new URLSearchParams({ date, durationHours: String(durationHours) });
+  const response = await fetchWithTimeout(
+    `${API_URL}/workers/tractor-availability/${encodeURIComponent(driverId)}?${query}`, { signal },
+  );
+  return readApiResponse<{ date: string; slots: TractorTimeSlot[] }>(response, 'Could not load the driver’s time slots.');
+}
+
 export type WorkerAttendanceStatus = 'all_attended' | 'fewer_attended' | 'nobody_showed' | 'came_late' | 'everything_fine';
 export type WorkerReviewTag = 'on_time' | 'hard_working' | 'careful' | 'good_with_tools';
 

@@ -1,4 +1,5 @@
 function timeInMinutes(value: string): number | null {
+  if (value === '24:00') return 24 * 60;
   const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value);
   return match ? Number(match[1]) * 60 + Number(match[2]) : null;
 }
@@ -24,6 +25,7 @@ export function isWithinTractorOnlineHours(
   const windowStart = timeInMinutes(startTime);
   const windowEnd = timeInMinutes(endTime);
   if (windowStart === null || windowEnd === null || windowStart >= windowEnd) return false;
+  if (windowStart === 0 && windowEnd === 24 * 60) return durationHours > 0 && durationHours <= 24;
   const requestStart = farmTimeInMinutes(startAt);
   const requestEnd = requestStart + durationHours * 60;
   return requestStart >= windowStart && requestEnd <= windowEnd && requestEnd <= 24 * 60;

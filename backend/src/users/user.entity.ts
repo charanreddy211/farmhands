@@ -116,10 +116,10 @@ export class User {
   @Column({ type: 'boolean', default: false })
   tractorOnline!: boolean;
 
-  @Column({ type: 'varchar', length: 5, default: '06:00' })
+  @Column({ type: 'varchar', length: 5, default: '00:00' })
   tractorOnlineStartTime!: string;
 
-  @Column({ type: 'varchar', length: 5, default: '18:00' })
+  @Column({ type: 'varchar', length: 5, default: '24:00' })
   tractorOnlineEndTime!: string;
 
   @Column({ type: 'date', array: true, default: () => "'{}'", transformer: dateArrayTransformer })

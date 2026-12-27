@@ -226,12 +226,12 @@ export class RequestsService implements OnModuleInit {
           || firstDriver.tractorInRepair
           || !startAt
           || !input.durationHours
-          || !isWithinTractorOnlineHours(
+          || (scheduledForLater && !isWithinTractorOnlineHours(
             firstDriver.tractorOnlineStartTime,
             firstDriver.tractorOnlineEndTime,
             startAt,
             input.durationHours,
-          )
+          ))
           || (!scheduledForLater && !firstDriver.tractorOnline)
           || (scheduledForLater && !firstDriver.tractorAvailableDates?.includes(requestedDate))) {
           throw new BadRequestException('The first selected tractor driver is no longer available during these hours.');
@@ -541,12 +541,12 @@ export class RequestsService implements OnModuleInit {
             || (!request.tractorServiceMode || acceptingWorker.tractorServiceMode !== request.tractorServiceMode)
             || acceptingWorker.tractorInRepair
             || !request.durationHours
-            || !isWithinTractorOnlineHours(
+            || (scheduledForLater && !isWithinTractorOnlineHours(
               acceptingWorker.tractorOnlineStartTime,
               acceptingWorker.tractorOnlineEndTime,
               request.startAt ?? respondedAt,
               request.durationHours,
-            )
+            ))
             || (!scheduledForLater && !acceptingWorker.tractorOnline)
             || (scheduledForLater && !acceptingWorker.tractorAvailableDates?.includes(requestedDate)))) {
           throw new BadRequestException('You are no longer available for this tractor booking.');
@@ -699,12 +699,12 @@ export class RequestsService implements OnModuleInit {
         && request.tractorServiceMode && driver.tractorServiceMode === request.tractorServiceMode
         && !driver.tractorInRepair
         && request.durationHours
-        && isWithinTractorOnlineHours(
+        && (!scheduledForLater || isWithinTractorOnlineHours(
           driver.tractorOnlineStartTime,
           driver.tractorOnlineEndTime,
           request.startAt ?? now,
           request.durationHours,
-        )
+        ))
         && (scheduledForLater
           ? driver.tractorAvailableDates?.includes(requestedDate)
           : driver.tractorOnline),

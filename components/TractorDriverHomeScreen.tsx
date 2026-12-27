@@ -10,6 +10,7 @@ import { createIdempotencyKey, fetchBookings, fetchWorkerRequests, respondToRequ
 import { appHeaderButton, colors, radii, shadows, spacing } from '../theme';
 import LogoutConfirmModal from './LogoutConfirmModal';
 import { MotionPressable, StatusBadge } from './ui';
+import TractorTimeSlots from './TractorTimeSlots';
 
 const Pressable = MotionPressable;
 
@@ -323,7 +324,7 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
         onCancel={() => { setError(''); setScreen('home'); }}
         onSave={(settings) => { void saveSchedule(settings); }}
       />}
-      {screen === 'profile' && <ProfileContent profile={profile} rateLabel={rateLabel} onOpenEarnings={() => setScreen('earnings')} onOpenHelpSupport={onOpenHelpSupport} onSwitchRole={onSwitchRole} onOpenLogout={() => setLogoutVisible(true)} />}
+      {screen === 'profile' && <ProfileContent profile={profile} rateLabel={rateLabel} onOpenSchedule={() => setScreen('schedule')} onOpenEarnings={() => setScreen('earnings')} onOpenHelpSupport={onOpenHelpSupport} onSwitchRole={onSwitchRole} onOpenLogout={() => setLogoutVisible(true)} />}
       {screen === 'earnings' && <EarningsContent bookings={earningsBookings} loading={earningsLoading} error={earningsError} onOpenBookings={onOpenBookings} />}
       {screen === 'edit' && <EditProfileContent profile={profile} serviceOnly={editFromHome} onCancel={() => { setScreen(editFromHome ? 'home' : 'profile'); setEditFromHome(false); }} onSaved={(saved) => { onProfileChange(saved); setScreen(editFromHome ? 'home' : 'profile'); setEditFromHome(false); }} />}
             </ScrollView>
@@ -456,17 +457,12 @@ function ScheduleContent({ profile, bookings, saving, error, onCancel, onSave }:
   const dayBookings = bookings
     .filter((item) => item.request.startAt && farmDateKey(new Date(item.request.startAt)) === selectedDate)
     .sort((left, right) => Date.parse(left.request.startAt ?? '') - Date.parse(right.request.startAt ?? ''));
-  const lastBooking = dayBookings[dayBookings.length - 1];
-  const freeFrom = lastBooking?.request.startAt && lastBooking.request.durationHours
-    ? new Date(new Date(lastBooking.request.startAt).getTime()
-      + (lastBooking.request.durationHours * 60 + travelBufferMinutes) * 60 * 1000)
-    : null;
 
   function save() {
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(startTime)
-      || !/^([01]\d|2[0-3]):[0-5]\d$/.test(endTime)
+      || !/^(([01]\d|2[0-3]):[0-5]\d|24:00)$/.test(endTime)
       || startTime >= endTime) {
-      setValidationError('Enter valid same-day hours, such as 06:00 to 18:00.');
+      setValidationError('Enter valid hours, such as 00:00 to 24:00 for the full day.');
       return;
     }
     setValidationError('');
@@ -513,7 +509,7 @@ function ScheduleContent({ profile, bookings, saving, error, onCancel, onSave }:
       {dayBookings.map((item, index) => <View key={item.request.id}>
         <View style={styles.timelineRow}>
           <View style={styles.timelineRail}><View style={styles.timelineDot} /><View style={styles.timelineLine} /></View>
-          <View style={styles.timelineBooking}>
+          <View style={[styles.timelineBooking, { backgroundColor: '#FCE8E5', borderRadius: 12, padding: 10 }]}>
             <Text style={styles.timelineTime}>{tractorTimeLabel(item.request.startAt ?? '', item.request.durationHours ?? 0)}</Text>
             <Text style={styles.cardText}>{item.farmer?.name || 'Farmer'} · {item.request.workType}</Text>
             <Text style={styles.timelinePay}>₹{item.request.payPerDay.toLocaleString('en-IN')}</Text>
@@ -524,26 +520,23 @@ function ScheduleContent({ profile, bookings, saving, error, onCancel, onSave }:
           <Text style={styles.sectionMeta}>Travel · {travelBufferMinutes} min</Text>
         </View>}
       </View>)}
-      {freeFrom && <View style={styles.freeSlot}>
-        <Text style={styles.freeSlotTitle}>Free from {freeFrom.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' })}</Text>
-        <Text style={styles.cardText}>Farmers can send you an offer during your online hours.</Text>
-      </View>}
       {!dayBookings.length && <View style={styles.freeSlot}>
         <Text style={styles.freeSlotTitle}>No bookings yet</Text>
         <Text style={styles.cardText}>You are free during your online hours.</Text>
       </View>}
     </View>
+    <TractorTimeSlots driverId={profile.id} date={selectedDate} durationHours={1} />
     <View style={styles.settingsCard}>
       <Text style={styles.sectionTitle}>Online hours</Text>
-      <Text style={styles.cardText}>Choose when farmers can send you {bringsTractor ? 'tractor' : 'driver'} jobs. Confirmed bookings block only their time plus your travel buffer.</Text>
+      <Text style={styles.cardText}>When online, you can receive live offers any time. These hours apply to scheduled jobs. Use 00:00 to 24:00 for the full day.</Text>
       <View style={styles.timeInputs}>
         <View style={styles.timeInput}>
           <Text style={styles.fieldLabel}>From</Text>
-          <AppTextInput style={styles.timeField} value={startTime} onChangeText={setStartTime} placeholder="06:00" accessibilityLabel="Online start time" />
+          <AppTextInput style={styles.timeField} value={startTime} onChangeText={setStartTime} placeholder="00:00" accessibilityLabel="Online start time" />
         </View>
         <View style={styles.timeInput}>
           <Text style={styles.fieldLabel}>Until</Text>
-          <AppTextInput style={styles.timeField} value={endTime} onChangeText={setEndTime} placeholder="18:00" accessibilityLabel="Online end time" />
+          <AppTextInput style={styles.timeField} value={endTime} onChangeText={setEndTime} placeholder="24:00" accessibilityLabel="Online end time" />
         </View>
       </View>
       <Text style={styles.fieldLabel}>Travel time between jobs</Text>
@@ -630,11 +623,25 @@ function formatOfferDate(startAt: string | null): string {
     : 'Start time unavailable';
 }
 
-function ProfileContent({ profile, rateLabel, onOpenEarnings, onOpenHelpSupport, onSwitchRole, onOpenLogout }: { profile: UserProfile; rateLabel: string; onOpenEarnings: () => void; onOpenHelpSupport?: () => void; onSwitchRole?: () => void; onOpenLogout: () => void }) {
+function ProfileContent({ profile, rateLabel, onOpenSchedule, onOpenEarnings, onOpenHelpSupport, onSwitchRole, onOpenLogout }: { profile: UserProfile; rateLabel: string; onOpenSchedule: () => void; onOpenEarnings: () => void; onOpenHelpSupport?: () => void; onSwitchRole?: () => void; onOpenLogout: () => void }) {
   const bringsTractor = profile.tractorServiceMode === 'tractor_driver';
+  const today = farmDateKey(new Date());
+  const [calendarDate, setCalendarDate] = useState(today);
   return <>
     <View style={styles.profileHero}><View style={styles.avatar}><Text style={styles.avatarText}>{profile.firstName.charAt(0).toUpperCase() || 'D'}</Text></View><Text style={styles.profileName}>{`${profile.firstName} ${profile.lastName}`.trim() || 'Driver'}</Text></View>
     <View style={styles.detailCard}><DetailRow icon="account-outline" label="Service mode" value={bringsTractor ? 'Tractor + driver' : 'Driver only'} />{bringsTractor && <><DetailRow icon="tractor-variant" label="Tractor" value={`${profile.tractorBrand || 'Not set'}${profile.tractorModel ? ` ${profile.tractorModel}` : ''}${profile.tractorHorsepower ? ` · ${profile.tractorHorsepower}` : ''}`} /><DetailRow icon="tools" label="Attachments" value={profile.tractorAttachments.join(', ') || 'None added'} /></>}<DetailRow icon="wallet-outline" label="Rate" value={rateLabel} /><DetailRow icon="map-marker-outline" label="Work location" value={profile.homeAddress || 'Not set'} /><DetailRow icon="map-marker-outline" label="Travel up to" value={`${profile.tractorTravelRadius ?? '—'} km`} /></View>
+    <View style={styles.timelineCard}>
+      <View style={styles.timelineHeading}><Text style={styles.sectionTitle}>My calendar</Text>
+        <Pressable onPress={onOpenSchedule} accessibilityRole="button"><Text style={styles.profileLinkText}>Manage dates</Text></Pressable>
+      </View>
+      <View style={styles.dayTabs}>{Array.from({ length: 7 }, (_, index) => addDaysToFarmDate(today, index)).map((date, index) =>
+        <Pressable key={date} style={[styles.dayTab, calendarDate === date && styles.dayTabSelected]}
+          onPress={() => setCalendarDate(date)} accessibilityRole="button" accessibilityState={{ selected: calendarDate === date }}>
+          <Text style={[styles.dayTabText, calendarDate === date && styles.dayTabTextSelected]}>{index === 0 ? 'Today' : new Date(`${date}T00:00:00Z`).toLocaleDateString('en-IN', { timeZone: 'UTC', weekday: 'short' })}</Text>
+          <Text style={[styles.dayTabNumber, calendarDate === date && styles.dayTabTextSelected]}>{Number(date.slice(-2))}</Text>
+        </Pressable>)}</View>
+      <TractorTimeSlots driverId={profile.id} date={calendarDate} durationHours={1} />
+    </View>
     <Pressable style={styles.availabilityCard} onPress={onOpenEarnings} accessibilityRole="button"><Text style={styles.sectionTitle}>Earnings</Text><Ionicons name="chevron-forward" size={21} color={colors.muted} /></Pressable>
     {!!onSwitchRole && <Pressable style={styles.availabilityCard} onPress={onSwitchRole} accessibilityRole="button"><View style={styles.serviceCopy}><Text style={styles.sectionTitle}>{profile.roles.length > 1 ? 'Switch profile' : 'Add another profile'}</Text><Text style={styles.cardText}>{profile.roles.length > 1 ? 'Choose farmer or farm worker' : 'Add a farmer or farm worker profile'}</Text></View><Ionicons name="chevron-forward" size={21} color={colors.muted} /></Pressable>}
     {onOpenHelpSupport && <Pressable style={styles.availabilityCard} onPress={onOpenHelpSupport} accessibilityRole="button"><Text style={styles.sectionTitle}>Help and support</Text><Ionicons name="chevron-forward" size={21} color={colors.muted} /></Pressable>}

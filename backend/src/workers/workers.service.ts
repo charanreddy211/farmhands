@@ -132,6 +132,57 @@ export class WorkersService {
     private readonly media: MediaService,
   ) {}
 
+  async tractorAvailability(farmerId: string, driverId: string, date?: string, duration?: string) {
+    const day = parseDate(date, 'date');
+    const hours = parseInteger(duration, 'durationHours', 1, 24, 1);
+    if (!day || !date || date < currentFarmDate()) throw new BadRequestException('Choose today or a future date.');
+    const [farmer, driver] = await Promise.all([
+      this.users.findOne({ where: { id: farmerId } }),
+      this.users.findOne({ where: { id: driverId } }),
+    ]);
+    if (!farmer?.roles.includes('farmer') && farmerId !== driverId) {
+      throw new ForbiddenException('Only farmers can view driver availability.');
+    }
+    if (!driver?.tractorServiceMode || driver.tractorInRepair) throw new NotFoundException('Driver unavailable.');
+    const enabled = driver.tractorAvailableDates?.includes(date) === true
+      || (date === currentFarmDate() && driver.tractorOnline);
+    const liveToday = date === currentFarmDate() && driver.tractorOnline;
+    const startTime = liveToday ? '00:00' : driver.tractorOnlineStartTime;
+    const endTime = liveToday ? '24:00' : driver.tractorOnlineEndTime;
+    const start = new Date(`${date}T${startTime}:00+05:30`).getTime();
+    const end = new Date(`${date}T${endTime}:00+05:30`).getTime();
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return { date, slots: [] };
+    const previousDay = new Date(day.getTime() - 86400000).toISOString().slice(0, 10);
+    const nextDay = new Date(day.getTime() + 2 * 86400000).toISOString().slice(0, 10);
+    const bookings = await this.bookings.createQueryBuilder('booking')
+      .innerJoinAndSelect('booking.request', 'request')
+      .where('booking.workerId = :driverId AND booking.status = :status', { driverId, status: 'confirmed' })
+      .andWhere('request.startDate <= :nextDay AND request.endDate >= :previousDay', { nextDay, previousDay })
+      .getMany();
+    const buffer = (driver.tractorTravelBufferMinutes ?? 30) * 60000;
+    const slots: Array<{ time: string; status: 'available' | 'booked' | 'travel' | 'unavailable' }> = [];
+    for (let time = start; time < end; time += 30 * 60000) {
+      const slotEnd = time + hours * 3600000;
+      const fullDay = startTime === '00:00' && endTime === '24:00';
+      let status: typeof slots[number]['status'] = !enabled || (!fullDay && slotEnd > end) || time < Date.now() + 10 * 60000
+        ? 'unavailable' : 'available';
+      for (const booking of bookings) {
+        const request = booking.request;
+        if (request.serviceType !== 'tractor' || !request.startAt || !request.durationHours) {
+          if (request.startDate <= date && request.endDate >= date) status = 'booked';
+          continue;
+        }
+        const bookedStart = request.startAt.getTime();
+        const bookedEnd = bookedStart + request.durationHours * 3600000;
+        if (bookedStart < slotEnd && bookedEnd > time) { status = 'booked'; break; }
+        if (bookedStart - buffer < slotEnd && bookedEnd + buffer > time && status === 'available') status = 'travel';
+      }
+      const label = new Date(time).toLocaleTimeString('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+      slots.push({ time: label, status });
+    }
+    return { date, slots };
+  }
+
   private async notifySavedWorkerAvailability(farmerId: string): Promise<void> {
     const savedWorkers = await this.savedWorkers.find({
       where: { farmerId, notifyWhenAvailable: true },
@@ -761,7 +812,7 @@ export class WorkersService {
     const page = parseInteger(input.page, 'page', 1, 10_000, 1);
     const pageSize = parseInteger(input.pageSize, 'pageSize', 1, MAX_SEARCH_PAGE_SIZE, DEFAULT_SEARCH_PAGE_SIZE);
     const tractorDurationHours = serviceType === 'tractor'
-      ? parseNumber(input.durationHours, 'durationHours', 1, 12)
+      ? parseNumber(input.durationHours, 'durationHours', 1, 24)
       : undefined;
     if (serviceType === 'tractor' && (!tractorDurationHours || !Number.isInteger(tractorDurationHours))) {
       throw new BadRequestException('Choose a whole number of tractor booking hours.');
@@ -894,6 +945,7 @@ export class WorkersService {
         const windowStart = new Date(`${tractorSearchDate}T${worker.tractorOnlineStartTime}:00+05:30`).getTime();
         const windowEnd = new Date(`${tractorSearchDate}T${worker.tractorOnlineEndTime}:00+05:30`).getTime();
         const durationMs = (tractorDurationHours ?? 0) * 60 * 60 * 1000;
+        const fullDay = worker.tractorOnlineStartTime === '00:00' && worker.tractorOnlineEndTime === '24:00';
         const buffer = worker.tractorTravelBufferMinutes ?? 30;
         const bookings = activeBookings.filter((booking) => booking.workerId === worker.id);
         const blockedDay = bookings.some((booking) =>
@@ -904,7 +956,7 @@ export class WorkersService {
         const starts = [windowStart, ...intervals.map((booking) =>
           new Date(booking.startAt!).getTime() + booking.durationHours! * 60 * 60 * 1000 + buffer * 60 * 1000)];
         const hasSlot = !blockedDay && starts.some((start) => Number.isFinite(start)
-          && start >= windowStart && start + durationMs <= windowEnd
+          && start >= windowStart && start < windowEnd && (fullDay || start + durationMs <= windowEnd)
           && intervals.every((booking) => !tractorIntervalsConflict(
             new Date(booking.startAt!), booking.durationHours!, new Date(start), tractorDurationHours ?? 0, buffer,
           )));
@@ -981,7 +1033,7 @@ export class WorkersService {
         : null;
       if (serviceType === 'tractor' && (!center || !coordinates)) return [];
       const shouldCheckExactTractorHours = serviceType === 'tractor'
-        && (!isScheduledTractorSearch || Boolean(futureTractorStartAt));
+        && isScheduledTractorSearch && Boolean(futureTractorStartAt);
       if (shouldCheckExactTractorHours && !isWithinTractorOnlineHours(
           worker.tractorOnlineStartTime,
           worker.tractorOnlineEndTime,

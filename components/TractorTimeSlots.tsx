@@ -1,0 +1,75 @@
+import { useEffect, useState } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
+import Text from './AppText';
+import { fetchTractorAvailability, type TractorTimeSlot } from '../api/workers';
+import { colors } from '../theme';
+
+const labels = { available: 'Free', booked: 'Booked', travel: 'Travel buffer', unavailable: 'Unavailable' };
+
+export default function TractorTimeSlots({ driverId, date, durationHours, selectedTime, onSelect }: {
+  driverId: string;
+  date: string;
+  durationHours: number;
+  selectedTime?: string;
+  onSelect?: (time: string) => void;
+}) {
+  const [slots, setSlots] = useState<TractorTimeSlot[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setError('');
+    setSlots([]);
+    fetchTractorAvailability(driverId, date, durationHours, controller.signal)
+      .then((result) => { if (!controller.signal.aborted) setSlots(result.slots); })
+      .catch((failure: unknown) => {
+        if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Could not load time slots.');
+      })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [driverId, date, durationHours, retry]);
+
+  return <View style={styles.card}>
+    <Text style={styles.heading}>{onSelect ? 'Choose a free start time' : 'Hourly availability'}</Text>
+    <Text style={styles.help}>{onSelect ? `Each time is checked for the full ${durationHours}-hour job.` : 'Times show when a one-hour job can start.'}</Text>
+    <View style={styles.legend}>
+      {(['available', 'booked', 'travel'] as const).map((status) => <View key={status} style={styles.legendItem}>
+        <View style={[styles.dot, styles[status]]} /><Text style={styles.help}>{labels[status]}</Text>
+      </View>)}
+    </View>
+    {loading && <Text style={styles.help}>Checking availability…</Text>}
+    {!!error && <><Text style={styles.help}>{error}</Text><Pressable onPress={() => setRetry((value) => value + 1)} accessibilityRole="button"><Text style={styles.retry}>Try again</Text></Pressable></>}
+    {!loading && !error && !slots.length && <Text style={styles.help}>No working hours set for this date.</Text>}
+    {!loading && !error && <View style={styles.grid}>{slots.map((slot) => {
+      const selectable = Boolean(onSelect && slot.status === 'available');
+      return <Pressable key={slot.time}
+        style={[styles.slot, styles[slot.status], selectedTime === slot.time && selectable && styles.selected]}
+        disabled={!selectable} onPress={() => onSelect?.(slot.time)}
+        accessibilityRole={onSelect ? 'button' : 'text'}
+        accessibilityLabel={`${slot.time}, ${labels[slot.status]}`}
+        accessibilityState={{ disabled: !selectable, selected: selectedTime === slot.time }}>
+        <Text style={styles.time}>{slot.time}</Text><Text style={styles.help}>{labels[slot.status]}</Text>
+      </Pressable>;
+    })}</View>}
+  </View>;
+}
+
+const styles = StyleSheet.create({
+  card: { padding: 14, borderRadius: 18, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, gap: 9 },
+  heading: { color: colors.text, fontSize: 17, fontWeight: '800' },
+  help: { color: colors.muted, fontSize: 12 },
+  legend: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  dot: { width: 10, height: 10, borderRadius: 5, borderWidth: 1 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
+  slot: { width: '23%', minWidth: 62, minHeight: 49, borderRadius: 10, borderWidth: 1, alignItems: 'center', justifyContent: 'center', padding: 4 },
+  time: { color: colors.text, fontWeight: '800', fontSize: 13 },
+  available: { backgroundColor: '#E4F5EB', borderColor: '#77B795' },
+  booked: { backgroundColor: '#FCE8E5', borderColor: '#DB8C80' },
+  travel: { backgroundColor: '#FFF1D9', borderColor: '#D9A34B' },
+  unavailable: { backgroundColor: '#EDF0F4', borderColor: '#D6DDE5' },
+  selected: { backgroundColor: colors.primarySoft, borderColor: colors.primary, borderWidth: 2 },
+  retry: { color: colors.primary, fontWeight: '800' },
+});

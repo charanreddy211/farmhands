@@ -11,7 +11,8 @@ import {
   type BookingListItem,
   type LabourRequest,
 } from '../api/requests';
-import { fetchWorkers, type WorkerProfile, type WorkerSearchResponse } from '../api/workers';
+import { fetchTractorAvailability, fetchWorkers, type WorkerProfile, type WorkerSearchResponse } from '../api/workers';
+import TractorTimeSlots from './TractorTimeSlots';
 import type { FarmLocation } from '../api/profile';
 import BookingLocationField, { type BookingLocation } from './BookingLocationField';
 import { hasFarmPin } from '../api/profile';
@@ -160,6 +161,19 @@ export default function TractorJobFlowScreen({
       setError('Choose a future start time at least 10 minutes from now.');
       setFieldErrors(nextErrors);
       return;
+    }
+    const calendarDriverId = initialWorkerId ?? selectedDriverId;
+    if (bookingTiming === 'later' && calendarDriverId) {
+      try {
+        const calendar = await fetchTractorAvailability(calendarDriverId, scheduledDate, durationHours);
+        if (!calendar.slots.some((slot) => slot.time === scheduledTime && slot.status === 'available')) {
+          setError('That time is unavailable. Choose a free time for the selected driver.');
+          return;
+        }
+      } catch (failure) {
+        setError(failure instanceof Error ? failure.message : 'Could not check the selected time.');
+        return;
+      }
     }
     setFieldErrors(nextErrors);
     if (Object.keys(nextErrors).length) {
@@ -372,7 +386,10 @@ export default function TractorJobFlowScreen({
       </View>
       {bookingTiming === 'later' && <View style={styles.scheduleFields}>
         <DropdownField label="DATE" value={scheduleDateLabel(scheduledDate)} options={scheduledDateOptions} onSelect={(value) => { setScheduledDate(value); setOpenDropdown(null); }} open={openDropdown === 'schedule-date'} onToggle={() => setOpenDropdown(openDropdown === 'schedule-date' ? null : 'schedule-date')} />
-        <DropdownField label="START TIME" value={scheduledTime} options={tractorBookingConfig.startTimes.map((value) => ({ label: value, value }))} onSelect={(value) => { setScheduledTime(value); setOpenDropdown(null); }} open={openDropdown === 'schedule-time'} onToggle={() => setOpenDropdown(openDropdown === 'schedule-time' ? null : 'schedule-time')} />
+        {initialWorkerId || selectedDriverId
+          ? <TractorTimeSlots driverId={(initialWorkerId ?? selectedDriverId)!} date={scheduledDate} durationHours={durationHours}
+              selectedTime={scheduledTime} onSelect={setScheduledTime} />
+          : <DropdownField label="START TIME" value={scheduledTime} options={tractorBookingConfig.startTimes.map((value) => ({ label: value, value }))} onSelect={(value) => { setScheduledTime(value); setOpenDropdown(null); }} open={openDropdown === 'schedule-time'} onToggle={() => setOpenDropdown(openDropdown === 'schedule-time' ? null : 'schedule-time')} />}
         <View style={styles.infoRow}><Ionicons name="calendar-outline" size={18} color={colors.primary} /><Text style={styles.cardText}>Drivers can accept this future job now.</Text></View>
       </View>}
       <View style={styles.radiusPanel}>
@@ -482,6 +499,9 @@ export default function TractorJobFlowScreen({
         : <Text style={styles.cardText}>Driver service · Farmer provides the tractor</Text>}
       <Text style={styles.privacyNote}>Your exact farm location is shared only after the driver accepts.</Text>
     </View>
+    <Pressable onPress={() => { setBookingTiming('later'); openDetails(); }} accessibilityRole="button">
+      <Text style={styles.linkText}>Check this driver’s calendar</Text>
+    </Pressable>
     {!!error && <Text style={styles.errorText}>{error}</Text>}
     <PrimaryButton label={`Request ${selectedDriver.name}`} loading={loading} onPress={() => { void submitRequest([selectedDriver.id]); }} />
   </Screen>;
