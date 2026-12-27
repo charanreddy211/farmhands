@@ -10,6 +10,7 @@ import { createIdempotencyKey, fetchBookings, fetchWorkerRequests, respondToRequ
 import { appHeaderButton, colors, radii, shadows, spacing } from '../theme';
 import LogoutConfirmModal from './LogoutConfirmModal';
 import { MotionPressable, StatusBadge } from './ui';
+import TractorTimeSlots from './TractorTimeSlots';
 
 const Pressable = MotionPressable;
 
@@ -456,11 +457,6 @@ function ScheduleContent({ profile, bookings, saving, error, onCancel, onSave }:
   const dayBookings = bookings
     .filter((item) => item.request.startAt && farmDateKey(new Date(item.request.startAt)) === selectedDate)
     .sort((left, right) => Date.parse(left.request.startAt ?? '') - Date.parse(right.request.startAt ?? ''));
-  const lastBooking = dayBookings[dayBookings.length - 1];
-  const freeFrom = lastBooking?.request.startAt && lastBooking.request.durationHours
-    ? new Date(new Date(lastBooking.request.startAt).getTime()
-      + (lastBooking.request.durationHours * 60 + travelBufferMinutes) * 60 * 1000)
-    : null;
 
   function save() {
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(startTime)
@@ -513,7 +509,7 @@ function ScheduleContent({ profile, bookings, saving, error, onCancel, onSave }:
       {dayBookings.map((item, index) => <View key={item.request.id}>
         <View style={styles.timelineRow}>
           <View style={styles.timelineRail}><View style={styles.timelineDot} /><View style={styles.timelineLine} /></View>
-          <View style={styles.timelineBooking}>
+          <View style={[styles.timelineBooking, { backgroundColor: '#FCE8E5', borderRadius: 12, padding: 10 }]}>
             <Text style={styles.timelineTime}>{tractorTimeLabel(item.request.startAt ?? '', item.request.durationHours ?? 0)}</Text>
             <Text style={styles.cardText}>{item.farmer?.name || 'Farmer'} · {item.request.workType}</Text>
             <Text style={styles.timelinePay}>₹{item.request.payPerDay.toLocaleString('en-IN')}</Text>
@@ -524,15 +520,12 @@ function ScheduleContent({ profile, bookings, saving, error, onCancel, onSave }:
           <Text style={styles.sectionMeta}>Travel · {travelBufferMinutes} min</Text>
         </View>}
       </View>)}
-      {freeFrom && <View style={styles.freeSlot}>
-        <Text style={styles.freeSlotTitle}>Free from {freeFrom.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' })}</Text>
-        <Text style={styles.cardText}>Farmers can send you an offer during your online hours.</Text>
-      </View>}
       {!dayBookings.length && <View style={styles.freeSlot}>
         <Text style={styles.freeSlotTitle}>No bookings yet</Text>
         <Text style={styles.cardText}>You are free during your online hours.</Text>
       </View>}
     </View>
+    <TractorTimeSlots driverId={profile.id} date={selectedDate} durationHours={1} />
     <View style={styles.settingsCard}>
       <Text style={styles.sectionTitle}>Online hours</Text>
       <Text style={styles.cardText}>Choose when farmers can send you {bringsTractor ? 'tractor' : 'driver'} jobs. Confirmed bookings block only their time plus your travel buffer.</Text>

@@ -14,6 +14,16 @@ export class WorkersController {
     private readonly idempotency: IdempotencyService,
   ) {}
 
+  @Get('tractor-availability/:driverId')
+  tractorAvailability(
+    @Param('driverId', new ParseUUIDPipe()) driverId: string,
+    @Query('date') date: string | undefined,
+    @Query('durationHours') durationHours: string | undefined,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.workersService.tractorAvailability(request.user.id, driverId, date, durationHours);
+  }
+
   @Post('alerts')
   saveAlert(@Body() input: CreateWorkerSearchAlertDto, @Req() request: AuthenticatedRequest) {
     return this.idempotency.execute({

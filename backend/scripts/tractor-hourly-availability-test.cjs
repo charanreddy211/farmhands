@@ -42,25 +42,37 @@ async function run() {
       latitude: String(location.latitude), longitude: String(location.longitude), maxDistanceKm: '20' });
     if (time) params.set('startAt', new Date(day + 'T' + time + ':00+05:30').toISOString());
     const result = await call('/workers?' + params, farmer.token);
-    if (time === '10:30') console.log('Later-slot diagnostic', JSON.stringify(result.workers.map((worker) => ({
-      id: worker.id, available: worker.available, groupSize: worker.groupSize,
-    }))), 'expected driver', driver.id);
     return result.workers.some((worker) => worker.id === driver.id && worker.available);
   };
   assert.equal(await search('08:00'), true);
-  const offer = await call('/requests', farmer.token, 'POST', {
+  const offerBody = (time) => ({
     serviceType: 'tractor', tractorServiceMode: 'tractor_driver', title: 'Hourly test',
     workType: 'Ploughing', crop: 'Paddy', farmLocation: location, area: location.address,
-    startDate: day, endDate: day, startAt: new Date(day + 'T08:00:00+05:30').toISOString(),
+    startDate: day, endDate: day, startAt: new Date(day + 'T' + time + ':00+05:30').toISOString(),
     durationHours: 2, peopleNeeded: 1, payPerDay: 1400, farmerId: farmer.id, workerIds: [driver.id],
   });
+  const offer = await call('/requests', farmer.token, 'POST', offerBody('08:00'));
+  const competing = await call('/requests', farmer.token, 'POST', offerBody('09:00'));
   await call('/requests/' + offer.id + '/respond', driver.token, 'POST', { workerId: driver.id, status: 'accepted' });
+  const calendar = await call('/workers/tractor-availability/' + driver.id + '?date=' + day + '&durationHours=2', farmer.token);
+  const slot = (time) => calendar.slots.find((item) => item.time === time)?.status;
+  assert.equal(slot('08:00'), 'booked');
+  assert.equal(slot('10:00'), 'travel');
+  assert.equal(slot('10:30'), 'available');
+  assert.ok(calendar.slots.every((item) => Object.keys(item).every((key) => ['time', 'status'].includes(key))));
+  await assert.rejects(() => call('/requests/' + competing.id + '/respond', driver.token, 'POST',
+    { workerId: driver.id, status: 'accepted' }), /overlaps|already responded|no longer|closed|filled/);
+  await assert.rejects(() => call('/requests', farmer.token, 'POST', offerBody('09:00')), /confirmed booking/);
   assert.equal(await search('08:00'), false, 'Booked hours must be unavailable');
   assert.equal(await search('09:00'), false, 'Overlapping hours must be unavailable');
   assert.equal(await search('10:15'), false, 'Travel buffer must be respected');
   assert.equal(await search('10:30'), true, 'A later non-overlapping slot must remain available');
   assert.equal(await search(null), true, 'Date-only discovery must show a driver with a free slot');
   assert.equal(await search('17:00'), false, 'Job must fit inside working hours');
+  const later = await call('/requests', farmer.token, 'POST', offerBody('10:30'));
+  await call('/requests/' + later.id + '/respond', driver.token, 'POST', { workerId: driver.id, status: 'accepted' });
+  assert.equal(await search('12:00'), false, 'Second booking must also be protected');
+  assert.equal(await search('13:00'), true);
   console.log('PASS tractor hourly overlap, travel buffer, later slots, date-only discovery and working hours');
 }
 run().catch((error) => { console.error(error.message); process.exitCode = 1; });

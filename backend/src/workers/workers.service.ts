@@ -132,6 +132,53 @@ export class WorkersService {
     private readonly media: MediaService,
   ) {}
 
+  async tractorAvailability(farmerId: string, driverId: string, date?: string, duration?: string) {
+    const day = parseDate(date, 'date');
+    const hours = parseInteger(duration, 'durationHours', 1, 12, 1);
+    if (!day || !date || date < currentFarmDate()) throw new BadRequestException('Choose today or a future date.');
+    const [farmer, driver] = await Promise.all([
+      this.users.findOne({ where: { id: farmerId } }),
+      this.users.findOne({ where: { id: driverId } }),
+    ]);
+    if (!farmer?.roles.includes('farmer') && farmerId !== driverId) {
+      throw new ForbiddenException('Only farmers can view driver availability.');
+    }
+    if (!driver?.tractorServiceMode || driver.tractorInRepair) throw new NotFoundException('Driver unavailable.');
+    const enabled = driver.tractorAvailableDates?.includes(date) === true
+      || (date === currentFarmDate() && driver.tractorOnline);
+    const start = new Date(`${date}T${driver.tractorOnlineStartTime}:00+05:30`).getTime();
+    const end = new Date(`${date}T${driver.tractorOnlineEndTime}:00+05:30`).getTime();
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return { date, slots: [] };
+    const previousDay = new Date(day.getTime() - 86400000).toISOString().slice(0, 10);
+    const nextDay = new Date(day.getTime() + 86400000).toISOString().slice(0, 10);
+    const bookings = await this.bookings.createQueryBuilder('booking')
+      .innerJoinAndSelect('booking.request', 'request')
+      .where('booking.workerId = :driverId AND booking.status = :status', { driverId, status: 'confirmed' })
+      .andWhere('request.startDate <= :nextDay AND request.endDate >= :previousDay', { nextDay, previousDay })
+      .getMany();
+    const buffer = (driver.tractorTravelBufferMinutes ?? 30) * 60000;
+    const slots: Array<{ time: string; status: 'available' | 'booked' | 'travel' | 'unavailable' }> = [];
+    for (let time = start; time < end; time += 30 * 60000) {
+      const slotEnd = time + hours * 3600000;
+      let status: typeof slots[number]['status'] = !enabled || slotEnd > end || time < Date.now() + 10 * 60000
+        ? 'unavailable' : 'available';
+      for (const booking of bookings) {
+        const request = booking.request;
+        if (request.serviceType !== 'tractor' || !request.startAt || !request.durationHours) {
+          if (request.startDate <= date && request.endDate >= date) status = 'booked';
+          continue;
+        }
+        const bookedStart = request.startAt.getTime();
+        const bookedEnd = bookedStart + request.durationHours * 3600000;
+        if (bookedStart < slotEnd && bookedEnd > time) { status = 'booked'; break; }
+        if (bookedStart - buffer < slotEnd && bookedEnd + buffer > time && status === 'available') status = 'travel';
+      }
+      const label = new Date(time).toLocaleTimeString('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+      slots.push({ time: label, status });
+    }
+    return { date, slots };
+  }
+
   private async notifySavedWorkerAvailability(farmerId: string): Promise<void> {
     const savedWorkers = await this.savedWorkers.find({
       where: { farmerId, notifyWhenAvailable: true },
