@@ -134,7 +134,7 @@ export class WorkersService {
 
   async tractorAvailability(farmerId: string, driverId: string, date?: string, duration?: string) {
     const day = parseDate(date, 'date');
-    const hours = parseInteger(duration, 'durationHours', 1, 12, 1);
+    const hours = parseInteger(duration, 'durationHours', 1, 24, 1);
     if (!day || !date || date < currentFarmDate()) throw new BadRequestException('Choose today or a future date.');
     const [farmer, driver] = await Promise.all([
       this.users.findOne({ where: { id: farmerId } }),
@@ -146,11 +146,14 @@ export class WorkersService {
     if (!driver?.tractorServiceMode || driver.tractorInRepair) throw new NotFoundException('Driver unavailable.');
     const enabled = driver.tractorAvailableDates?.includes(date) === true
       || (date === currentFarmDate() && driver.tractorOnline);
-    const start = new Date(`${date}T${driver.tractorOnlineStartTime}:00+05:30`).getTime();
-    const end = new Date(`${date}T${driver.tractorOnlineEndTime}:00+05:30`).getTime();
+    const liveToday = date === currentFarmDate() && driver.tractorOnline;
+    const startTime = liveToday ? '00:00' : driver.tractorOnlineStartTime;
+    const endTime = liveToday ? '24:00' : driver.tractorOnlineEndTime;
+    const start = new Date(`${date}T${startTime}:00+05:30`).getTime();
+    const end = new Date(`${date}T${endTime}:00+05:30`).getTime();
     if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return { date, slots: [] };
     const previousDay = new Date(day.getTime() - 86400000).toISOString().slice(0, 10);
-    const nextDay = new Date(day.getTime() + 86400000).toISOString().slice(0, 10);
+    const nextDay = new Date(day.getTime() + 2 * 86400000).toISOString().slice(0, 10);
     const bookings = await this.bookings.createQueryBuilder('booking')
       .innerJoinAndSelect('booking.request', 'request')
       .where('booking.workerId = :driverId AND booking.status = :status', { driverId, status: 'confirmed' })
@@ -160,7 +163,8 @@ export class WorkersService {
     const slots: Array<{ time: string; status: 'available' | 'booked' | 'travel' | 'unavailable' }> = [];
     for (let time = start; time < end; time += 30 * 60000) {
       const slotEnd = time + hours * 3600000;
-      let status: typeof slots[number]['status'] = !enabled || slotEnd > end || time < Date.now() + 10 * 60000
+      const fullDay = startTime === '00:00' && endTime === '24:00';
+      let status: typeof slots[number]['status'] = !enabled || (!fullDay && slotEnd > end) || time < Date.now() + 10 * 60000
         ? 'unavailable' : 'available';
       for (const booking of bookings) {
         const request = booking.request;
@@ -808,7 +812,7 @@ export class WorkersService {
     const page = parseInteger(input.page, 'page', 1, 10_000, 1);
     const pageSize = parseInteger(input.pageSize, 'pageSize', 1, MAX_SEARCH_PAGE_SIZE, DEFAULT_SEARCH_PAGE_SIZE);
     const tractorDurationHours = serviceType === 'tractor'
-      ? parseNumber(input.durationHours, 'durationHours', 1, 12)
+      ? parseNumber(input.durationHours, 'durationHours', 1, 24)
       : undefined;
     if (serviceType === 'tractor' && (!tractorDurationHours || !Number.isInteger(tractorDurationHours))) {
       throw new BadRequestException('Choose a whole number of tractor booking hours.');
@@ -941,6 +945,7 @@ export class WorkersService {
         const windowStart = new Date(`${tractorSearchDate}T${worker.tractorOnlineStartTime}:00+05:30`).getTime();
         const windowEnd = new Date(`${tractorSearchDate}T${worker.tractorOnlineEndTime}:00+05:30`).getTime();
         const durationMs = (tractorDurationHours ?? 0) * 60 * 60 * 1000;
+        const fullDay = worker.tractorOnlineStartTime === '00:00' && worker.tractorOnlineEndTime === '24:00';
         const buffer = worker.tractorTravelBufferMinutes ?? 30;
         const bookings = activeBookings.filter((booking) => booking.workerId === worker.id);
         const blockedDay = bookings.some((booking) =>
@@ -951,7 +956,7 @@ export class WorkersService {
         const starts = [windowStart, ...intervals.map((booking) =>
           new Date(booking.startAt!).getTime() + booking.durationHours! * 60 * 60 * 1000 + buffer * 60 * 1000)];
         const hasSlot = !blockedDay && starts.some((start) => Number.isFinite(start)
-          && start >= windowStart && start + durationMs <= windowEnd
+          && start >= windowStart && start < windowEnd && (fullDay || start + durationMs <= windowEnd)
           && intervals.every((booking) => !tractorIntervalsConflict(
             new Date(booking.startAt!), booking.durationHours!, new Date(start), tractorDurationHours ?? 0, buffer,
           )));
@@ -1028,7 +1033,7 @@ export class WorkersService {
         : null;
       if (serviceType === 'tractor' && (!center || !coordinates)) return [];
       const shouldCheckExactTractorHours = serviceType === 'tractor'
-        && (!isScheduledTractorSearch || Boolean(futureTractorStartAt));
+        && isScheduledTractorSearch && Boolean(futureTractorStartAt);
       if (shouldCheckExactTractorHours && !isWithinTractorOnlineHours(
           worker.tractorOnlineStartTime,
           worker.tractorOnlineEndTime,

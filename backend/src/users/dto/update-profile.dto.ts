@@ -273,7 +273,7 @@ export class UpdateProfileDto {
 
   @ValidateIf((_object, value) => value !== undefined)
   @IsString()
-  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
+  @Matches(/^(([01]\d|2[0-3]):[0-5]\d|24:00)$/)
   tractorOnlineEndTime?: string;
 
   @IsOptional()

@@ -73,6 +73,39 @@ async function run() {
   await call('/requests/' + later.id + '/respond', driver.token, 'POST', { workerId: driver.id, status: 'accepted' });
   assert.equal(await search('12:00'), false, 'Second booking must also be protected');
   assert.equal(await search('13:00'), true);
+  const nextDay = (value) => new Date(new Date(value + 'T00:00:00Z').getTime() + 86400000).toISOString().slice(0, 10);
+  const fullDay = nextDay(day);
+  await call('/users/' + driver.id, driver.token, 'PATCH', {
+    tractorOnlineStartTime: '00:00', tractorOnlineEndTime: '24:00', tractorAvailableDates: [day, fullDay],
+  });
+  const fullDayCalendar = await call('/workers/tractor-availability/' + driver.id
+    + '?date=' + fullDay + '&durationHours=24', farmer.token);
+  assert.equal(fullDayCalendar.slots.find((item) => item.time === '08:00')?.status, 'available');
+  const overnight = await call('/requests', farmer.token, 'POST', {
+    ...offerBody('08:00'), startDate: fullDay, endDate: nextDay(fullDay),
+    startAt: new Date(fullDay + 'T08:00:00+05:30').toISOString(), durationHours: 24,
+  });
+  await call('/requests/' + overnight.id + '/respond', driver.token, 'POST', { workerId: driver.id, status: 'accepted' });
+  const afterMidnight = await call('/workers/tractor-availability/' + driver.id
+    + '?date=' + nextDay(fullDay) + '&durationHours=1', farmer.token);
+  assert.equal(afterMidnight.slots.find((item) => item.time === '07:00')?.status, 'booked');
+  console.log('PASS 24-hour booking across midnight and next-day conflict protection');
+  await call('/users/' + driver.id, driver.token, 'PATCH', {
+    tractorOnlineStartTime: '06:00', tractorOnlineEndTime: '18:00',
+  });
+  await call('/users/' + driver.id + '/tractor-location', driver.token, 'POST', {
+    latitude: location.latitude, longitude: location.longitude,
+  });
+  await call('/users/' + driver.id, driver.token, 'PATCH', { tractorOnline: true });
+  const now = new Date();
+  const dateInIndia = (date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(date);
+  const live = await call('/requests', farmer.token, 'POST', {
+    ...offerBody('08:00'), startDate: dateInIndia(now),
+    endDate: dateInIndia(new Date(now.getTime() + 24 * 3600000)),
+    startAt: now.toISOString(), durationHours: 24,
+  });
+  await call('/requests/' + live.id + '/respond', driver.token, 'POST', { workerId: driver.id, status: 'accepted' });
+  console.log('PASS live 24-hour offer outside custom scheduled hours');
   console.log('PASS tractor hourly overlap, travel buffer, later slots, date-only discovery and working hours');
 }
 run().catch((error) => { console.error(error.message); process.exitCode = 1; });
