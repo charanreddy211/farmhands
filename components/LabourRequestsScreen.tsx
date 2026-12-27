@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { tractorReplyDeadline } from '../api/offer-time';
 import { ActivityIndicator, AppState, Image, Linking, Modal, ScrollView, StyleSheet, View } from 'react-native';
 import * as Location from 'expo-location';
 import Text from './AppText';
@@ -132,6 +133,7 @@ function distanceLabel(distanceKm: number | null | undefined, isApproximate = fa
 }
 
 function workerRequestStatusLabel(item: WorkerRequest, detail = false): string {
+  if (item.responseStatus === 'cancelled' && item.request.status === 'filled' && !item.bookingStatus) return 'Request filled';
   if (item.bookingStatus === 'completed') return 'Completed';
   if (item.bookingStatus === 'cancelled') return 'Cancelled';
   if (item.responseStatus === 'pending' && item.request.serviceType === 'tractor' && item.request.status === 'filled') return detail ? 'No longer available' : 'Unavailable';
@@ -561,7 +563,7 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
       {detail.request.serviceType === 'tractor' && detail.responseStatus !== 'accepted'
         && <Text style={styles.helperText}>The exact farm location is shared only after you accept.</Text>}
       {detail.responseStatus === 'pending' && detail.request.serviceType === 'tractor'
-        && <Text style={styles.deadlineText}>{countdown(detail.expiresAt, clock)} · This offer is sent to one driver at a time.</Text>}
+        && <Text style={styles.deadlineText}>{tractorReplyDeadline(detail.expiresAt)} · One driver at a time.</Text>}
       {detail.request.serviceType === 'tractor' && detail.responseStatus === 'accepted'
         && bookingDetails?.booking.status === 'confirmed' && <View style={styles.bookedConfirmation}>
           <View style={styles.confirmedIcon}><Icon name="checkmark" size={22} color={colors.success} /></View>
@@ -841,7 +843,8 @@ function RequestCard({ item, bucket, now, onOpen, onAccept, onCall, onDecline, r
       <Text style={styles.reviewReminderText}>Feedback due · Rate farmer</Text>
       <Icon name="chevron-forward" color={colors.primary} size={16} />
     </Pressable>}
-    {bucket === 'new' && <Text style={styles.deadlineText}>{countdown(item.expiresAt, now)}</Text>}
+    {bucket === 'new' && <Text style={styles.deadlineText}>{item.request.serviceType === 'tractor'
+      ? tractorReplyDeadline(item.expiresAt) : countdown(item.expiresAt, now)}</Text>}
     {bucket === 'new' ? <View style={styles.actionRow}>
       <Pressable testID="worker-request-accept" style={[styles.acceptButton, responding && styles.buttonDisabled]} onPress={onAccept} disabled={responding} accessibilityRole="button">
         {responding && <ActivityIndicator color="#FFFFFF" />}

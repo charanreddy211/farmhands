@@ -105,6 +105,30 @@ class AvailabilityPeopleByDateConstraint implements ValidatorConstraintInterface
   }
 }
 
+@ValidatorConstraint({ name: 'labourWorkPreferencesByDate', async: false })
+class LabourWorkPreferencesByDateConstraint implements ValidatorConstraintInterface {
+  validate(value: unknown): boolean {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    const entries = Object.entries(value);
+    return entries.length <= 366 && entries.every(([date, preference]) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+      const parsed = new Date(`${date}T00:00:00.000Z`);
+      if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) return false;
+      if (!preference || typeof preference !== 'object' || Array.isArray(preference)) return false;
+      const { workTypes, expectedPay } = preference as { workTypes?: unknown; expectedPay?: unknown };
+      return Array.isArray(workTypes) && workTypes.length > 0
+        && workTypes.length <= FARM_WORK_SKILLS.length
+        && new Set(workTypes).size === workTypes.length
+        && workTypes.every((skill) => typeof skill === 'string' && (FARM_WORK_SKILLS as readonly string[]).includes(skill))
+        && (expectedPay === null || (typeof expectedPay === 'number' && Number.isInteger(expectedPay) && expectedPay >= 1 && expectedPay <= 100000));
+    });
+  }
+
+  defaultMessage(): string {
+    return 'Choose valid farm work and an optional expected pay from 1 to 100000 for each date.';
+  }
+}
+
 export class UpdateProfileDto {
   @IsOptional()
   @IsIn(['en', 'te'])
@@ -221,6 +245,11 @@ export class UpdateProfileDto {
   @IsObject()
   @Validate(AvailabilityPeopleByDateConstraint)
   labourAvailablePeopleByDate?: Record<string, number>;
+
+  @IsOptional()
+  @IsObject()
+  @Validate(LabourWorkPreferencesByDateConstraint)
+  labourWorkPreferencesByDate?: Record<string, { workTypes: string[]; expectedPay: number | null }>;
 
   @IsOptional()
   @IsArray()

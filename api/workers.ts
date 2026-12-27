@@ -15,6 +15,7 @@ export type WorkerProfile = {
   distanceIsApproximate?: boolean;
   available: boolean;
   availableDates: string[];
+  labourWorkPreferencesByDate?: Record<string, { workTypes: string[]; expectedPay: number | null }>;
   labourShift: 'morning' | 'full_day';
   rating: number | null;
   reviewCount: number;

@@ -309,7 +309,8 @@ export default function BookingsScreen({
   const selectedRequest = selectedItem?.request;
   const selectedType = selectedItem?.type;
   const selectedIsTractor = selectedItem?.request.serviceType === 'tractor';
-  const selectedName = selectedItem?.worker?.name?.trim() || detail?.worker?.name?.trim() || (selectedIsTractor ? 'Tractor owner' : 'worker');
+  const selectedName = selectedItem?.worker?.name?.trim() || detail?.worker?.name?.trim()
+    || (selectedItem?.type === 'request' && !selectedIsTractor ? 'Farm worker request' : selectedIsTractor ? 'Tractor owner' : 'worker');
   const cancelReasons = selectedIsTractor ? farmerTractorCancellationReasons : farmerLabourCancellationReasons;
   const confirmedPeopleCount = selectedItem?.booking?.peopleCount ?? selectedRequest?.peopleNeeded ?? 0;
   const durationDays = selectedRequest
@@ -387,7 +388,7 @@ export default function BookingsScreen({
             <Text style={styles.emptyTitle}>{activeBucket === 'upcoming' ? 'No bookings yet' : activeBucket === 'pending' ? 'No pending replies' : 'No past bookings'}</Text>
             <Text style={styles.emptyText}>{activeBucket === 'upcoming' ? 'Find workers and send a request.' : activeBucket === 'pending' ? 'Waiting requests appear here.' : 'Past work appears here.'}</Text>
             {activeBucket === 'upcoming' && <PrimaryButton label="Find workers" onPress={onFindWorkers} disabled={false} />}
-          </View> : visibleItems.map((item) => <BookingCard
+          </View> : visibleItems.map((item, index) => <BookingCard
             key={`${item.request.id}-${item.booking?.workerId ?? item.worker?.id ?? item.type}`}
             item={item}
             bucket={activeBucket}
@@ -395,6 +396,7 @@ export default function BookingsScreen({
             onCall={() => { void callWorker(item); }}
             onCancel={() => { setSelectedItem(item); setCancelReason(null); setCancelOpen(true); setError(''); }}
             responding={saving}
+            showProgress={visibleItems.findIndex((entry) => entry.request.id === item.request.id) === index}
           />)}
       </ScrollView>
       {!!alertCountError && <Text style={styles.alertCountError} accessibilityRole="alert">{alertCountError}</Text>}
@@ -426,7 +428,7 @@ export default function BookingsScreen({
       {selectedType === 'expired' ? <View style={styles.expiredHero}>
         <View style={styles.expiredIcon}><Icon name="time-outline" size={38} color={colors.warning} /></View>
         <Text style={styles.expiredTitle}>{selectedName} did not reply</Text>
-        <Text style={styles.expiredCopy}>The request expired after 6 hours. Nothing was charged.</Text>
+          <Text style={styles.expiredCopy}>The reply deadline passed. Nothing was charged.</Text>
       </View> : <View style={styles.personCard}>
         {selectedItem.worker?.profileImageUrl
           ? <Image source={{ uri: selectedItem.worker.profileImageUrl }} style={styles.avatarImage} />
@@ -443,6 +445,8 @@ export default function BookingsScreen({
         </View>
       </View>}
 
+      {selectedItem && selectedRequest?.serviceType === 'labour' && selectedRequest.confirmedPeople !== undefined
+        && <WorkerRequestProgress request={selectedRequest} onFindMore={onFindWorkers} />}
       {selectedType === 'booking' && detail && selectedRequest?.serviceType === 'tractor' && <TractorLiveLocationCard requestId={selectedRequest.id} workerId={detail.booking.workerId} userId={farmerId} />}
 
       {detailLoading ? <View style={styles.loadingState}><ActivityIndicator color={colors.primary} /><Text style={styles.emptyText}>Loading contact and farm details…</Text></View>
@@ -522,8 +526,10 @@ export default function BookingsScreen({
     <Modal transparent animationType="slide" visible={cancelOpen} onRequestClose={() => setCancelOpen(false)}>
       <View style={styles.modalBackdrop}>
         <View style={styles.modalSheet}>
-          <Text style={styles.modalTitle}>{selectedItem?.type === 'booking' ? 'Cancel this booking?' : 'Cancel this request?'}</Text>
-          <Text style={styles.modalCopy}>{selectedType === 'booking' && selectedIsTractor
+          <Text style={styles.modalTitle}>{selectedItem?.type === 'booking' ? 'Cancel this booking?' : (selectedItem?.request.confirmedPeople ?? 0) > 0 ? 'Stop waiting for replies?' : 'Cancel this request?'}</Text>
+          <Text style={styles.modalCopy}>{selectedType === 'request' && (selectedItem?.request.confirmedPeople ?? 0) > 0
+            ? 'Unanswered invitations will close. Your confirmed bookings will stay active.'
+            : selectedType === 'booking' && selectedIsTractor
             ? `${selectedName} will be told right away. Please choose a reason.`
             : 'The other person will be told right away. Please choose a reason.'}</Text>
           {cancelReasons.map((reason) => <Pressable
@@ -538,7 +544,7 @@ export default function BookingsScreen({
           </Pressable>)}
           {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
           <PrimaryButton
-            label={saving ? 'Saving…' : 'Yes, cancel'}
+            label={saving ? 'Saving…' : selectedType === 'request' && (selectedItem?.request.confirmedPeople ?? 0) > 0 ? 'Stop waiting' : 'Yes, cancel'}
             onPress={() => { void submitCancellation(); }}
             disabled={!cancelReason || saving}
           />
@@ -549,21 +555,50 @@ export default function BookingsScreen({
   </View>;
 }
 
-function BookingCard({ item, bucket, onOpen, onCall, onCancel, responding }: {
+function WorkerRequestProgress({ request, onFindMore }: { request: BookingListItem['request']; onFindMore?: () => void }) {
+  const required = request.peopleNeeded;
+  const confirmed = request.confirmedPeople ?? 0;
+  const remaining = Math.max(0, required - confirmed);
+  const percent = required > 0 ? Math.min(100, confirmed / required * 100) : 0;
+  return <View style={styles.progressCard} accessibilityLabel={`${confirmed} of ${required} workers confirmed, ${remaining} still needed`}>
+    <View style={styles.progressHeading}>
+      <Text style={styles.progressTitle}>Worker progress</Text>
+          <Text style={[styles.progressStatus, remaining === 0 && styles.progressComplete]}>{remaining === 0 ? 'Fully staffed' : request.status === 'open' ? 'Filling' : 'Replies closed'}</Text>
+    </View>
+    <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${percent}%` }]} /></View>
+    <View style={styles.progressMetrics}>
+      <View style={styles.progressMetric}><Text style={styles.progressValue}>{required}</Text><Text style={styles.progressLabel}>Required</Text></View>
+      <View style={styles.progressMetric}><Text style={[styles.progressValue, styles.progressGreen]}>{confirmed}</Text><Text style={styles.progressLabel}>Accepted</Text></View>
+      <View style={styles.progressMetric}><Text style={styles.progressValue}>{remaining}</Text><Text style={styles.progressLabel}>Still needed</Text></View>
+    </View>
+    {request.status === 'open' && <Text style={styles.progressHint}>
+      {request.pendingInvitations ? `${request.pendingInvitations} ${request.pendingInvitations === 1 ? 'invitation' : 'invitations'} awaiting reply.`
+        : 'No invitations awaiting reply.'}
+    </Text>}
+    {remaining === 0 && <Text style={styles.progressHint}>Other unanswered invitations have been closed.</Text>}
+    {remaining > 0 && request.status === 'open' && !request.pendingInvitations && onFindMore
+      && <Pressable style={styles.detailsButton} onPress={onFindMore} accessibilityRole="button">
+        <Text style={styles.detailsButtonText}>Find more workers</Text>
+      </Pressable>}
+  </View>;
+}
+
+function BookingCard({ item, bucket, onOpen, onCall, onCancel, responding, showProgress }: {
   item: BookingListItem;
   bucket: BookingBucket;
   onOpen: () => void;
   onCall: () => void;
   onCancel: () => void;
   responding: boolean;
+  showProgress: boolean;
 }) {
   const name = item.worker?.name?.trim()
-    || (item.request.serviceType === 'tractor' ? 'Tractor owner' : 'Worker profile unavailable');
+    || (item.request.serviceType === 'tractor' ? 'Tractor owner' : 'Farm worker request');
   const badge = bookingItemStatus(item, bucket);
   const dateAndPeople = item.request.serviceType === 'tractor'
     ? `${formatTractorStart(item.request.startAt)} · ${item.request.durationHours ?? 0} hours`
     : `${formatDateRange(item.request.startDate, item.request.endDate)} · ${item.booking
-      ? `${item.booking.peopleCount ?? item.request.peopleNeeded} of ${item.request.peopleNeeded} people confirmed`
+      ? `${item.booking.peopleCount ?? 1} ${item.booking.peopleCount === 1 ? 'person' : 'people'} in this booking`
       : `${item.request.peopleNeeded} people requested`}`;
   return <View style={styles.bookingCard}>
     <Pressable style={styles.cardMain} onPress={onOpen} accessibilityRole="button" accessibilityLabel={`View ${badge.toLowerCase()} booking with ${name}`}>
@@ -576,6 +611,8 @@ function BookingCard({ item, bucket, onOpen, onCall, onCancel, responding }: {
         <Text style={styles.cardMeta}>{dateAndPeople}</Text>
       </View>
     </Pressable>
+    {showProgress && item.request.serviceType === 'labour' && item.request.confirmedPeople !== undefined && bucket !== 'past'
+      && <WorkerRequestProgress request={item.request} />}
     <Text style={styles.payLine}>₹{item.request.payPerDay.toLocaleString('en-IN')}{item.request.serviceType === 'tractor' ? ' total offer' : ' / day'}</Text>
     {bucket === 'pending' && item.expiresAt && <View style={styles.deadlineBox}><Icon name="time-outline" size={16} color={colors.warning} /><Text style={styles.deadlineText}>{countdown(item.expiresAt)} · {item.request.serviceType === 'tractor' ? 'The next nearby driver is asked automatically if this driver passes or times out.' : 'Waiting for the worker to reply.'}</Text></View>}
     {bucket === 'past' && item.responseStatus === 'declined' && item.declineReason === 'already_booked'
@@ -586,7 +623,7 @@ function BookingCard({ item, bucket, onOpen, onCall, onCancel, responding }: {
       </Pressable>
       <Pressable style={styles.detailsButton} onPress={onOpen} accessibilityRole="button"><Text style={styles.detailsButtonText}>Details</Text></Pressable>
     </View>}
-    {bucket === 'pending' && <Pressable style={styles.cancelButton} onPress={onCancel} accessibilityRole="button"><Text style={styles.cancelButtonText}>Cancel request</Text></Pressable>}
+    {bucket === 'pending' && <Pressable style={styles.cancelButton} onPress={onCancel} accessibilityRole="button"><Text style={styles.cancelButtonText}>{item.request.serviceType === 'labour' && (item.request.confirmedPeople ?? 0) > 0 ? 'Stop waiting for replies' : 'Cancel request'}</Text></Pressable>}
     {bucket === 'past' && item.type !== 'expired' && <Pressable style={styles.detailsButton} onPress={onOpen} accessibilityRole="button"><Text style={styles.detailsButtonText}>Details</Text></Pressable>}
     {bucket === 'past' && item.type === 'expired' && <Text style={styles.deadlineText}>This worker did not reply before the deadline.</Text>}
   </View>;
@@ -645,6 +682,19 @@ const styles = StyleSheet.create({
   emptyTitle: { color: colors.text, fontSize: 24, fontWeight: '800', textAlign: 'center' },
   emptyText: { color: colors.muted, fontSize: 16, lineHeight: 23, textAlign: 'center' },
   bookingCard: { gap: 12, padding: 16, borderWidth: 1, borderColor: colors.border, borderRadius: radii.xl, backgroundColor: colors.surface, ...shadows.card },
+  progressCard: { padding: 14, gap: 10, borderRadius: 16, backgroundColor: colors.primarySoft },
+  progressHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  progressTitle: { color: colors.text, fontSize: 16, fontWeight: '700' },
+  progressStatus: { color: colors.primary, fontSize: 13, fontWeight: '700' },
+  progressComplete: { color: colors.success },
+  progressTrack: { height: 8, backgroundColor: colors.border, borderRadius: 8, overflow: 'hidden' },
+  progressFill: { height: '100%', backgroundColor: colors.primary, borderRadius: 8 },
+  progressMetrics: { flexDirection: 'row', gap: 6 },
+  progressMetric: { flex: 1, alignItems: 'center', gap: 2 },
+  progressValue: { color: colors.text, fontSize: 23, fontWeight: '800' },
+  progressGreen: { color: colors.success },
+  progressLabel: { color: colors.muted, fontSize: 12, textAlign: 'center' },
+  progressHint: { color: colors.muted, fontSize: 13, lineHeight: 19 },
   cardMain: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   avatar: { width: 56, height: 56, alignItems: 'center', justifyContent: 'center', borderRadius: 28, backgroundColor: colors.surfaceMuted },
   avatarImage: { width: 56, height: 56, borderRadius: 28, backgroundColor: colors.surfaceMuted },

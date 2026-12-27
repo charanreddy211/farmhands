@@ -343,7 +343,7 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
                 ? 'Farmers will see these details on your service card.'
                   : step === 'rates'
                     ? 'Set a clear price and how far you can travel.'
-                    : 'Add your home location. You can add separate farm pins in My farms.'}</Text>
+                    : 'Add your home location. Choose the farm location when booking work.'}</Text>
       </View>
     </View>
 

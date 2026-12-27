@@ -474,7 +474,7 @@ export class WorkersService {
           name: `${worker.firstName} ${worker.lastName}`.trim(),
           area: worker.labourArea,
           skills: allowedFarmWorkSkills(worker.labourSkills),
-          dailyRate: worker.labourDailyRate,
+          dailyRate: null,
           travelRadius: worker.labourTravelRadius,
           available: freeToday,
           availableDates: filterCurrentAvailabilityDates(worker.labourAvailableDates),
@@ -803,6 +803,8 @@ export class WorkersService {
         .where('request.farmerId = :farmerId', { farmerId })
         .andWhere('request.startDate <= :toDate', { toDate: to.toISOString().slice(0, 10) })
         .andWhere('request.endDate >= :fromDate', { fromDate: from.toISOString().slice(0, 10) })
+        .andWhere('request.status = :requestStatus', { requestStatus: 'open' })
+        .andWhere('request.expiresAt > :now', { now })
         .andWhere('recipient.status IN (:...activeStatuses)', { activeStatuses: ['pending', 'queued'] })
         .getRawMany<{ workerId: string }>()).map(({ workerId }) => workerId))
       : new Set<string>();
@@ -859,7 +861,7 @@ export class WorkersService {
     const tractorBusyWorkerIds = new Set<string>();
     const tractorTravelBuffers = new Map(workers.map((worker) => [worker.id, worker.tractorTravelBufferMinutes]));
     for (const booking of activeBookings) {
-      if (serviceType === 'tractor') {
+      if (serviceType === 'tractor' && !futureDateOnlyTractorSearch) {
         const overlaps = booking.serviceType === 'tractor'
           && booking.startAt
           && booking.durationHours
@@ -884,6 +886,30 @@ export class WorkersService {
         dates.add(date.toISOString().slice(0, 10));
       }
       bookedDatesByWorker.set(booking.workerId, dates);
+    }
+    if (futureDateOnlyTractorSearch) {
+      // Discovery has a date but no start time yet. Keep drivers who have at
+      // least one continuous slot of the requested duration on that date.
+      for (const worker of workers) {
+        const windowStart = new Date(`${tractorSearchDate}T${worker.tractorOnlineStartTime}:00+05:30`).getTime();
+        const windowEnd = new Date(`${tractorSearchDate}T${worker.tractorOnlineEndTime}:00+05:30`).getTime();
+        const durationMs = (tractorDurationHours ?? 0) * 60 * 60 * 1000;
+        const buffer = worker.tractorTravelBufferMinutes ?? 30;
+        const bookings = activeBookings.filter((booking) => booking.workerId === worker.id);
+        const blockedDay = bookings.some((booking) =>
+          (booking.serviceType !== 'tractor' || !booking.startAt || !booking.durationHours)
+          && dateKey(booking.startDate) <= tractorSearchDate && dateKey(booking.endDate) >= tractorSearchDate);
+        const intervals = bookings.filter((booking) => booking.serviceType === 'tractor'
+          && booking.startAt && booking.durationHours);
+        const starts = [windowStart, ...intervals.map((booking) =>
+          new Date(booking.startAt!).getTime() + booking.durationHours! * 60 * 60 * 1000 + buffer * 60 * 1000)];
+        const hasSlot = !blockedDay && starts.some((start) => Number.isFinite(start)
+          && start >= windowStart && start + durationMs <= windowEnd
+          && intervals.every((booking) => !tractorIntervalsConflict(
+            new Date(booking.startAt!), booking.durationHours!, new Date(start), tractorDurationHours ?? 0, buffer,
+          )));
+        if (!hasSlot) tractorBusyWorkerIds.add(worker.id);
+      }
     }
     const reviewRows = workerIds.length
       ? await this.reviews.createQueryBuilder('review')
@@ -991,7 +1017,7 @@ export class WorkersService {
         name: displayName,
         area: serviceType === 'tractor' ? worker.labourArea || 'Nearby area' : worker.labourArea,
         skills: workerSkills,
-        dailyRate: serviceType === 'tractor' ? worker.tractorRate : worker.labourDailyRate,
+        dailyRate: serviceType === 'tractor' ? worker.tractorRate : null,
         travelRadius: serviceType === 'tractor' ? worker.tractorTravelRadius : worker.labourTravelRadius,
         tractorServiceMode: worker.tractorServiceMode,
         tractorBrand: worker.tractorBrand,
@@ -1018,7 +1044,12 @@ export class WorkersService {
             ? 1
             : labourAvailabilityRangeCapacity(worker.labourAvailablePeopleByDate, requestedDates))
           : labourGroupCapacity(groupsByLeader.get(worker.id)),
-        groupSizeByDate: worker.labourAvailablePeopleByDate ?? {},
+        groupSizeByDate: groupsByLeader.get(worker.id)?.workAsGroup === false
+          ? {} : worker.labourAvailablePeopleByDate ?? {},
+        labourWorkPreferencesByDate: serviceType === 'tractor' ? {} : Object.fromEntries(
+          Object.entries(worker.labourWorkPreferencesByDate ?? {})
+            .filter(([date]) => requestedDates.length ? requestedDates.includes(date) && availableDates.has(date) : availableDates.has(date)),
+        ),
         rating: stats.averageRating === null ? null : Math.round(stats.averageRating * 10) / 10,
         reviewCount: stats.reviewCount,
         myReviewCount: workedWithCountMap.get(worker.id) ?? 0,
@@ -1124,11 +1155,13 @@ export class WorkersService {
 
     const skills = [...new Set(workers.flatMap((worker) => allowedFarmWorkSkills(worker.labourSkills).map((value) => value.trim()).filter(Boolean)))]
       .sort((left, right) => left.localeCompare(right));
-    const bookedWorkerIds = requestedDates.length
-      ? workers
+    const bookedWorkerIds = serviceType === 'tractor'
+      ? [...tractorBusyWorkerIds]
+      : requestedDates.length
+        ? workers
         .filter((worker) => requestedDates.some((date) => bookedDatesByWorker.get(worker.id)?.has(date)))
         .map((worker) => worker.id)
-      : [];
+        : [];
     const bookedWorkerIdSet = new Set(bookedWorkerIds);
     const searchableMatches = matchingRange.filter((worker) => !bookedWorkerIdSet.has(worker.id));
     const pageStart = (page - 1) * pageSize;

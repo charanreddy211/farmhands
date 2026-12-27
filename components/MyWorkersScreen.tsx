@@ -206,7 +206,6 @@ export default function MyWorkersScreen({ farmerId, onBack, onStartRequest }: Pr
             </Pressable>
           </View>
           <View style={styles.detailStats}>
-            <View style={styles.detailStat}><Text style={styles.detailStatValue}>{selectedWorker?.dailyRate === null || selectedWorker?.dailyRate === undefined ? '—' : `₹${selectedWorker.dailyRate}`}</Text><Text style={styles.detailStatLabel}>daily rate</Text></View>
             <View style={styles.detailStat}><Text style={styles.detailStatValue}>{selectedWorker?.travelRadius === null || selectedWorker?.travelRadius === undefined ? '—' : `${selectedWorker.travelRadius} km`}</Text><Text style={styles.detailStatLabel}>travel radius</Text></View>
             <View style={styles.detailStat}><Text style={styles.detailStatValue}>{selectedWorker?.available ? 'Free' : 'Busy'}</Text><Text style={styles.detailStatLabel}>today</Text></View>
           </View>
