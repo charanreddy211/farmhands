@@ -36,7 +36,9 @@ type Props = {
 
 const FARM_WORK_SKILLS = ['Seed sowing', 'Weeding (removing weeds)', 'Applying fertilizer', 'Harvesting crops', 'Other farm work'];
 const TRAVEL_OPTIONS = ['5', '10', '20', '30', '50'];
-const RATE_OPTIONS = ['300', '400', '500', '600', '800', '1000'];
+const EXPECTED_PAY_OPTIONS = [400, 500, 600];
+type WorkPreference = { workTypes: string[]; expectedPay: number | null };
+type AvailabilitySelect = 'people' | 'work' | 'pay';
 const QUICK_DECLINE_REASONS: Array<{ value: RequestDeclineReason; label: string }> = [
   { value: 'too_far', label: 'Too far' },
   { value: 'pay_too_low', label: 'Pay is too low' },
@@ -91,7 +93,6 @@ function isProfileComplete(profile: UserProfile): boolean {
     profile.firstName.trim()
     && profile.labourArea.trim()
     && profile.labourSkills.length
-    && profile.labourDailyRate
     && profile.labourTravelRadius,
   );
 }
@@ -101,20 +102,30 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
   const [screen, setScreen] = useState<Screen | 'setup'>(firstScreen);
   const screenHistory = useRef<Array<Screen | 'setup'>>([]);
   const [name, setName] = useState(`${profile.firstName} ${profile.lastName}`.trim());
-  const [area, setArea] = useState(profile.labourArea);
-  const [rate, setRate] = useState(profile.labourDailyRate?.toString() ?? '');
-  const [customRate, setCustomRate] = useState('');
+  const [area, setArea] = useState(profile.labourLocationSet ? profile.labourArea : profile.homeAddress || profile.labourArea);
   const [travelRadius, setTravelRadius] = useState(profile.labourTravelRadius?.toString() ?? '');
   const [customTravelRadius, setCustomTravelRadius] = useState('');
   const [locationCoordinates, setLocationCoordinates] = useState<{ latitude: number; longitude: number } | null>(() =>
     profile.labourLatitude !== null && profile.labourLongitude !== null
       ? { latitude: profile.labourLatitude, longitude: profile.labourLongitude }
-      : null);
-  const [locationDirty, setLocationDirty] = useState(false);
+      : !profile.labourLocationSet && profile.homeLatitude != null && profile.homeLongitude != null
+        ? { latitude: profile.homeLatitude, longitude: profile.homeLongitude }
+        : null);
+  const [locationDirty, setLocationDirty] = useState(() =>
+    !profile.labourLocationSet && profile.homeLatitude != null && profile.homeLongitude != null);
+  const [locationMapLink, setLocationMapLink] = useState(profile.homeAddressMapLink);
   const [skills, setSkills] = useState(profile.labourSkills.filter((skill) => FARM_WORK_SKILLS.includes(skill)));
+  const [skillSelectOpen, setSkillSelectOpen] = useState(false);
   const [selectedDates, setSelectedDates] = useState(() => new Set(profile.labourAvailableDates.filter((date) => isAvailabilityDateCurrent(date, new Date()))));
   const [availabilityPeopleByDate, setAvailabilityPeopleByDate] = useState(() => profile.labourAvailablePeopleByDate ?? {});
+  const [workPreferences, setWorkPreferences] = useState<Record<string, WorkPreference>>(() => profile.labourWorkPreferencesByDate ?? {});
   const [availabilityChoiceDate, setAvailabilityChoiceDate] = useState<string | null>(null);
+  const [choiceCapacity, setChoiceCapacity] = useState(1);
+  const [choiceSkills, setChoiceSkills] = useState<string[]>([]);
+  const [choicePay, setChoicePay] = useState<number | 'other' | null>(null);
+  const [customChoicePay, setCustomChoicePay] = useState('');
+  const [choiceError, setChoiceError] = useState('');
+  const [openAvailabilitySelect, setOpenAvailabilitySelect] = useState<AvailabilitySelect | null>(null);
   const [calendarMonth, setCalendarMonth] = useState(() => {
     const now = new Date();
     return new Date(now.getFullYear(), now.getMonth(), 1);
@@ -371,7 +382,6 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
       onProfileChange(saved);
       setName(`${saved.firstName} ${saved.lastName}`.trim());
       setArea(saved.labourArea);
-      setRate(saved.labourDailyRate?.toString() ?? '');
       setTravelRadius(saved.labourTravelRadius?.toString() ?? '');
       const changedLocation = Object.prototype.hasOwnProperty.call(input, 'labourLatitude');
       if (changedLocation) {
@@ -384,6 +394,7 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
       setSkills(saved.labourSkills);
       setSelectedDates(new Set(saved.labourAvailableDates.filter((date) => isAvailabilityDateCurrent(date, now))));
       setAvailabilityPeopleByDate(saved.labourAvailablePeopleByDate ?? {});
+      setWorkPreferences(saved.labourWorkPreferencesByDate ?? {});
       if (nextScreen) {
         if (screenHistory.current[screenHistory.current.length - 1] === nextScreen) screenHistory.current.pop();
         if (nextScreen === 'home') screenHistory.current = [];
@@ -401,12 +412,11 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
     const nameParts = trimmedName.split(/\s+/);
     const firstName = nameParts.shift() ?? '';
     const lastName = nameParts.join(' ') || profile.lastName;
-    const dailyRate = Number(rate === 'other' ? customRate : rate);
     const radius = Number(travelRadius === 'other' ? customTravelRadius : travelRadius);
 
     const nextErrors: Record<string, string> = {};
     if (!firstName) nextErrors.name = 'Enter your name.';
-    if (!area.trim() || !locationCoordinates) {
+    if (!area.trim() || (!locationCoordinates && (locationDirty || !profile.labourLocationSet))) {
       nextErrors.location = 'Select a village from the suggestions or use your current location.';
     }
     if (!skills.length) nextErrors.skills = 'Choose at least one skill.';
@@ -414,10 +424,7 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
       if (firstName.length > 80 || lastName.length > 80) nextErrors.name = 'Keep your name under 80 characters.';
       if (area.trim().length > 120) nextErrors.location = 'Keep your location under 120 characters.';
     }
-    if (!Number.isInteger(dailyRate) || dailyRate < 1 || dailyRate > 100000 || !Number.isInteger(radius) || radius < 1 || radius > 500) {
-      if (!Number.isInteger(dailyRate) || dailyRate < 1 || dailyRate > 100000) nextErrors.rate = 'Enter a daily rate from ₹1 to ₹100,000.';
-      if (!Number.isInteger(radius) || radius < 1 || radius > 500) nextErrors.radius = 'Enter a travel distance from 1 to 500 km.';
-    }
+    if (!Number.isInteger(radius) || radius < 1 || radius > 500) nextErrors.radius = 'Enter a travel distance from 1 to 500 km.';
     setSetupErrors(nextErrors);
     if (Object.keys(nextErrors).length) {
       // Each setup field already renders its own actionable message. Avoid a
@@ -433,11 +440,14 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
       onboardingComplete: true,
       labourSkills: skills,
       labourArea: area.trim(),
-      labourDailyRate: dailyRate,
       labourTravelRadius: radius,
       ...(locationDirty ? {
         labourLatitude: locationCoordinates?.latitude ?? null,
         labourLongitude: locationCoordinates?.longitude ?? null,
+        homeAddress: area.trim(),
+        homeAddressMapLink: locationMapLink,
+        homeLatitude: locationCoordinates?.latitude ?? null,
+        homeLongitude: locationCoordinates?.longitude ?? null,
       } : {}),
     }, 'home');
   }
@@ -463,19 +473,36 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
       return;
     }
     setError('');
+    const preference = workPreferences[key];
+    setChoiceCapacity(isAvailable ? availabilityCapacity(key) : 1);
+    setChoiceSkills(preference?.workTypes.filter((skill) => profile.labourSkills.includes(skill)) ?? [...profile.labourSkills]);
+    const savedPay = preference?.expectedPay ?? null;
+    const customPay = savedPay !== null && !EXPECTED_PAY_OPTIONS.includes(savedPay);
+    setChoicePay(customPay ? 'other' : savedPay);
+    setCustomChoicePay(customPay ? String(savedPay) : '');
+    setChoiceError('');
+    setOpenAvailabilitySelect(null);
     setAvailabilityChoiceDate(key);
   }
 
   function chooseAvailability(capacity: number | null) {
     if (!availabilityChoiceDate) return;
+    const pay = choicePay === 'other' ? Number(customChoicePay) : choicePay;
+    if (capacity !== null && (!choiceSkills.length || (pay !== null && (!Number.isInteger(pay) || pay < 1 || pay > 100000)))) {
+      setChoiceError(!choiceSkills.length ? 'Choose at least one type of work.' : 'Enter pay from ₹1 to ₹100,000.');
+      return;
+    }
     const nextDates = new Set(selectedDates);
     const nextCapacities = { ...availabilityPeopleByDate };
+    const nextPreferences = { ...workPreferences };
     if (capacity === null) {
       nextDates.delete(availabilityChoiceDate);
       delete nextCapacities[availabilityChoiceDate];
+      delete nextPreferences[availabilityChoiceDate];
     } else {
       nextDates.add(availabilityChoiceDate);
       nextCapacities[availabilityChoiceDate] = capacity;
+      nextPreferences[availabilityChoiceDate] = { workTypes: choiceSkills, expectedPay: pay };
     }
     setAvailabilityChoiceDate(null);
     if (screen === 'home') {
@@ -483,12 +510,14 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
       void saveProfile({
         labourAvailableDates: [...nextDates].sort(),
         labourAvailablePeopleByDate: Object.fromEntries([...nextDates].map((date) => [date, nextCapacities[date] ?? 1])),
+        labourWorkPreferencesByDate: nextPreferences,
         labourAvailable: canSetSameDayAvailability(now) && nextDates.has(today) && !bookedDates.has(today),
       });
       return;
     }
     setSelectedDates(nextDates);
     setAvailabilityPeopleByDate(nextCapacities);
+    setWorkPreferences(nextPreferences);
   }
 
   async function saveAvailability() {
@@ -497,6 +526,7 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
     await saveProfile({
       labourAvailableDates: dates,
       labourAvailablePeopleByDate: Object.fromEntries(dates.map((date) => [date, availabilityPeopleByDate[date] ?? 1])),
+      labourWorkPreferencesByDate: Object.fromEntries(Object.entries(workPreferences).filter(([date]) => dates.includes(date))),
       labourAvailable: canSetSameDayAvailability(now) && selectedDates.has(today) && !bookedDates.has(today),
     }, 'home');
   }
@@ -679,20 +709,31 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
 
       {screen === 'setup' && <>
         <Field label="Your name" value={name} onChangeText={(value) => { setName(value); setError(''); setSetupErrors((current) => ({ ...current, name: undefined })); }} placeholder="Enter your name" error={setupErrors.name} />
-        <Text style={styles.fieldLabel}>Farm work you can do</Text>
-        <Text style={styles.optionHint}>Choose all that apply.</Text>
-        <View style={styles.optionGrid}>
-          {FARM_WORK_SKILLS.map((skill) => <OptionChip key={skill} label={skill} selected={skills.includes(skill)} onPress={() => { setError(''); setSetupErrors((current) => ({ ...current, skills: undefined })); setSkills((current) => current.includes(skill) ? current.filter((item) => item !== skill) : [...current, skill]); }} />)}
-        </View>
+        <AvailabilitySelectField
+          label="Farm work you can do"
+          value={skills.length === 1 ? skills[0] : skills.length ? `${skills.length} work types selected` : 'Select work types'}
+          open={skillSelectOpen}
+          onToggle={() => setSkillSelectOpen((current) => !current)}
+          options={FARM_WORK_SKILLS.map((skill) => ({ value: skill, label: skill }))}
+          selected={skills}
+          multiple
+          onSelect={(skill) => {
+            setError('');
+            setSetupErrors((current) => ({ ...current, skills: undefined }));
+            setSkills((current) => current.includes(skill) ? current.filter((item) => item !== skill) : [...current, skill]);
+          }}
+          onDone={() => setSkillSelectOpen(false)}
+        />
         <FieldError>{setupErrors.skills}</FieldError>
         <PlaceAutocompleteField
-          label="Location"
+          label="Your location"
           value={area}
-          onChangeText={(value) => { setArea(value); setError(''); setLocationCoordinates(null); setLocationDirty(true); setSetupErrors((current) => ({ ...current, location: undefined })); }}
+          onChangeText={(value) => { setArea(value); setError(''); setLocationCoordinates(null); setLocationMapLink(null); setLocationDirty(true); setSetupErrors((current) => ({ ...current, location: undefined })); }}
           onSelect={(place) => {
             setError('');
             setArea(place.address);
             setLocationCoordinates({ latitude: place.latitude, longitude: place.longitude });
+            setLocationMapLink(place.mapLink);
             setLocationDirty(true);
           }}
           hint="Search and select your location."
@@ -705,25 +746,22 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
         </View>
         {travelRadius === 'other' && <Field label="Travel distance (km)" value={customTravelRadius} onChangeText={(value) => { setError(''); setCustomTravelRadius(value); setSetupErrors((current) => ({ ...current, radius: undefined })); }} placeholder="For example: 15" keyboardType="number-pad" error={setupErrors.radius} />}
         {!!setupErrors.radius && travelRadius !== 'other' && <FieldError>{setupErrors.radius}</FieldError>}
-        <Text style={styles.fieldLabel}>Your daily pay</Text>
-        <View style={styles.optionGrid}>
-          {RATE_OPTIONS.map((option) => <OptionChip key={option} label={`₹${option}`} selected={rate === option} onPress={() => { setError(''); setRate(option); setSetupErrors((current) => ({ ...current, rate: undefined })); }} />)}
-          <OptionChip label="Other amount" selected={rate === 'other'} onPress={() => { setError(''); setRate('other'); setSetupErrors((current) => ({ ...current, rate: undefined })); }} />
-        </View>
-        {rate === 'other' && <Field label="Daily pay (₹)" value={customRate} onChangeText={(value) => { setError(''); setCustomRate(value); setSetupErrors((current) => ({ ...current, rate: undefined })); }} placeholder="For example: 550" keyboardType="number-pad" error={setupErrors.rate} />}
-        {!!setupErrors.rate && rate !== 'other' && <FieldError>{setupErrors.rate}</FieldError>}
       </>}
 
       {screen === 'skills' && <>
         <Text style={styles.pageTitle}>What work can you do?</Text>
         <Text style={styles.pageSubtitle}>Choose the farm work you can do. You can choose more than one.</Text>
-        <View style={styles.optionGrid}>
-          {FARM_WORK_SKILLS.map((skill) => <OptionChip key={skill} label={skill} selected={skills.includes(skill)} onPress={() => setSkills((current) => current.includes(skill) ? current.filter((item) => item !== skill) : [...current, skill])} />)}
-        </View>
-        <View style={styles.infoCard}>
-          <Text style={styles.cardHeading}>Daily rate</Text>
-          <Text style={styles.cardText}>{profile.labourDailyRate ? `₹${profile.labourDailyRate} per day` : 'Not set yet'}</Text>
-        </View>
+        <AvailabilitySelectField
+          label="Farm work you can do"
+          value={skills.length === 1 ? skills[0] : skills.length ? `${skills.length} work types selected` : 'Select work types'}
+          open={skillSelectOpen}
+          onToggle={() => setSkillSelectOpen((current) => !current)}
+          options={FARM_WORK_SKILLS.map((skill) => ({ value: skill, label: skill }))}
+          selected={skills}
+          multiple
+          onSelect={(skill) => setSkills((current) => current.includes(skill) ? current.filter((item) => item !== skill) : [...current, skill])}
+          onDone={() => setSkillSelectOpen(false)}
+        />
       </>}
 
       {screen === 'availability' && <>
@@ -814,6 +852,7 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
             const nextDates = new Set([...selectedDates].filter((date) => isAvailabilityDateCurrent(date, now) && bookedDates.has(date)));
             setSelectedDates(nextDates);
             setAvailabilityPeopleByDate(Object.fromEntries([...nextDates].map((date) => [date, availabilityPeopleByDate[date] ?? 1])));
+            setWorkPreferences((current) => Object.fromEntries(Object.entries(current).filter(([date]) => nextDates.has(date))));
             setError('');
           }} disabled={bookingsLoading || !!bookingsError} accessibilityRole="button"><Text style={styles.outlineChipText}>Clear all</Text></Pressable>
         </View>
@@ -821,11 +860,11 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
       </>}
 
       {screen === 'home' && <>
-        {(profile.labourLatitude == null || profile.labourLongitude == null) && <View style={styles.infoCard}>
-          <Text style={styles.cardHeading}>Add your work location</Text>
-          <Text style={styles.cardText}>Farmers need your saved location to find you by distance.</Text>
+        {!profile.labourLocationSet && <View style={styles.infoCard}>
+          <Text style={styles.cardHeading}>Add your location</Text>
+          <Text style={styles.cardText}>Farmers use this location to find nearby workers.</Text>
           <Pressable onPress={() => navigateScreen('setup')} accessibilityRole="button">
-            <Text style={styles.calendarLink}>Set work location</Text>
+            <Text style={styles.calendarLink}>Set location</Text>
           </Pressable>
         </View>}
         <View style={styles.weeklySection}>
@@ -943,14 +982,6 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
             <View style={styles.credentialCopy}><Text style={styles.credentialLabel}>Mobile Phone</Text><Text style={styles.credentialValue}>{profile.phone}</Text></View>
             <View style={styles.verifiedTag}><Icon name="checkmark-circle-outline" size={13} color={colors.text} /><Text style={styles.verifiedTagText}>VERIFIED</Text></View>
           </View>
-          <Pressable style={styles.credentialRow} onPress={() => navigateScreen('setup')} accessibilityRole="button" accessibilityLabel="Edit daily rate">
-            <View style={styles.credentialIcon}><Icon name="cash-outline" size={18} /></View>
-            <View style={styles.credentialCopy}>
-              <Text style={styles.credentialLabel}>Daily Rate</Text>
-              <Text style={styles.credentialValue}>{profile.labourDailyRate !== null ? `₹${profile.labourDailyRate} / day` : 'Set your daily rate'}</Text>
-            </View>
-            <Icon name="pencil-outline" size={18} color={colors.primary} />
-          </Pressable>
           <View style={styles.profileLocationGrid}>
             <Pressable style={styles.profileLocationCard} onPress={() => navigateScreen('setup')} accessibilityRole="button" accessibilityLabel="Edit location">
               <View style={styles.locationLabelRow}><Icon name="location-outline" size={16} color={colors.primary} /><Text style={styles.locationLabel}>Location</Text></View>
@@ -1069,24 +1100,69 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
     <Modal visible={availabilityChoiceDate !== null} transparent animationType="slide" onRequestClose={() => setAvailabilityChoiceDate(null)}>
       <View style={styles.modalBackdrop}>
         <View style={styles.availabilityChoiceSheet}>
-          <Text style={styles.confirmTitle}>Who’s available?</Text>
-          {!!availabilityChoiceDate && <Text style={styles.confirmCopy}>
-            {new Date(`${availabilityChoiceDate}T00:00:00`).toLocaleDateString('en-IN', { dateStyle: 'full' })}
-          </Text>}
-          <Pressable style={styles.availabilityChoice} onPress={() => chooseAvailability(1)} accessibilityRole="button">
-            <Text style={styles.availabilityChoiceTitle}>Just me — 1 person</Text>
-            <Text style={styles.availabilityChoiceCopy}>Only you will be available on this date.</Text>
-          </Pressable>
-          {groupEnabled && groupCapacity > 1 && <Pressable style={styles.availabilityChoice} onPress={() => chooseAvailability(groupCapacity)} accessibilityRole="button">
-            <Text style={styles.availabilityChoiceTitle}>My ready group — {groupCapacity} people</Text>
-            <Text style={styles.availabilityChoiceCopy}>You and the members marked ready to work.</Text>
-          </Pressable>}
+          <View style={styles.choiceHeader}>
+            <View style={styles.choiceHeaderCopy}>
+              <Text style={styles.confirmTitle}>Set availability</Text>
+              {!!availabilityChoiceDate && <Text style={styles.confirmCopy}>
+                {new Date(`${availabilityChoiceDate}T00:00:00`).toLocaleDateString('en-IN', { dateStyle: 'full' })}
+              </Text>}
+            </View>
+            <Pressable style={styles.choiceClose} onPress={() => setAvailabilityChoiceDate(null)} accessibilityRole="button" accessibilityLabel="Close availability">
+              <Icon name="close" size={20} color={colors.muted} />
+            </Pressable>
+          </View>
+          <ScrollView style={styles.choiceScroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+            <AvailabilitySelectField
+              label="Who’s available?"
+              value={choiceCapacity === 1 ? 'Just me' : `Group · ${choiceCapacity} people`}
+              open={openAvailabilitySelect === 'people'}
+              onToggle={() => setOpenAvailabilitySelect((current) => current === 'people' ? null : 'people')}
+              options={[
+                { value: '1', label: 'Just me' },
+                ...(groupEnabled && groupCapacity > 1 ? [{ value: String(groupCapacity), label: `Group · ${groupCapacity} people` }] : []),
+              ]}
+              selected={[String(choiceCapacity)]}
+              onSelect={(value) => { setChoiceCapacity(Number(value)); setOpenAvailabilitySelect(null); }}
+            />
+            <AvailabilitySelectField
+              label="Work you can do"
+              value={choiceSkills.length === 1 ? choiceSkills[0] : choiceSkills.length ? `${choiceSkills.length} work types selected` : 'Select work types'}
+              open={openAvailabilitySelect === 'work'}
+              onToggle={() => setOpenAvailabilitySelect((current) => current === 'work' ? null : 'work')}
+              options={profile.labourSkills.filter((skill) => FARM_WORK_SKILLS.includes(skill)).map((skill) => ({ value: skill, label: skill }))}
+              selected={choiceSkills}
+              multiple
+              onSelect={(skill) => {
+                setChoiceSkills((current) => current.includes(skill) ? current.filter((item) => item !== skill) : [...current, skill]);
+                setChoiceError('');
+              }}
+              onDone={() => setOpenAvailabilitySelect(null)}
+            />
+            <AvailabilitySelectField
+              label="Expected pay per person / day"
+              value={choicePay === null ? 'Farmer can offer' : choicePay === 'other' ? 'Other amount' : `₹${choicePay}`}
+              open={openAvailabilitySelect === 'pay'}
+              onToggle={() => setOpenAvailabilitySelect((current) => current === 'pay' ? null : 'pay')}
+              options={[
+                { value: 'offer', label: 'Farmer can offer' },
+                ...EXPECTED_PAY_OPTIONS.map((amount) => ({ value: String(amount), label: `₹${amount}` })),
+                { value: 'other', label: 'Other amount' },
+              ]}
+              selected={[choicePay === null ? 'offer' : String(choicePay)]}
+              onSelect={(value) => {
+                setChoicePay(value === 'offer' ? null : value === 'other' ? 'other' : Number(value));
+                setChoiceError('');
+                setOpenAvailabilitySelect(null);
+              }}
+            />
+            {choicePay === 'other' && <Field label="Expected pay (₹)" value={customChoicePay} onChangeText={(value) => { setCustomChoicePay(value); setChoiceError(''); }} placeholder="Enter amount" keyboardType="number-pad" />}
+            <Text style={styles.choiceHelp}>The farmer sends the final offer. You can accept or decline.</Text>
+            {!!choiceError && <FieldError>{choiceError}</FieldError>}
+          </ScrollView>
+          <SharedPrimaryButton label="Save this date" onPress={() => chooseAvailability(choiceCapacity)} />
           {!!availabilityChoiceDate && selectedDates.has(availabilityChoiceDate) && <Pressable style={styles.unavailableChoice} onPress={() => chooseAvailability(null)} accessibilityRole="button">
             <Text style={styles.unavailableChoiceText}>Mark unavailable</Text>
           </Pressable>}
-          <Pressable style={styles.confirmCancel} onPress={() => setAvailabilityChoiceDate(null)} accessibilityRole="button">
-            <Text style={styles.confirmCancelText}>Cancel</Text>
-          </Pressable>
         </View>
       </View>
     </Modal>
@@ -1176,6 +1252,44 @@ function SkillChips({ skills, onRemove }: { skills: string[]; onRemove: (skill: 
       <Text style={styles.skillChipText}>{skill}</Text>
       <Icon name="close" size={14} color={colors.primary} />
     </Pressable>)}
+  </View>;
+}
+
+function AvailabilitySelectField({ label, value, open, onToggle, options, selected, onSelect, multiple = false, onDone }: {
+  label: string;
+  value: string;
+  open: boolean;
+  onToggle: () => void;
+  options: Array<{ value: string; label: string }>;
+  selected: string[];
+  onSelect: (value: string) => void;
+  multiple?: boolean;
+  onDone?: () => void;
+}) {
+  return <View style={styles.choiceField}>
+    <Text style={styles.choiceLabel}>{label}</Text>
+    <Pressable style={[styles.choiceSelect, open && styles.choiceSelectOpen]} onPress={onToggle}
+      accessibilityRole="button" accessibilityLabel={`${label}: ${value}`} accessibilityState={{ expanded: open }}>
+      <Text style={styles.choiceSelectValue} numberOfLines={1}>{value}</Text>
+      <Icon name={open ? 'chevron-up' : 'chevron-down'} size={19} color={colors.primary} />
+    </Pressable>
+    {open && <View style={styles.choiceOptions}>
+      <ScrollView style={styles.choiceOptionsScroll} nestedScrollEnabled keyboardShouldPersistTaps="handled">
+        {options.map((option) => {
+          const checked = selected.includes(option.value);
+          return <Pressable key={option.value} style={[styles.choiceOption, checked && styles.choiceOptionSelected]}
+            onPress={() => onSelect(option.value)} accessibilityRole={multiple ? 'checkbox' : 'radio'}
+            accessibilityState={{ checked }}>
+            {!multiple && <Icon name={checked ? 'radio-button-on' : 'radio-button-off'} size={20} color={checked ? colors.primary : colors.muted} />}
+            <Text style={styles.choiceOptionText}>{option.label}</Text>
+            {multiple && checked && <Icon name="checkmark" size={20} color={colors.primary} />}
+          </Pressable>;
+        })}
+      </ScrollView>
+      {multiple && <Pressable style={styles.choiceDone} onPress={onDone} accessibilityRole="button">
+        <Text style={styles.choiceDoneText}>Done</Text>
+      </Pressable>}
+    </View>}
   </View>;
 }
 
@@ -1416,7 +1530,24 @@ const styles = StyleSheet.create({
   confirmCard: { width: '100%', maxWidth: 420, alignSelf: 'center', backgroundColor: colors.surface, borderRadius: 18, padding: 20 },
   confirmTitle: { color: colors.text, fontSize: 20, fontWeight: '800' },
   confirmCopy: { color: colors.muted, fontSize: 14, lineHeight: 20, marginTop: 8 },
-  availabilityChoiceSheet: { width: '100%', maxWidth: 480, padding: 22, borderRadius: 24, backgroundColor: colors.surface },
+  availabilityChoiceSheet: { width: '100%', maxWidth: 480, maxHeight: '92%', alignSelf: 'center', padding: 22, borderRadius: 24, backgroundColor: colors.surface },
+  choiceHeader: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginBottom: 8 },
+  choiceHeaderCopy: { flex: 1 },
+  choiceClose: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.surfaceMuted, alignItems: 'center', justifyContent: 'center' },
+  choiceScroll: { flexGrow: 0, flexShrink: 1 },
+  choiceField: { marginTop: 12 },
+  choiceLabel: { color: colors.text, fontSize: 14, fontWeight: '700', marginBottom: 7 },
+  choiceSelect: { minHeight: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingHorizontal: 14, borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, backgroundColor: colors.surface },
+  choiceSelectOpen: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
+  choiceSelectValue: { flex: 1, color: colors.text, fontSize: 15, fontWeight: '600' },
+  choiceOptions: { marginTop: 5, borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, overflow: 'hidden', backgroundColor: colors.surface },
+  choiceOptionsScroll: { maxHeight: 180, flexGrow: 0 },
+  choiceOption: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 8 },
+  choiceOptionSelected: { backgroundColor: colors.primarySoft },
+  choiceOptionText: { flex: 1, color: colors.text, fontSize: 14, fontWeight: '500' },
+  choiceDone: { minHeight: 42, alignItems: 'center', justifyContent: 'center', borderTopWidth: 1, borderColor: colors.border },
+  choiceDoneText: { color: colors.primary, fontSize: 14, fontWeight: '700' },
+  choiceHelp: { color: colors.muted, fontSize: 13, lineHeight: 19, marginTop: 14, marginBottom: 14 },
   availabilityChoice: { minHeight: 70, justifyContent: 'center', paddingHorizontal: 15, paddingVertical: 11, marginTop: 12, borderWidth: 1, borderColor: colors.border, borderRadius: 16, backgroundColor: colors.surface },
   availabilityChoiceTitle: { color: colors.text, fontSize: 16, fontWeight: '700' },
   availabilityChoiceCopy: { color: colors.muted, fontSize: 13, lineHeight: 18, marginTop: 4 },

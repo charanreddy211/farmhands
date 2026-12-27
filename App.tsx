@@ -27,6 +27,7 @@ import RateWorkerFlowScreen from './components/RateWorkerFlowScreen';
 import ReviewsScreen from './components/ReviewsScreen';
 import OnboardingScreen from './components/OnboardingScreen';
 import TractorDriverHomeScreen from './components/TractorDriverHomeScreen';
+import TractorOfferPrompt from './components/TractorOfferPrompt';
 import TractorJobFlowScreen from './components/TractorJobFlowScreen';
 import MakeGroupScreen from './components/MakeGroupScreen';
 import FullScreenLoader from './components/FullScreenLoader';
@@ -57,11 +58,12 @@ type NetworkTab = 'find' | 'bookings' | 'alerts' | 'workers' | 'reviews';
 type StoredSession = { userId: string; phone: string; token: string; expiresAt: number };
 type TractorFlowSelection = {
   initialWorkerId?: string;
+  initialWorkerName?: string;
   scheduledDate: string;
   tractorMode: 'with_tractor' | 'driver_only';
   durationHours: number;
   farmId: string | null;
-  location: { address: string; latitude: number; longitude: number } | null;
+  location: { address: string; latitude: number; longitude: number; areaName?: string } | null;
 };
 
 function normalizePhoneInput(value: string): string {
@@ -1138,6 +1140,7 @@ export default function App() {
           onFarmsChange={(farms) => setProfile((current) => current ? { ...current, farms } : current)}
           homeLocation={{ address: profile?.homeAddress ?? '', latitude: profile?.homeLatitude ?? null, longitude: profile?.homeLongitude ?? null }}
           initialWorkerId={tractorFlowSelection?.initialWorkerId ?? null}
+          initialWorkerName={tractorFlowSelection?.initialWorkerName}
           initialScheduledDate={tractorFlowSelection?.scheduledDate ?? null}
           initialTractorMode={tractorFlowSelection?.tractorMode ?? 'with_tractor'}
           initialDurationHours={tractorFlowSelection?.durationHours}
@@ -1253,6 +1256,8 @@ export default function App() {
           />}
         </> : null}
       </View>}
+      {authReady && userPhone && userId && profile?.onboardingComplete && selectedRole === 'labour' && profile.tractorServiceMode
+        && !returningToWorkSelection && <TractorOfferPrompt key={userId} workerId={userId} onResponded={() => setDataRefreshNonce((value) => value + 1)} />}
       <AppDialog
         visible={Boolean(roleSwitchPrompt)}
         title={roleSwitchPrompt?.role === 'farmer' ? 'Switch to Farmer?' : profile?.tractorServiceMode ? 'Switch to Tractor Driver?' : 'Switch to Farm Worker?'}

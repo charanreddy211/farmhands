@@ -45,6 +45,7 @@ export type CreateRequestInput = {
   tractorServiceMode?: 'tractor_driver' | 'driver_only';
   crop: string;
   farmLocationId?: string | null;
+  farmLocation?: { address: string; latitude: number; longitude: number; mapLink?: string | null; areaName?: string };
   area: string;
   startDate: string;
   endDate: string;
@@ -135,7 +136,10 @@ export type BookingCancellationReason =
 export type TractorBookingProgress = 'accepted' | 'on_the_way' | 'arrived' | 'working' | 'done';
 export type BookingListItem = {
   type: 'booking' | 'request' | 'expired';
-  request: Pick<LabourRequest, 'id' | 'title' | 'workType' | 'crop' | 'area' | 'farmLocationId' | 'startDate' | 'endDate' | 'peopleNeeded' | 'payPerDay' | 'status' | 'expiresAt' | 'serviceType' | 'tractorServiceMode' | 'startAt' | 'durationHours'>;
+  request: Pick<LabourRequest, 'id' | 'title' | 'workType' | 'crop' | 'area' | 'farmLocationId' | 'startDate' | 'endDate' | 'peopleNeeded' | 'payPerDay' | 'status' | 'expiresAt' | 'serviceType' | 'tractorServiceMode' | 'startAt' | 'durationHours'> & {
+    confirmedPeople?: number;
+    pendingInvitations?: number;
+  };
   booking?: {
     requestId: string;
     workerId: string;

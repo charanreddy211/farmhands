@@ -26,8 +26,21 @@ export class UsersService {
     const labourAvailable = isSameDayAvailabilityOpen(now)
       && availableDates.includes(today)
       && user.labourAvailable;
-    if (availableDates.length !== user.labourAvailableDates.length || labourAvailable !== user.labourAvailable) {
+    // Reuse the saved home location for worker discovery when no worker
+    // location has been recorded. Keep existing worker locations intact.
+    const reuseHomeLocation = user.roles.includes('labour')
+      && (user.labourLatitude == null || user.labourLongitude == null)
+      && Boolean(user.homeAddress.trim())
+      && user.homeLatitude != null && user.homeLongitude != null;
+    if (reuseHomeLocation) {
+      user.labourArea = user.homeAddress;
+      user.labourLatitude = user.homeLatitude;
+      user.labourLongitude = user.homeLongitude;
+    }
+    if (reuseHomeLocation || availableDates.length !== user.labourAvailableDates.length || labourAvailable !== user.labourAvailable) {
       user.labourAvailableDates = availableDates;
+      user.labourAvailablePeopleByDate = Object.fromEntries(Object.entries(user.labourAvailablePeopleByDate ?? {}).filter(([date]) => availableDates.includes(date)));
+      user.labourWorkPreferencesByDate = Object.fromEntries(Object.entries(user.labourWorkPreferencesByDate ?? {}).filter(([date]) => availableDates.includes(date)));
       user.labourAvailable = labourAvailable;
       await this.users.save(user);
     }
@@ -83,6 +96,13 @@ export class UsersService {
       }
     }
     Object.assign(user, normalizedInput);
+    if (user.roles.includes('labour') && normalizedInput.homeLatitude != null
+      && normalizedInput.homeLongitude != null && normalizedInput.labourLatitude === undefined
+      && normalizedInput.labourLongitude === undefined) {
+      user.labourArea = user.homeAddress;
+      user.labourLatitude = user.homeLatitude;
+      user.labourLongitude = user.homeLongitude;
+    }
     if (normalizedInput.tractorInRepair === true) user.tractorOnline = false;
     user.labourAvailableDates = filterCurrentAvailabilityDates(user.labourAvailableDates, now);
     if (normalizedInput.labourAvailableDates || normalizedInput.labourAvailablePeopleByDate) {
@@ -98,6 +118,20 @@ export class UsersService {
           ?? (previousDates.has(date) ? previousCapacities[date] ?? 1 : labourGroupCapacity(group)),
       ]));
     }
+    const preferences = normalizedInput.labourWorkPreferencesByDate;
+    if (preferences && Object.entries(preferences).some(([date, preference]) =>
+      !user.labourAvailableDates.includes(date) || preference.workTypes.some((skill) => !user.labourSkills.includes(skill)))) {
+      throw new BadRequestException('Work preferences must use your profile skills and available dates.');
+    }
+    user.labourWorkPreferencesByDate = Object.fromEntries(
+      Object.entries(preferences ?? user.labourWorkPreferencesByDate ?? {})
+        .filter(([date]) => user.labourAvailableDates.includes(date))
+        .map(([date, preference]) => [date, {
+          ...preference,
+          workTypes: preference.workTypes.filter((skill) => user.labourSkills.includes(skill)),
+        }] as const)
+        .filter(([, preference]) => preference.workTypes.length > 0),
+    );
     user.labourAvailable = sameDayOpen
       && user.labourAvailableDates.includes(today)
       && user.labourAvailable;

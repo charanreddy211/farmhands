@@ -1,4 +1,29 @@
-import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsDateString, IsIn, IsInt, IsNotEmpty, IsOptional, IsPositive, IsString, IsUUID, Matches, Max, MaxLength, Min } from 'class-validator';
+import { Type } from 'class-transformer';
+import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsDateString, IsIn, IsInt, IsLatitude, IsLongitude, IsNotEmpty, IsOptional, IsPositive, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
+
+export class RequestFarmLocationDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(300)
+  address!: string;
+
+  @IsLatitude()
+  latitude!: number;
+
+  @IsLongitude()
+  longitude!: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  @Matches(/^https?:\/\//i)
+  mapLink?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  areaName?: string;
+}
 
 export class CreateRequestDto {
   @IsOptional()
@@ -28,6 +53,11 @@ export class CreateRequestDto {
   @IsString()
   @MaxLength(80)
   farmLocationId?: string | null;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => RequestFarmLocationDto)
+  farmLocation?: RequestFarmLocationDto;
 
   @IsString()
   @IsNotEmpty()

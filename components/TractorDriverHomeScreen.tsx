@@ -1,12 +1,12 @@
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, AppState, BackHandler, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, AppState, BackHandler, Modal, Platform, Pressable as NativePressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import Text from './AppText';
 import AppTextInput from './AppTextInput';
 import PlaceAutocompleteField from './PlaceAutocompleteField';
 import { updateProfile, updateTractorLocation, type UpdateProfileInput, type UserProfile } from '../api/profile';
-import { fetchBookings, fetchWorkerRequests, type BookingListItem, type WorkerRequest } from '../api/requests';
+import { createIdempotencyKey, fetchBookings, fetchWorkerRequests, respondToRequest, type BookingListItem, type RequestDeclineReason, type WorkerRequest } from '../api/requests';
 import { appHeaderButton, colors, radii, shadows, spacing } from '../theme';
 import LogoutConfirmModal from './LogoutConfirmModal';
 import { MotionPressable, StatusBadge } from './ui';
@@ -15,6 +15,13 @@ const Pressable = MotionPressable;
 
 type DriverScreen = 'home' | 'schedule' | 'profile' | 'earnings' | 'edit';
 type TractorServiceMode = 'tractor_driver' | 'driver_only';
+
+const tractorDeclineReasons: Array<{ value: RequestDeclineReason; label: string }> = [
+  { value: 'already_booked', label: 'Already booked' },
+  { value: 'too_far', label: 'Too far' },
+  { value: 'tractor_needs_repair', label: 'Tractor needs repair' },
+  { value: 'field_not_suitable', label: 'Field not suitable' },
+];
 
 type Props = {
   profile: UserProfile;
@@ -61,27 +68,66 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
   const [earningsLoading, setEarningsLoading] = useState(false);
   const [earningsError, setEarningsError] = useState('');
   const [saving, setSaving] = useState(false);
+  const onlineChangeInFlight = useRef(false);
   const [error, setError] = useState('');
   const [logoutVisible, setLogoutVisible] = useState(false);
   const [editFromHome, setEditFromHome] = useState(false);
   const [newRequestCount, setNewRequestCount] = useState(0);
   const [newRequestPreview, setNewRequestPreview] = useState<WorkerRequest | null>(null);
+  const [quickAction, setQuickAction] = useState<{ request: WorkerRequest; action: 'accept' | 'decline' } | null>(null);
+  const [responseSaving, setResponseSaving] = useState(false);
+  const [responseError, setResponseError] = useState('');
+  const [requestRefresh, setRequestRefresh] = useState(0);
+  const responseInFlight = useRef(false);
+  const responseKeys = useRef(new Map<string, string>());
   const rateLabel = profile.tractorRate && profile.tractorRateType
     ? `₹${profile.tractorRate.toLocaleString('en-IN')} per ${profile.tractorRateType}`
     : 'Rate not set';
 
+  function openQuickAction(request: WorkerRequest, action: 'accept' | 'decline') {
+    setResponseError('');
+    setQuickAction({ request, action });
+  }
+
+  async function submitQuickResponse(reason?: RequestDeclineReason) {
+    if (!quickAction || responseInFlight.current) return;
+    const { request, action } = quickAction;
+    if (action === 'decline' && !reason) return;
+    const status = action === 'accept' ? 'accepted' : 'declined';
+    const keyId = `${request.request.id}:${status}:${reason ?? ''}`;
+    const key = responseKeys.current.get(keyId) ?? createIdempotencyKey(`request-${status}`);
+    responseKeys.current.set(keyId, key);
+    responseInFlight.current = true;
+    setResponseSaving(true);
+    setResponseError('');
+    try {
+      await respondToRequest(request.request.id, profile.id, status, reason, key);
+      responseKeys.current.delete(keyId);
+      setQuickAction(null);
+      setNewRequestPreview(null);
+      setNewRequestCount((count) => Math.max(0, count - 1));
+      setRequestRefresh((value) => value + 1);
+    } catch (responseError) {
+      setResponseError(responseError instanceof Error ? responseError.message : 'Could not save your response. Please try again.');
+    } finally {
+      responseInFlight.current = false;
+      setResponseSaving(false);
+    }
+  }
+
   async function toggleOnline() {
+    if (onlineChangeInFlight.current) return;
     if (profile.tractorInRepair) {
       setError('Turn off unavailable mode before going online.');
       return;
     }
     if (!profile.tractorOnline && !profile.tractorServiceMode) {
-        setError('Complete your service profile before going online.');
+      setError('Complete your service profile before going online.');
       return;
     }
+    onlineChangeInFlight.current = true;
     setSaving(true);
     setError('');
-    let wentOnline = false;
     try {
       if (profile.tractorOnline) {
         const saved = await updateProfile(profile.id, { tractorOnline: false });
@@ -92,23 +138,14 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
           throw new Error('Allow location access to go online and receive nearby tractor offers.');
         }
         const current = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-        const saved = await updateProfile(profile.id, { tractorOnline: true });
-        wentOnline = true;
         await updateTractorLocation(profile.id, current.coords.latitude, current.coords.longitude);
+        const saved = await updateProfile(profile.id, { tractorOnline: true });
         onProfileChange(saved);
       }
     } catch (saveError) {
-      let message = saveError instanceof Error ? saveError.message : 'Could not update your online status. Please try again.';
-      if (wentOnline) {
-        try {
-          const saved = await updateProfile(profile.id, { tractorOnline: false });
-          onProfileChange(saved);
-        } catch (rollbackError) {
-          message = `${message} Online status could not be reset: ${rollbackError instanceof Error ? rollbackError.message : 'please try again.'}`;
-        }
-      }
-      setError(message);
+      setError(saveError instanceof Error ? saveError.message : 'Could not update your online status. Please try again.');
     } finally {
+      onlineChangeInFlight.current = false;
       setSaving(false);
     }
   }
@@ -168,7 +205,7 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
       if (!active || refreshing || AppState.currentState !== 'active') return;
       refreshing = true;
       try {
-        const requests = await fetchWorkerRequests(profile.id, 'new');
+        const requests = (await fetchWorkerRequests(profile.id, 'new')).filter((item) => item.request.serviceType === 'tractor');
         if (active) {
           setNewRequestCount(requests.length);
           setNewRequestPreview(requests[0] ?? null);
@@ -190,7 +227,7 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
       clearInterval(interval);
       subscription.remove();
     };
-  }, [profile.id]);
+  }, [profile.id, requestRefresh]);
 
   useEffect(() => {
     if (screen !== 'earnings') return undefined;
@@ -271,12 +308,12 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
         newRequestCount={newRequestCount}
         bookingsError={bookingsError}
         onOpenSchedule={() => setScreen('schedule')}
-        rateLabel={rateLabel}
         saving={saving}
         error={error}
         onToggleOnline={() => { void toggleOnline(); }}
         onChangeService={() => { setEditFromHome(true); setScreen('edit'); }}
         onOpenRequests={onOpenRequests}
+        onReviewRequest={openQuickAction}
       />}
       {screen === 'schedule' && <ScheduleContent
         profile={profile}
@@ -290,6 +327,31 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
       {screen === 'earnings' && <EarningsContent bookings={earningsBookings} loading={earningsLoading} error={earningsError} onOpenBookings={onOpenBookings} />}
       {screen === 'edit' && <EditProfileContent profile={profile} serviceOnly={editFromHome} onCancel={() => { setScreen(editFromHome ? 'home' : 'profile'); setEditFromHome(false); }} onSaved={(saved) => { onProfileChange(saved); setScreen(editFromHome ? 'home' : 'profile'); setEditFromHome(false); }} />}
             </ScrollView>
+    <Modal transparent animationType="slide" visible={quickAction !== null} onRequestClose={() => { if (!responseSaving) setQuickAction(null); }}>
+      <View style={styles.quickBackdrop}>
+        <View style={styles.quickSheet}>
+          <Text style={styles.cardTitle}>{quickAction?.action === 'accept' ? 'Accept this offer?' : 'Why decline?'}</Text>
+          {quickAction?.action === 'accept' && <>
+            <Text style={styles.cardText}>{quickAction.request.farmer?.name ?? 'Farmer'} · {quickAction.request.request.workType}</Text>
+            <Text style={styles.cardText}>{quickAction.request.request.startAt
+              ? new Date(quickAction.request.request.startAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })
+              : quickAction.request.request.startDate} · {quickAction.request.request.durationHours ?? '—'} hours</Text>
+            <Text style={styles.cardText}>{quickAction.request.request.area}</Text>
+            <Text style={styles.cardTitle}>₹{quickAction.request.request.payPerDay.toLocaleString('en-IN')} total</Text>
+            <NativePressable style={styles.primaryButton} disabled={responseSaving} onPress={() => { void submitQuickResponse(); }} accessibilityRole="button">
+              {responseSaving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Accept offer</Text>}
+            </NativePressable>
+          </>}
+          {quickAction?.action === 'decline' && (quickAction.request.request.tractorServiceMode === 'driver_only'
+            ? tractorDeclineReasons.filter((reason) => reason.value !== 'tractor_needs_repair')
+            : tractorDeclineReasons).map((reason) => <NativePressable
+            key={reason.value} style={styles.quickReason} disabled={responseSaving} onPress={() => { void submitQuickResponse(reason.value); }} accessibilityRole="button"
+          ><Text style={styles.cardTitle}>{reason.label}</Text><Ionicons name="chevron-forward" size={18} color={colors.muted} /></NativePressable>)}
+          {!!responseError && <Text style={styles.errorText} accessibilityRole="alert">{responseError}</Text>}
+          <NativePressable style={styles.quickCancel} disabled={responseSaving} onPress={() => setQuickAction(null)} accessibilityRole="button"><Text style={styles.profileLinkText}>Go back</Text></NativePressable>
+        </View>
+      </View>
+    </Modal>
     <View style={styles.tabBar} accessibilityRole="tablist">
       <TabButton label="Home" icon="home-outline" selected={screen === 'home'} onPress={() => setScreen('home')} />
       <TabButton label="Requests" icon="notifications-outline" selected={false} badgeCount={newRequestCount} onPress={onOpenRequests} />
@@ -300,19 +362,19 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
   </View>;
 }
 
-function HomeContent({ profile, todayBookings, newRequest, newRequestCount, bookingsError, onOpenSchedule, rateLabel, saving, error, onToggleOnline, onChangeService, onOpenRequests }: {
+function HomeContent({ profile, todayBookings, newRequest, newRequestCount, bookingsError, onOpenSchedule, saving, error, onToggleOnline, onChangeService, onOpenRequests, onReviewRequest }: {
   profile: UserProfile;
   todayBookings: BookingListItem[];
   newRequest: WorkerRequest | null;
   newRequestCount: number;
   bookingsError: string;
   onOpenSchedule: () => void;
-  rateLabel: string;
   saving: boolean;
   error: string;
   onToggleOnline: () => void;
   onChangeService: () => void;
   onOpenRequests: () => void;
+  onReviewRequest: (request: WorkerRequest, action: 'accept' | 'decline') => void;
 }) {
   const bringsTractor = profile.tractorServiceMode === 'tractor_driver';
   const bookedToday = todayBookings.reduce((total, item) => total + item.request.payPerDay, 0);
@@ -328,24 +390,30 @@ function HomeContent({ profile, todayBookings, newRequest, newRequestCount, book
     : '—';
 
   return <>
-    {newRequest && <Pressable style={styles.newRequestCard} onPress={onOpenRequests} accessibilityRole="button" accessibilityLabel="Open new farmer request">
-      <View style={styles.newRequestIcon}><Ionicons name="notifications" size={21} color={colors.primary} /></View>
-      <View style={styles.newRequestCopy}>
-        <View style={styles.newRequestTitleRow}><Text style={styles.newRequestTitle}>{newRequestCount} new request{newRequestCount === 1 ? '' : 's'}</Text><StatusBadge label="New" icon="sparkles-outline" /></View>
-        <Text style={styles.cardText}>{newRequest.farmer?.name || 'A farmer'} needs {newRequest.request.serviceType === 'tractor' ? 'your tractor service' : 'your help'}.</Text>
-        <Text style={styles.cardText}>{newRequest.request.workType} · {newRequest.request.crop}</Text>
+    {newRequest && <View style={styles.newRequestCard}>
+      <NativePressable style={styles.newRequestHeading} onPress={onOpenRequests} accessibilityRole="button" accessibilityLabel="View all farmer requests">
+        <View style={styles.newRequestIcon}><Ionicons name="notifications" size={21} color={colors.primary} /></View>
+        <View style={styles.newRequestCopy}>
+          <View style={styles.newRequestTitleRow}><Text style={styles.newRequestTitle}>{newRequestCount} new request{newRequestCount === 1 ? '' : 's'}</Text><StatusBadge label="New" icon="sparkles-outline" /></View>
+          <Text style={styles.cardText}>{newRequest.farmer?.name || 'Farmer'} · {newRequest.request.workType}</Text>
+        </View>
+        <Ionicons name="chevron-forward" size={20} color={colors.primary} />
+      </NativePressable>
+      <Text style={styles.cardText}>{newRequest.request.startAt
+        ? new Date(newRequest.request.startAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })
+        : newRequest.request.startDate} · {newRequest.request.durationHours ?? '—'} h · ₹{newRequest.request.payPerDay.toLocaleString('en-IN')} total</Text>
+      <Text style={styles.cardText}>{typeof newRequest.distanceKm === 'number'
+        ? `${newRequest.distanceKm.toFixed(1)} km${newRequest.distanceIsApproximate ? ' approx.' : ' driving'}` : newRequest.request.area}</Text>
+      <View style={styles.quickActions}>
+        <NativePressable style={styles.quickAccept} onPress={() => onReviewRequest(newRequest, 'accept')} accessibilityRole="button"><Text style={styles.primaryButtonText}>Accept</Text></NativePressable>
+        <NativePressable style={styles.quickDecline} onPress={() => onReviewRequest(newRequest, 'decline')} accessibilityRole="button"><Text style={styles.profileLinkText}>Decline</Text></NativePressable>
       </View>
-      <Ionicons name="chevron-forward" size={20} color={colors.primary} />
-    </Pressable>}
-    <View style={styles.serviceCard}>
-      <View style={styles.serviceIcon}><MaterialCommunityIcons name={bringsTractor ? 'tractor-variant' : 'account-outline'} size={30} color={colors.primary} /></View>
-      <View style={styles.serviceCopy}><Text style={styles.cardTitle}>{bringsTractor ? profile.tractorBrand || 'Your tractor' : 'Driver service'}</Text><Text style={styles.cardText}>{bringsTractor ? `${profile.tractorModel || 'Tractor service'} · ${profile.tractorHorsepower || 'HP not set'}` : 'Drive the farmer’s tractor'}</Text><Text style={styles.cardText}>{rateLabel}</Text></View>
-    </View>
-    <Pressable style={styles.availabilityCard} onPress={onChangeService} disabled={profile.tractorOnline} accessibilityRole="button" accessibilityState={{ disabled: profile.tractorOnline }}><View style={styles.serviceCopy}><Text style={styles.sectionTitle}>{bringsTractor ? 'Tractor + driver' : 'Driver only'}</Text><Text style={styles.cardText}>{profile.tractorOnline ? 'Go offline to change service' : 'Change service before going online'}</Text></View><Ionicons name="chevron-forward" size={21} color={colors.muted} /></Pressable>
-    <Pressable testID="tractor-online-toggle" style={[styles.availabilityCard, profile.tractorOnline && styles.onlineCard, profile.tractorInRepair && styles.repairAvailabilityCard]} onPress={onToggleOnline} disabled={saving || profile.tractorInRepair} accessibilityRole="switch" accessibilityState={{ checked: profile.tractorOnline, disabled: saving || profile.tractorInRepair }}>
-      <View style={styles.serviceCopy}><Text style={styles.sectionTitle}>{profile.tractorInRepair ? bringsTractor ? 'Tractor in repair' : 'Temporarily unavailable' : profile.tractorOnline ? 'You are online' : 'Go online for offers'}</Text><Text style={styles.cardText}>{profile.tractorInRepair ? 'You are hidden from farmer search until the service is ready.' : profile.tractorOnline ? `Farmers can find you for ${bringsTractor ? 'tractor jobs' : 'driver jobs'} during your online hours. Booked hours stay blocked.` : `Turn this on when you are ready to receive ${bringsTractor ? 'tractor jobs' : 'driver jobs'}.`}</Text></View>
+    </View>}
+    <NativePressable style={[styles.availabilityCard, styles.serviceModeCard]} onPress={onChangeService} disabled={profile.tractorOnline || saving} accessibilityRole="button" accessibilityState={{ disabled: profile.tractorOnline || saving }}><View style={styles.serviceCopy}><Text style={styles.sectionTitle}>{bringsTractor ? 'Tractor + driver' : 'Driver only'}</Text><Text style={styles.cardText}>Change service while offline</Text></View><Ionicons name="chevron-forward" size={21} color={colors.muted} /></NativePressable>
+    <NativePressable testID="tractor-online-toggle" style={[styles.availabilityCard, styles.onlineToggleCard, profile.tractorOnline && styles.onlineCard, profile.tractorInRepair && styles.repairAvailabilityCard]} onPress={onToggleOnline} disabled={saving || profile.tractorInRepair} accessibilityRole="switch" accessibilityLabel="Online for offers" accessibilityState={{ checked: profile.tractorOnline, disabled: saving || profile.tractorInRepair, busy: saving }}>
+      <View style={styles.serviceCopy}><Text style={styles.sectionTitle}>{profile.tractorInRepair ? bringsTractor ? 'Tractor in repair' : 'Temporarily unavailable' : profile.tractorOnline ? 'You are online' : 'You are offline'}</Text><Text style={styles.cardText}>{profile.tractorInRepair ? 'Hidden from farmer search until ready.' : `Receive nearby ${bringsTractor ? 'tractor' : 'driver'} offers.`}</Text></View>
       <View style={[styles.switch, profile.tractorOnline && styles.switchOn, profile.tractorInRepair && styles.switchDisabled]}><View style={[styles.switchThumb, profile.tractorOnline && styles.switchThumbOn]} /></View>
-    </Pressable>
+    </NativePressable>
     {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
     <View style={styles.statsCard}>
       <View style={styles.statItem}><Text style={styles.statValue}>{todayBookings.length}</Text><Text style={styles.statLabel}>jobs today</Text></View>
@@ -781,20 +849,28 @@ const styles = StyleSheet.create({
   profileTitle: { fontSize: 30, lineHeight: 37, textAlign: 'center' },
   titleAccent: { color: colors.primary },
   subtitle: { color: colors.muted, fontSize: 15, lineHeight: 22, marginTop: 4 },
-  serviceCard: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16, marginBottom: 14, borderRadius: radii.xl, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
-  newRequestCard: { flexDirection: 'row', alignItems: 'center', gap: 11, padding: 14, marginBottom: 14, borderRadius: radii.xl, borderWidth: 1, borderColor: '#BFD5FF', backgroundColor: colors.primarySoft, ...shadows.card },
+  newRequestCard: { gap: 5, padding: 14, marginBottom: 14, borderRadius: radii.xl, borderWidth: 1, borderColor: '#BFD5FF', backgroundColor: colors.primarySoft, ...shadows.card },
+  newRequestHeading: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+  quickActions: { flexDirection: 'row', gap: 10, marginTop: 8 },
+  quickAccept: { flex: 1, minHeight: 46, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primary, borderRadius: 24 },
+  quickDecline: { flex: 1, minHeight: 46, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface, borderRadius: 24, borderWidth: 1, borderColor: colors.border },
+  quickBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(20, 35, 55, 0.45)' },
+  quickSheet: { backgroundColor: colors.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 22, paddingBottom: 28, gap: 10 },
+  quickReason: { minHeight: 48, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderWidth: 1, borderColor: colors.border, borderRadius: 14 },
+  quickCancel: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   newRequestIcon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 15, backgroundColor: colors.surface },
   newRequestCopy: { flex: 1, minWidth: 0 },
   newRequestTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   newRequestTitle: { flex: 1, color: colors.text, fontSize: 15, fontWeight: '800' },
-  serviceIcon: { width: 54, height: 54, alignItems: 'center', justifyContent: 'center', borderRadius: 18, backgroundColor: colors.primarySoft },
-  serviceCopy: { flex: 1 },
+  serviceCopy: { flex: 1, minWidth: 0 },
   cardTitle: { color: colors.text, fontSize: 17, fontWeight: '800' },
   cardText: { color: colors.muted, fontSize: 13, lineHeight: 19, marginTop: 3 },
   availabilityCard: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: 17, marginBottom: 14, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
+  serviceModeCard: { minHeight: 82 },
+  onlineToggleCard: { minHeight: 100 },
   onlineCard: { borderColor: colors.success, backgroundColor: colors.successSoft },
   repairAvailabilityCard: { borderColor: colors.warning, backgroundColor: colors.warningSoft },
-  switch: { width: 46, height: 26, justifyContent: 'center', padding: 3, borderRadius: 14, backgroundColor: colors.border },
+  switch: { width: 46, height: 26, flexShrink: 0, justifyContent: 'center', padding: 3, borderRadius: 14, backgroundColor: colors.border },
   switchOn: { backgroundColor: colors.primary },
   switchDisabled: { backgroundColor: colors.warning },
   switchThumb: { width: 20, height: 20, borderRadius: 10, backgroundColor: colors.surface },

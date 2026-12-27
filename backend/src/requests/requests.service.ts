@@ -6,6 +6,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { randomUUID } from 'node:crypto';
 import { DataSource, EntityManager, In, Repository } from 'typeorm';
 import { CreateRequestDto } from './dto/create-request.dto';
 import { RequestEntity } from './request.entity';
@@ -47,6 +48,8 @@ const DEFAULT_CROPS = [
 import { labourAvailabilityRangeCapacity } from '../groups/group-capacity';
 import type { Coordinates } from '../common/distance';
 import { currentFarmDate, isReviewReminderDue, isSameDayAvailabilityOpen } from '../common/farm-time';
+import { isLiveTractorOffer, tractorOfferExpiresAt } from '../common/tractor-offer-expiry';
+import { labourRequestExpiresAt } from '../common/labour-request-expiry';
 import { isWithinTractorOnlineHours } from '../common/tractor-availability';
 import { PlacesService } from '../places/places.service';
 import { FarmerReview } from '../workers/farmer-review.entity';
@@ -146,17 +149,26 @@ export class RequestsService implements OnModuleInit {
   async create(input: CreateRequestDto): Promise<RequestEntity> {
     const normalizedImageUrl = this.media.toStorageReference(input.imageUrl);
     const serviceType = input.serviceType ?? 'labour';
+    const createdAt = new Date();
     if (serviceType === 'tractor' && input.tractorServiceMode !== 'tractor_driver' && input.tractorServiceMode !== 'driver_only') throw new BadRequestException('Choose a tractor service before sending the request.');
     const farmer = await this.users.findOne({ where: { id: input.farmerId } });
     if (!farmer) throw new NotFoundException('Farmer profile not found.');
     if (!farmer.roles.includes('farmer')) {
       throw new ForbiddenException('Only farmer profiles can create work requests.');
     }
-    const selectedFarm = farmer.farms.find((farm) => farm.id === input.farmLocationId);
-    if (!selectedFarm || typeof selectedFarm.latitude !== 'number' || !Number.isFinite(selectedFarm.latitude)
+    const selectedFarm = input.farmLocation ? {
+      id: randomUUID(),
+      name: 'Farm location',
+      address: input.farmLocation.address.trim(),
+      mapLink: input.farmLocation.mapLink ?? null,
+      areaName: input.farmLocation.areaName?.trim() || null,
+      latitude: input.farmLocation.latitude,
+      longitude: input.farmLocation.longitude,
+    } : (farmer.farms ?? []).find((farm) => farm.id === input.farmLocationId);
+    if (!selectedFarm || !selectedFarm.address.trim() || typeof selectedFarm.latitude !== 'number' || !Number.isFinite(selectedFarm.latitude)
       || Math.abs(selectedFarm.latitude) > 90 || typeof selectedFarm.longitude !== 'number'
       || !Number.isFinite(selectedFarm.longitude) || Math.abs(selectedFarm.longitude) > 180) {
-      throw new BadRequestException('Choose a saved farm with a map pin before sending a request.');
+      throw new BadRequestException('Select a farm location before sending a request.');
     }
     const start = new Date(`${input.startDate}T00:00:00.000Z`);
     const end = new Date(`${input.endDate}T00:00:00.000Z`);
@@ -167,6 +179,9 @@ export class RequestsService implements OnModuleInit {
     if (input.startDate < currentFarmDate()) throw new BadRequestException('Requests must start today or later.');
     if (serviceType === 'labour' && input.startDate === currentFarmDate() && !isSameDayAvailabilityOpen()) {
       throw new BadRequestException('Same-day requests must be sent before 7:00 a.m. India time.');
+    }
+    if (serviceType === 'labour' && labourRequestExpiresAt(input.startDate, createdAt) <= createdAt) {
+      throw new BadRequestException('Worker requests close at 6:00 a.m. India time on the first work day. Choose a later date.');
     }
     const startAt = serviceType === 'tractor' && input.startAt ? new Date(input.startAt) : null;
     if (serviceType === 'tractor') {
@@ -182,6 +197,9 @@ export class RequestsService implements OnModuleInit {
       }
       if (input.peopleNeeded !== 1) {
         throw new BadRequestException('A tractor offer can be accepted by one driver.');
+      }
+      if (tractorOfferExpiresAt(startAt, createdAt) <= createdAt) {
+        throw new BadRequestException('Scheduled tractor requests close at 6:00 AM India time on the work date. Choose another date or request a live driver.');
       }
     }
     const dates = requestDateKeys(input.startDate, input.endDate);
@@ -270,6 +288,7 @@ export class RequestsService implements OnModuleInit {
       const request = await manager.getRepository(RequestEntity).save(
         manager.getRepository(RequestEntity).create({
           ...input,
+          farmLocationId: input.farmLocation ? null : selectedFarm.id,
           area: selectedFarm.address.slice(0, 160),
           farmLocationSnapshot: { ...selectedFarm },
           imageUrl: normalizedImageUrl ?? null,
@@ -278,8 +297,8 @@ export class RequestsService implements OnModuleInit {
           startAt,
           durationHours: serviceType === 'tractor' ? input.durationHours ?? null : null,
           expiresAt: serviceType === 'tractor'
-            ? new Date(Date.now() + (startAt && startAt.getTime() > Date.now() + 15 * 60 * 1000 ? 6 * 60 * 60 * 1000 : 60 * 1000))
-            : new Date(Date.now() + 6 * 60 * 60 * 1000),
+            ? tractorOfferExpiresAt(startAt!, createdAt)
+            : labourRequestExpiresAt(input.startDate, createdAt),
         }),
       );
       if (input.workerIds.length) {
@@ -502,10 +521,19 @@ export class RequestsService implements OnModuleInit {
       recipient.respondedAt = respondedAt;
       await manager.getRepository(RequestRecipient).save(recipient);
       let nextWorkerId: string | null = null;
+      let closedWorkerIds: string[] = [];
 
       if (status === RequestResponseAction.ACCEPT) {
         const acceptingWorker = await manager.getRepository(User).findOne({ where: { id: workerId }, lock: { mode: 'pessimistic_write' } });
-        const scheduledForLater = Boolean(request.startAt && request.startAt.getTime() > Date.now() + 15 * 60 * 1000);
+        const liveTractorOffer = request.serviceType === 'tractor' && request.startAt
+          && isLiveTractorOffer(request.startAt, request.createdAt);
+        // A live job starts when accepted, even if the driver replies hours later.
+        if (liveTractorOffer && request.durationHours) {
+          request.startAt = respondedAt;
+          request.startDate = currentFarmDate(respondedAt);
+          request.endDate = currentFarmDate(new Date(respondedAt.getTime() + request.durationHours * 60 * 60 * 1000));
+        }
+        const scheduledForLater = Boolean(request.startAt && !liveTractorOffer && request.serviceType === 'tractor');
         const requestedDate = request.startAt ? currentFarmDate(request.startAt) : request.startDate;
         if (request.serviceType === 'tractor' && !request.tractorServiceMode) throw new BadRequestException('This older offer did not record the service. Ask the farmer to send a new request.');
         if (request.serviceType === 'tractor'
@@ -590,14 +618,16 @@ export class RequestsService implements OnModuleInit {
         if (acceptedCount + peopleCount >= request.peopleNeeded) {
           request.status = 'filled';
           await manager.getRepository(RequestEntity).save(request);
-          if (request.serviceType === 'tractor') {
-            await manager.getRepository(RequestRecipient).createQueryBuilder()
-              .update()
-              .set({ status: 'cancelled', respondedAt })
-              .where('"requestId" = :requestId', { requestId })
-              .andWhere('"status" = :status', { status: 'pending' })
-              .execute();
-          }
+          const outstanding = await manager.getRepository(RequestRecipient).find({
+            where: { requestId, status: In(['pending', 'queued']) },
+          });
+          closedWorkerIds = outstanding.filter((entry) => entry.status === 'pending').map((entry) => entry.workerId);
+          await manager.getRepository(RequestRecipient).createQueryBuilder()
+            .update()
+            .set({ status: 'cancelled', respondedAt })
+            .where('"requestId" = :requestId', { requestId })
+            .andWhere('"status" IN (:...statuses)', { statuses: ['pending', 'queued'] })
+            .execute();
         }
       } else if (request.serviceType === 'tractor') {
         nextWorkerId = await this.promoteNextTractorRecipient(manager, request, respondedAt);
@@ -608,6 +638,7 @@ export class RequestsService implements OnModuleInit {
         farmerId: request.farmerId,
         requestTitle: request.title,
         nextWorkerId,
+        closedWorkerIds,
       };
     });
     void this.notifications.sendToUsers([result.farmerId], {
@@ -627,6 +658,13 @@ export class RequestsService implements OnModuleInit {
         data: { type: 'request_created', recipientRole: 'worker', requestId },
         priority: 'high',
         channelId: 'tractor-offers',
+      });
+    }
+    if (result.closedWorkerIds.length && status === RequestResponseAction.ACCEPT) {
+      void this.notifications.sendToUsers(result.closedWorkerIds, {
+        title: 'Request filled',
+        body: `“${result.requestTitle}” has enough confirmed workers. No reply is needed.`,
+        data: { type: 'request_filled', recipientRole: 'worker', requestId },
       });
     }
     return result.response;
@@ -654,7 +692,7 @@ export class RequestsService implements OnModuleInit {
       }
 
       const driver = await manager.getRepository(User).findOne({ where: { id: nextRecipient.workerId }, lock: { mode: 'pessimistic_write' } });
-      const scheduledForLater = Boolean(request.startAt && request.startAt.getTime() > now.getTime() + 15 * 60 * 1000);
+      const scheduledForLater = Boolean(request.startAt && !isLiveTractorOffer(request.startAt, request.createdAt));
       const requestedDate = request.startAt ? currentFarmDate(request.startAt) : request.startDate;
       const canAccept = Boolean(
         driver?.tractorServiceMode
@@ -707,14 +745,14 @@ export class RequestsService implements OnModuleInit {
       nextRecipient.status = 'pending';
       nextRecipient.respondedAt = null;
       await recipientRepository.save(nextRecipient);
-      request.expiresAt = new Date(now.getTime() + (scheduledForLater ? 6 * 60 * 60 * 1000 : 60 * 1000));
+      // All drivers in the queue share the original deadline.
       await manager.getRepository(RequestEntity).save(request);
       return nextRecipient.workerId;
     }
   }
 
   async cancelRequest(requestId: string, farmerId: string, reason?: BookingCancellationReasonDto) {
-    return this.dataSource.transaction(async (manager) => {
+    const result = await this.dataSource.transaction(async (manager) => {
       const requestRepository = manager.getRepository(RequestEntity);
       const request = await requestRepository.findOne({
         where: { id: requestId },
@@ -723,22 +761,34 @@ export class RequestsService implements OnModuleInit {
       if (!request) throw new NotFoundException('Request not found.');
       if (request.farmerId !== farmerId) throw new ForbiddenException('Only the farmer who created this request can cancel it.');
       if (request.status !== 'open') throw new BadRequestException('Only an open request can be cancelled.');
-      const confirmedBookings = await manager.getRepository(Booking).count({
-        where: { requestId, status: 'confirmed' },
-      });
-      if (confirmedBookings) throw new BadRequestException('Cancel confirmed bookings individually before closing this request.');
+      // Closing a request stops outstanding invitations. Confirmed bookings remain intact.
       request.status = 'closed';
       request.closeReason = reason ? reason as BookingCancellationReason : null;
       request.closedAt = new Date();
       await requestRepository.save(request);
+      const outstanding = await manager.getRepository(RequestRecipient).find({
+        where: { requestId, status: In(['pending', 'queued']) },
+      });
       await manager.getRepository(RequestRecipient).createQueryBuilder()
         .update()
         .set({ status: 'cancelled', respondedAt: new Date() })
         .where('"requestId" = :requestId', { requestId })
         .andWhere('"status" IN (:...statuses)', { statuses: ['pending', 'queued'] })
         .execute();
-      return { requestId, status: request.status };
+      return {
+        response: { requestId, status: request.status },
+        title: request.title,
+        workerIds: outstanding.filter((entry) => entry.status === 'pending').map((entry) => entry.workerId),
+      };
     });
+    if (result.workerIds.length) {
+      void this.notifications.sendToUsers(result.workerIds, {
+        title: 'Request closed',
+        body: `The farmer closed “${result.title}”. No reply is needed.`,
+        data: { type: 'request_closed', recipientRole: 'worker', requestId },
+      });
+    }
+    return result.response;
   }
 
   async repeatRequest(requestId: string, farmerId: string, workerId: string): Promise<RequestEntity> {
@@ -794,12 +844,28 @@ export class RequestsService implements OnModuleInit {
     await this.completePastBookings();
 
     if (bucket === 'pending' && role === 'farmer') {
+      const labourRequests = await this.requests.find({
+        where: { farmerId: userId, serviceType: 'labour', status: 'open' },
+        order: { createdAt: 'DESC' },
+      });
+      const labourItems = labourRequests
+        .filter((request) => request.expiresAt > new Date())
+        .map((request) => ({
+          type: 'request' as const,
+          request: this.requestSummary(request),
+          responseStatus: 'pending' as const,
+          declineReason: null,
+          expiresAt: request.expiresAt,
+          worker: null,
+          farmer: this.userSummary(user),
+        }));
       const recipients = await this.recipients.find({
         where: { status: 'pending', request: { farmerId: userId, status: 'open' } },
         relations: { request: true, worker: true },
         order: { request: { createdAt: 'DESC' } },
       });
-      return recipients
+      const tractorItems = recipients
+        .filter((recipient) => recipient.request.serviceType === 'tractor')
         .filter((recipient) => recipient.request.expiresAt > new Date())
         .map((recipient) => ({
           type: 'request' as const,
@@ -810,6 +876,7 @@ export class RequestsService implements OnModuleInit {
           worker: this.userSummary(recipient.worker, 'Farm worker'),
           farmer: this.userSummary(user),
         }));
+      return this.withFarmerRequestProgress([...labourItems, ...tractorItems]);
     }
 
     const where = role === 'farmer' ? { farmerId: userId } : { workerId: userId };
@@ -841,7 +908,7 @@ export class RequestsService implements OnModuleInit {
       worker: this.userSummary(booking.worker, booking.request.serviceType === 'tractor' ? 'Tractor owner' : 'Farm worker'),
       farmer: this.userSummary(booking.farmer),
     }));
-    if (bucket !== 'past') return bookingItems;
+    if (bucket !== 'past') return role === 'farmer' ? this.withFarmerRequestProgress(bookingItems) : bookingItems;
 
     const recipientWhere = role === 'farmer'
       ? { request: { farmerId: userId }, status: In(['declined', 'expired', 'cancelled'] as RequestRecipientStatus[]) }
@@ -876,7 +943,39 @@ export class RequestsService implements OnModuleInit {
             ? this.userSummary(pastFarmerById.get(recipient.request.farmerId)!)
             : null,
       }));
-    return [...bookingItems, ...recipientItems];
+    const items = [...bookingItems, ...recipientItems];
+    return role === 'farmer' ? this.withFarmerRequestProgress(items) : items;
+  }
+
+  private async withFarmerRequestProgress<T extends { request: { id: string } }>(items: T[]) {
+    const ids = [...new Set(items.map((item) => item.request.id))];
+    if (!ids.length) return items;
+    const [confirmed, pending] = await Promise.all([
+      this.bookings.createQueryBuilder('booking')
+        .select('booking.requestId', 'requestId')
+        .addSelect('SUM(booking.peopleCount)', 'count')
+        .where('booking.requestId IN (:...ids)', { ids })
+        .andWhere('booking.status IN (:...statuses)', { statuses: ['confirmed', 'completed'] })
+        .groupBy('booking.requestId')
+        .getRawMany<{ requestId: string; count: string }>(),
+      this.recipients.createQueryBuilder('recipient')
+        .select('recipient.requestId', 'requestId')
+        .addSelect('COUNT(*)', 'count')
+        .where('recipient.requestId IN (:...ids)', { ids })
+        .andWhere('recipient.status = :status', { status: 'pending' })
+        .groupBy('recipient.requestId')
+        .getRawMany<{ requestId: string; count: string }>(),
+    ]);
+    const confirmedByRequest = new Map(confirmed.map((row) => [row.requestId, Number(row.count)]));
+    const pendingByRequest = new Map(pending.map((row) => [row.requestId, Number(row.count)]));
+    return items.map((item) => ({
+      ...item,
+      request: {
+        ...item.request,
+        confirmedPeople: confirmedByRequest.get(item.request.id) ?? 0,
+        pendingInvitations: pendingByRequest.get(item.request.id) ?? 0,
+      },
+    }));
   }
 
   async getBookingDetails(requestId: string, workerId: string, userId: string) {
@@ -1139,7 +1238,7 @@ export class RequestsService implements OnModuleInit {
     return result.response;
   }
 
-  /** Expires unanswered requests and advances the next queued tractor offer when one is waiting. */
+  /** Expire unanswered offers at their deadline. Declines advance the queue before then. */
   private async expirePendingRequests(): Promise<void> {
     const now = new Date();
     await this.dataSource.transaction(async (manager) => {
@@ -1169,7 +1268,7 @@ export class RequestsService implements OnModuleInit {
       .getRawMany<{ id: string }>();
 
     for (const { id } of expiredTractorOffers) {
-      const nextWorkerId = await this.dataSource.transaction(async (manager) => {
+      await this.dataSource.transaction(async (manager) => {
         const request = await manager.getRepository(RequestEntity).findOne({
           where: { id },
           lock: { mode: 'pessimistic_write' },
@@ -1180,22 +1279,11 @@ export class RequestsService implements OnModuleInit {
           .update()
           .set({ status: 'expired', respondedAt: now })
           .where('"requestId" = :requestId', { requestId: id })
-          .andWhere('"status" = :status', { status: 'pending' })
+          .andWhere('"status" IN (:...statuses)', { statuses: ['pending', 'queued'] })
           .execute();
-        return this.promoteNextTractorRecipient(manager, request, now);
+        request.status = 'expired';
+        await manager.getRepository(RequestEntity).save(request);
       });
-
-      if (nextWorkerId) {
-        const request = await this.requests.findOne({ where: { id } });
-        if (request) {
-          void this.notifications.sendToUsers([nextWorkerId], {
-            title: 'New tractor offer',
-            body: `A nearby driver did not respond to "${request.title}". You have a limited time to respond.`,
-            data: { type: 'request_created', recipientRole: 'worker', requestId: id },
-            channelId: 'tractor-offers',
-          });
-        }
-      }
     }
   }
 

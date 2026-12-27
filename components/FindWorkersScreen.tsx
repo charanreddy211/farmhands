@@ -8,7 +8,6 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import PlaceAutocompleteField from './PlaceAutocompleteField';
 import { FarmLocation, updateProfile } from '../api/profile';
 import WorkRequestForm from './WorkRequestForm';
-import MyFarmsScreen from './MyFarmsScreen';
 import { autocompletePlaces, fetchPlaceDetails, PlaceDetails } from '../api/places';
 import { fetchWorkers, saveWorkerSearchAlert, FarmerAlert, WorkerProfile, WorkerSearchParams, WorkerSearchResponse } from '../api/workers';
 import { tractorBookingConfig } from '../api/tractor-booking-config';
@@ -30,11 +29,12 @@ type Props = {
   onOpenAlerts: () => void;
   onOpenTractorFlow: (selection: {
     initialWorkerId?: string;
+    initialWorkerName?: string;
     scheduledDate: string;
     tractorMode: 'with_tractor' | 'driver_only';
     durationHours: number;
     farmId: string | null;
-    location: { address: string; latitude: number; longitude: number } | null;
+    location: { address: string; latitude: number; longitude: number; areaName?: string } | null;
   }) => void;
   latestAlert?: FarmerAlert | null;
   initialSearchDates?: { from: string; to: string } | null;
@@ -46,6 +46,8 @@ const DISTANCE_RANGES = [3, 5, 7, 10, 15, 20] as const;
 const QUICK_DISTANCE_RANGES = [3, 5] as const;
 const DEFAULT_DISTANCE = 10;
 const DISTANCE_PREFERENCE_KEY = 'farmhands.worker-distance';
+const SERVICE_TAB_PREFERENCE_KEY = 'farmhands.find-service-tab.v1';
+type SearchServiceType = 'labour' | 'tractor';
 const REQUESTED_WORKER_PERIODS_KEY = 'farmhands.requested-worker-periods.v1';
 
 type LocatedFarm = FarmLocation & { latitude: number; longitude: number };
@@ -60,10 +62,6 @@ function isRequestedWorkerPeriod(value: unknown): value is RequestedWorkerPeriod
     && /^\d{4}-\d{2}-\d{2}$/.test(value.from)
     && /^\d{4}-\d{2}-\d{2}$/.test(value.to)
     && value.from <= value.to;
-}
-
-function hasFarmCoordinates(farm: FarmLocation): farm is LocatedFarm {
-  return typeof farm.latitude === 'number' && typeof farm.longitude === 'number';
 }
 
 function Icon({ name, size = 20, color = colors.text }: { name: keyof typeof Ionicons.glyphMap; size?: number; color?: string }) {
@@ -154,7 +152,6 @@ function makeSearchParams(input: {
 
 export default function FindWorkersScreen({
   farmerId,
-  farms,
   homeLocation,
   onFarmsChange,
   alertCount,
@@ -168,7 +165,10 @@ export default function FindWorkersScreen({
   initialWorkerToRequest,
   onInitialWorkerRequestConsumed,
 }: Props) {
-  const [serviceType, setServiceType] = useState<'labour' | 'tractor'>('labour');
+  const [serviceType, setServiceType] = useState<SearchServiceType>('labour');
+  const [serviceTabLoadedFor, setServiceTabLoadedFor] = useState<string | null>(null);
+  const [serviceTabWarning, setServiceTabWarning] = useState('');
+  const serviceTabWrites = useRef<Promise<void>>(Promise.resolve());
   const [clockTick, setClockTick] = useState(() => Date.now());
   useEffect(() => {
     const interval = setInterval(() => setClockTick(Date.now()), 60_000);
@@ -183,13 +183,10 @@ export default function FindWorkersScreen({
   tomorrowDate.setDate(tomorrowDate.getDate() + 1);
   const tomorrow = dateKey(tomorrowDate);
   const defaultDate = initialSearchDates?.from ?? (sameDaySearchAvailable ? today : tomorrow);
-  const firstLocatedFarm = farms.find(hasFarmCoordinates);
   const homeLocationCoordinates = typeof homeLocation.latitude === 'number' && typeof homeLocation.longitude === 'number'
     ? { latitude: homeLocation.latitude, longitude: homeLocation.longitude }
     : null;
-  const initialLocation = firstLocatedFarm
-    ? { latitude: firstLocatedFarm.latitude, longitude: firstLocatedFarm.longitude }
-    : homeLocationCoordinates;
+  const initialLocation = homeLocationCoordinates;
   const [from, setFrom] = useState(defaultDate);
   const [to, setTo] = useState(initialSearchDates?.to ?? defaultDate);
   const isCustomDateRange = !(from === today && to === today) && !(from === tomorrow && to === tomorrow);
@@ -208,12 +205,11 @@ export default function FindWorkersScreen({
   const [workedWithMe, setWorkedWithMe] = useState(false);
   const [query, setQuery] = useState('');
   const [location, setLocation] = useState<{ latitude: number; longitude: number } | null>(() => initialLocation);
-  const [originLabel, setOriginLabel] = useState(firstLocatedFarm?.name || homeLocation.address || '');
-  const [originFarmId, setOriginFarmId] = useState<string | null>(() => firstLocatedFarm?.id ?? null);
+  const [originLabel, setOriginLabel] = useState(homeLocation.address || '');
+  const [originAreaName, setOriginAreaName] = useState<string | undefined>(undefined);
+  const [originFarmId, setOriginFarmId] = useState<string | null>(null);
   const [originQuery, setOriginQuery] = useState('');
-  const [editingFarmId, setEditingFarmId] = useState<string | null>(null);
   const [originPickerOpen, setOriginPickerOpen] = useState(false);
-  const [managingFarms, setManagingFarms] = useState(false);
   const [originError, setOriginError] = useState('');
   const [locationResolving, setLocationResolving] = useState(() => !initialLocation && !!homeLocation.address.trim());
   const [locationError, setLocationError] = useState('');
@@ -238,6 +234,26 @@ export default function FindWorkersScreen({
   const [savingAlert, setSavingAlert] = useState(false);
   const [alertSaved, setAlertSaved] = useState(false);
   const [alertError, setAlertError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    setServiceTabLoadedFor(null);
+    AsyncStorage.getItem(`${SERVICE_TAB_PREFERENCE_KEY}.${farmerId}`)
+      .then((saved) => {
+        if (!active) return;
+        const restored = saved === 'tractor' ? 'tractor' : 'labour';
+        setServiceType(restored);
+        if (restored === 'tractor' && !initialSearchDates) {
+          setFrom(today);
+          setTo(today);
+        }
+      })
+      .catch(() => { if (active) setServiceType('labour'); })
+      .finally(() => { if (active) setServiceTabLoadedFor(farmerId); });
+    return () => { active = false; };
+    // Restore once per account. Date changes must not reset the selected tab.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [farmerId]);
 
   useEffect(() => {
     let active = true;
@@ -306,6 +322,7 @@ export default function FindWorkersScreen({
           if (active) {
             setLocation({ latitude: cached.latitude, longitude: cached.longitude });
             setOriginLabel(homeLocation.address);
+            setOriginAreaName(undefined);
             setOriginQuery(homeLocation.address);
           }
           return;
@@ -332,6 +349,7 @@ export default function FindWorkersScreen({
       if (active) {
         setLocation(coordinates);
         setOriginLabel(homeLocation.address);
+        setOriginAreaName(place.area);
         setOriginQuery(homeLocation.address);
       }
       const warnings: string[] = [];
@@ -403,7 +421,7 @@ export default function FindWorkersScreen({
     let active = true;
     let slowTimer: ReturnType<typeof setTimeout> | null = null;
     const controller = new AbortController();
-    if (!distanceReady || !location || !requestedWorkersLoaded) {
+    if (serviceTabLoadedFor !== farmerId || !distanceReady || !location || !requestedWorkersLoaded) {
       setLoading(false);
       setSlowNetwork(false);
       setResult(null);
@@ -469,7 +487,7 @@ export default function FindWorkersScreen({
       if (slowTimer) clearTimeout(slowTimer);
       controller.abort();
     };
-  }, [searchParams, retryAttempt, distanceReady, location, requestedWorkersLoaded]);
+  }, [searchParams, retryAttempt, distanceReady, location, requestedWorkersLoaded, serviceTabLoadedFor, farmerId]);
 
   async function loadMoreWorkers() {
     if (!result?.hasMore || loadingMore || loading || offlineResults) return;
@@ -561,7 +579,14 @@ export default function FindWorkersScreen({
     });
   }
 
-  function chooseServiceType(nextServiceType: 'labour' | 'tractor') {
+  function chooseServiceType(nextServiceType: SearchServiceType) {
+    const storageKey = `${SERVICE_TAB_PREFERENCE_KEY}.${farmerId}`;
+    serviceTabWrites.current = serviceTabWrites.current
+      .catch(() => undefined)
+      .then(() => AsyncStorage.setItem(storageKey, nextServiceType));
+    void serviceTabWrites.current.then(() => setServiceTabWarning('')).catch(() => {
+      setServiceTabWarning('Could not save your selected tab on this device. Tap the tab again to retry.');
+    });
     if (nextServiceType === serviceType) return;
     setServiceType(nextServiceType);
     setSelectedWorkersById({});
@@ -606,58 +631,20 @@ export default function FindWorkersScreen({
     if (!location) {
       setOriginPickerOpen(true);
       setOriginQuery(homeLocation.address);
-      setEditingFarmId(null);
       setOriginError('');
     }
-  }
-
-  function chooseFarm(farm: FarmLocation) {
-    setOriginError('');
-    if (hasFarmCoordinates(farm)) {
-      if (originFarmId !== farm.id) setSelectedWorkersById({});
-      setLocation({ latitude: farm.latitude, longitude: farm.longitude });
-      setOriginLabel(farm.name);
-      setOriginQuery(farm.name);
-      setOriginFarmId(farm.id);
-      setLocationError('');
-      setEditingFarmId(null);
-      setOriginPickerOpen(false);
-      return;
-    }
-    setOriginPickerOpen(false);
-    setManagingFarms(true);
   }
 
   async function chooseSearchedLocation(place: PlaceDetails) {
     setSelectedWorkersById({});
     const coordinates = { latitude: place.latitude, longitude: place.longitude };
     const selectedLabel = place.address;
-    const selectedFarmId = editingFarmId;
-    if (selectedFarmId) {
-      const selectedFarm = farms.find((farm) => farm.id === selectedFarmId);
-      if (!selectedFarm) {
-        setOriginError('The selected farm is no longer available. Choose it again.');
-        setEditingFarmId(null);
-        return;
-      }
-      setOriginError('');
-      try {
-        const updatedFarms = farms.map((farm) => farm.id === editingFarmId
-          ? { ...farm, address: place.address, mapLink: place.mapLink, ...coordinates }
-          : farm);
-        const savedProfile = await updateProfile(farmerId, { farms: updatedFarms });
-        onFarmsChange(savedProfile.farms);
-      } catch (saveError) {
-        setOriginError(saveError instanceof Error ? saveError.message : 'Could not save this farm location.');
-        throw saveError;
-      }
-    }
     setLocation(coordinates);
     setOriginLabel(selectedLabel);
+    setOriginAreaName(place.area);
     setOriginQuery(selectedLabel);
-    setOriginFarmId(selectedFarmId);
+    setOriginFarmId(null);
     setLocationError('');
-    setEditingFarmId(null);
     setOriginPickerOpen(false);
     setOriginError('');
   }
@@ -748,8 +735,8 @@ export default function FindWorkersScreen({
   }
 
   const monthTitle = calendarMonth.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
-  if (managingFarms) return <MyFarmsScreen farmerId={farmerId} farms={farms} onFarmsChange={onFarmsChange}
-    onBack={() => setManagingFarms(false)} onSelect={(farm) => { chooseFarm(farm); setManagingFarms(false); }} />;
+
+  if (serviceTabLoadedFor !== farmerId) return <FullScreenLoader title="Loading your search…" />;
 
   if (!location && locationResolving) {
     return <FullScreenLoader
@@ -865,13 +852,19 @@ export default function FindWorkersScreen({
           {!selectedWorker.skills.length && <Text style={styles.mutedText}>No skills added yet.</Text>}
         </View>}
         {serviceType !== 'tractor' && <View style={styles.infoCard}>
-          <ProfileRow label="Daily rate" value={selectedWorker.dailyRate === null ? 'Not set' : `₹${selectedWorker.dailyRate}`} />
           {(selectedWorker.groupSize ?? 1) > 1 && <>
-            <View style={styles.divider} />
             <ProfileRow label={selectedWorker.groupName || 'Work group'} value={`${selectedWorker.groupSize} people free`} />
+            <View style={styles.divider} />
           </>}
-          <View style={styles.divider} />
           <ProfileRow label="Your reviews" value={selectedWorker.myReviewCount ? `${selectedWorker.myReviewCount} submitted` : 'None yet'} />
+        </View>}
+        {serviceType !== 'tractor' && Object.keys(selectedWorker.labourWorkPreferencesByDate ?? {}).length > 0 && <View style={styles.infoCard}>
+          <Text style={styles.sectionTitle}>Availability preferences</Text>
+          {Object.entries(selectedWorker.labourWorkPreferencesByDate ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([date, preference], index) => <View key={date}>
+            {index > 0 && <View style={styles.divider} />}
+            <ProfileRow label={dateFromKey(date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })} value={preference.workTypes.join(', ')} />
+            <Text style={styles.mutedText}>{preference.expectedPay === null ? 'Farmer can offer pay' : `Expected ₹${preference.expectedPay.toLocaleString('en-IN')} / person / day`}</Text>
+          </View>)}
         </View>}
         <Text style={styles.sectionTitle}>Availability</Text>
         <View style={styles.weekStrip}>
@@ -923,11 +916,16 @@ export default function FindWorkersScreen({
   if (workRequestOpen) {
     return <WorkRequestForm
       farmerId={farmerId}
-      farms={farms}
-      initialFarmId={originFarmId}
-      onFarmsChange={onFarmsChange}
-      onChangeSearchFarm={(farm) => { chooseFarm(farm); setWorkRequestOpen(false); }}
-      homeLocation={homeLocation}
+      initialSearchLocation={location ? { address: originLabel, ...location, areaName: originAreaName } : null}
+      onChangeSearchLocation={(next) => {
+        setLocation({ latitude: next.latitude, longitude: next.longitude });
+        setOriginLabel(next.address);
+        setOriginAreaName(next.areaName);
+        setOriginQuery(next.address);
+        setOriginFarmId(null);
+        setSelectedWorkersById({});
+        setWorkRequestOpen(false);
+      }}
       selectedWorkers={Object.values(selectedWorkersById)}
       initialDates={{ from, to }}
       onBackToSearch={() => setWorkRequestOpen(false)}
@@ -963,6 +961,7 @@ export default function FindWorkersScreen({
             <Icon name="options-outline" size={20} />
           </Pressable>
         </View>
+        {!!serviceTabWarning && <Text style={styles.errorText} accessibilityRole="alert">{serviceTabWarning}</Text>}
       </View>
 
       <View style={styles.filterGroup}>
@@ -1032,7 +1031,6 @@ export default function FindWorkersScreen({
             <Text style={styles.distancePanelTitle}>Search radius</Text>
             <Pressable style={styles.originButton} onPress={() => {
               setOriginQuery(originLabel);
-              setEditingFarmId(null);
               setOriginPickerOpen(true);
               setOriginError('');
             }} accessibilityRole="button">
@@ -1070,19 +1068,26 @@ export default function FindWorkersScreen({
         </View>
       </View>
 
-      {serviceType === 'tractor' && <Pressable
-        style={styles.tractorFilterSummary}
-        onPress={() => setFiltersOpen(true)}
-        accessibilityRole="button"
-        accessibilityLabel="Open tractor filters"
-      >
-        <View style={styles.tractorFilterSummaryIcon}><Icon name="construct-outline" size={17} color={colors.primary} /></View>
-        <View style={styles.tractorFilterSummaryCopy}>
-          <Text style={styles.tractorFilterSummaryTitle}>{tractorMode === 'driver_only' ? 'Driver only' : 'Tractor + driver'}</Text>
-          <Text style={styles.tractorFilterSummaryText}>{tractorDurationHours} {tractorDurationHours === 1 ? 'hour' : 'hours'} · {from === today && to === today ? 'Live now' : 'Future date'} · Tap the filter icon to change</Text>
-        </View>
-        <Icon name="chevron-forward" size={18} color={colors.muted} />
-      </Pressable>}
+      {serviceType === 'tractor' && (tractorMode !== 'with_tractor' || tractorDurationHours !== tractorBookingConfig.durationHours[0]) && <View style={styles.activeTractorFilters}>
+        {tractorMode !== 'with_tractor' && <Pressable
+          style={styles.activeTractorFilter}
+          onPress={() => { setTractorMode('with_tractor'); setSelectedWorkersById({}); setResult(null); setAlertSaved(false); }}
+          accessibilityRole="button"
+          accessibilityLabel="Remove service filter and return to tractor plus driver"
+        >
+          <Text style={styles.activeTractorFilterText}>{tractorMode === 'driver_only' ? 'Driver only' : 'All services'}</Text>
+          <Icon name="close-circle" size={16} color={colors.primary} />
+        </Pressable>}
+        {tractorDurationHours !== tractorBookingConfig.durationHours[0] && <Pressable
+          style={styles.activeTractorFilter}
+          onPress={() => { setTractorDurationHours(tractorBookingConfig.durationHours[0]); setSelectedWorkersById({}); setResult(null); setAlertSaved(false); }}
+          accessibilityRole="button"
+          accessibilityLabel="Remove duration filter and return to default duration"
+        >
+          <Text style={styles.activeTractorFilterText}>{tractorDurationHours} {tractorDurationHours === 1 ? 'hour' : 'hours'}</Text>
+          <Icon name="close-circle" size={16} color={colors.primary} />
+        </Pressable>}
+      </View>}
 
       {!loading && !error && result && <Text style={styles.availabilitySummary}>
         <Text style={styles.summaryEmphasis}>{serviceType === 'tractor' ? availableWorkers.length : availablePeopleCount} {serviceType === 'tractor'
@@ -1227,10 +1232,10 @@ export default function FindWorkersScreen({
                   ? (worker.tractorRate && worker.tractorRateType
                     ? `₹${worker.tractorRate.toLocaleString('en-IN')} / ${worker.tractorRateType}`
                     : 'Rate not listed')
-                  : (worker.dailyRate === null ? 'Daily rate not set' : `₹${worker.dailyRate}/day`)}
+                  : worker.area || ''}
                 {serviceType === 'tractor'
                   ? ` · ${worker.tractorServiceMode === 'driver_only' ? 'Driver only' : 'Tractor + driver'}`
-                  : (worker.area ? ` · ${worker.area}` : '')}
+                  : ''}
               </Text>
               {serviceType === 'tractor' && <Text style={styles.workerMeta} numberOfLines={1}>
                 {worker.tractorServiceMode === 'tractor_driver'
@@ -1278,11 +1283,12 @@ export default function FindWorkersScreen({
         onPress={() => {
           if (serviceType === 'tractor') onOpenTractorFlow({
             initialWorkerId: selectedWorkerIds[0],
+            initialWorkerName: selectedWorkersById[selectedWorkerIds[0]]?.name,
             scheduledDate: from,
             tractorMode: tractorMode === 'driver_only' ? 'driver_only' : 'with_tractor',
             durationHours: tractorDurationHours,
             farmId: originFarmId,
-            location: location ? { address: originLabel, ...location } : null,
+          location: location ? { address: originLabel, ...location, areaName: originAreaName } : null,
           });
           else setWorkRequestOpen(true);
         }}
@@ -1411,30 +1417,13 @@ export default function FindWorkersScreen({
           </View>
           <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
             <PlaceAutocompleteField
-              label={editingFarmId ? 'Set farm location' : 'Search location'}
+              label="Search location"
               value={originQuery}
               onChangeText={(value) => { setOriginQuery(value); setOriginError(''); }}
               onSelect={chooseSearchedLocation}
-              hint={editingFarmId ? 'Choose this farm’s location to save it.' : 'Search and select a location.'}
+              hint="Search and select a location."
             />
-            {!!farms.length && <>
-              <Text style={styles.filterSectionTitle}>Your farms</Text>
-              {farms.map((farm) => (
-                <Pressable key={farm.id} style={styles.originFarmOption} onPress={() => chooseFarm(farm)} accessibilityRole="button">
-                  <View style={styles.originFarmCopy}>
-                    <Text style={styles.originFarmName}>{farm.name}</Text>
-                    <Text style={styles.originHelp}>{farm.address}</Text>
-                    <Text style={styles.originFarmStatus}>{hasFarmCoordinates(farm) ? 'Saved location' : 'Search to set location'}</Text>
-                  </View>
-                  <Icon name={hasFarmCoordinates(farm) ? 'checkmark-circle' : 'chevron-forward'} size={20} color={colors.primary} />
-                </Pressable>
-              ))}
-            </>}
-            <Pressable style={styles.originFarmOption} onPress={() => { setOriginPickerOpen(false); setManagingFarms(true); }} accessibilityRole="button">
-              <Icon name="add-circle-outline" size={20} color={colors.primary} />
-              <Text style={styles.originFarmName}>Add or manage farms</Text>
-            </Pressable>
-            <Text style={styles.originHelp}>Select a saved farm or search for a location.</Text>
+            <Text style={styles.originHelp}>Search for the location where work will happen.</Text>
             {!!originError && <Text style={styles.errorText} accessibilityRole="alert">{originError}</Text>}
           </ScrollView>
         </View>
@@ -1560,11 +1549,9 @@ const styles = StyleSheet.create({
   distanceChipTitle: { color: colors.text, fontSize: 14, fontWeight: '800' },
   distanceChipCount: { color: colors.muted, fontSize: 10, marginTop: 3 },
   distanceChipTextSelected: { color: '#FFFFFF' },
-  tractorFilterSummary: { minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, marginBottom: 13, borderRadius: 17, borderWidth: 1, borderColor: colors.primarySoft, backgroundColor: colors.primarySoft },
-  tractorFilterSummaryIcon: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: 16, backgroundColor: colors.surface },
-  tractorFilterSummaryCopy: { flex: 1, minWidth: 0 },
-  tractorFilterSummaryTitle: { color: colors.text, fontSize: 13, fontWeight: '800' },
-  tractorFilterSummaryText: { color: colors.muted, fontSize: 11, marginTop: 2 },
+  activeTractorFilters: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 },
+  activeTractorFilter: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, borderRadius: 20, backgroundColor: colors.primarySoft },
+  activeTractorFilterText: { color: colors.primary, fontSize: 13, fontWeight: '700' },
   iconFilterButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22, borderWidth: 1, borderColor: colors.primarySoft, backgroundColor: colors.primarySoft },
   pill: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 14, borderRadius: 25, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   pillActive: { backgroundColor: colors.primary, borderColor: colors.primary },

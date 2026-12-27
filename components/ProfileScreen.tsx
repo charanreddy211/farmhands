@@ -1,12 +1,11 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Image, Linking, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Image, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Text from './AppText';
 import AppTextInput from './AppTextInput';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import PlaceAutocompleteField from './PlaceAutocompleteField';
-import AppDialog from './AppDialog';
 import { fetchProfile, ProfileDetails, updateProfile, uploadProfileImage, UserProfile } from '../api/profile';
 import { BookingListItem, fetchBookings } from '../api/requests';
 import { fetchSavedWorkers } from '../api/workers';
@@ -14,7 +13,6 @@ import { appHeaderButton, colors, radii, shadows, spacing } from '../theme';
 import LogoutConfirmModal from './LogoutConfirmModal';
 import { FieldError, MotionPressable } from './ui';
 import PhotoSourceDialog from './PhotoSourceDialog';
-import MyFarmsScreen from './MyFarmsScreen';
 
 const Pressable = MotionPressable;
 
@@ -50,7 +48,6 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [editingProfile, setEditingProfile] = useState(false);
-  const [managingFarms, setManagingFarms] = useState(false);
   const [selectedImage, setSelectedImage] = useState<ImagePicker.ImagePickerAsset | null>(null);
   const [photoSourceOpen, setPhotoSourceOpen] = useState(false);
   const [error, setError] = useState('');
@@ -58,7 +55,6 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
   const [signOutError, setSignOutError] = useState('');
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<{ firstName?: string; lastName?: string; roles?: string; homeAddress?: string }>({});
-  const [mapDialog, setMapDialog] = useState<{ title: string; message: string } | null>(null);
   const [activity, setActivity] = useState<FarmerActivity | null>(null);
   const [activityLoading, setActivityLoading] = useState(true);
   const [activityError, setActivityError] = useState('');
@@ -123,7 +119,6 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
       onboardingComplete: profile.onboardingComplete,
       labourSkills: [...profile.labourSkills],
       labourArea: profile.labourArea,
-      labourDailyRate: profile.labourDailyRate,
       labourTravelRadius: profile.labourTravelRadius,
       labourLatitude: null,
       labourLongitude: null,
@@ -221,18 +216,6 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
     }
   }
 
-  async function openMap(mapLink: string | null) {
-    if (!mapLink) {
-      setMapDialog({ title: 'Map link needed', message: 'Search for and select your farm location to add a map link.' });
-      return;
-    }
-    try {
-      await Linking.openURL(mapLink);
-    } catch {
-      setMapDialog({ title: 'Could not open map', message: 'Check that the saved map link is valid and try again.' });
-    }
-  }
-
   async function signOut() {
     setSigningOut(true);
     setSignOutError('');
@@ -246,13 +229,6 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
   }
 
   const name = profile ? `${profile.firstName} ${profile.lastName}`.trim() : '';
-  const firstFarm = profile?.farms[0];
-  const farmAddress = firstFarm?.address || 'Add your farm location';
-  const farmMapLink = firstFarm?.mapLink
-    || (typeof firstFarm?.latitude === 'number' && typeof firstFarm.longitude === 'number'
-      ? `https://www.google.com/maps/search/?api=1&query=${firstFarm.latitude},${firstFarm.longitude}`
-      : null)
-    || null;
   const maxMonthlyBookings = Math.max(0, ...(activity?.recentBookings.map((item) => item.count) ?? []));
   const avatarImageUrl = editingProfile && draft
     ? selectedImage?.uri ?? draft.profileImageUrl
@@ -268,13 +244,6 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
     {editingProfile && <View style={styles.photoPickerBadge}><Icon name="camera" size={13} color="#FFFFFF" /></View>}
   </View>;
 
-  if (managingFarms && profile) return <MyFarmsScreen farmerId={userId} farms={profile.farms}
-    onBack={() => setManagingFarms(false)}
-    onFarmsChange={(farms) => {
-      const next = { ...profile, farms };
-      setProfile(next);
-      onProfileChange(next);
-    }} />;
   return <ScrollView style={styles.page} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
     <View style={styles.headingRow}>
       <View style={styles.headerSlot}>
@@ -338,7 +307,6 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
           <View style={styles.memberDot} />
           <Text style={styles.memberSince}>Member since {formatMemberSince(profile.createdAt)}</Text>
         </View>
-        <FarmBanner name={firstFarm?.name || 'Farm location'} address={farmAddress} />
       </View>
 
       {editingProfile && draft ? <View style={styles.card}>
@@ -406,23 +374,6 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
           <AccountRow icon="phone-portrait-outline" label="Mobile" value={phone || profile.phone} trailing={<View style={styles.verifiedBadge}><Icon name="checkmark-circle-outline" size={13} /><Text style={styles.verifiedBadgeText}>VERIFIED</Text></View>} />
           <AccountRow icon="mail-outline" label="Email" value={profile.email || 'Add your email address'} trailing={profile.email ? <Icon name="checkmark-circle" size={17} /> : null} />
           <AccountRow icon="home-outline" label="Home location" value={profile.homeAddress || 'Add your home location'} multiline />
-          <Pressable
-            style={({ pressed }) => [styles.accountRow, pressed && styles.pressed]}
-            onPress={() => setManagingFarms(true)}
-            accessibilityRole="button"
-            accessibilityLabel="Manage my farms"
-          >
-            <View style={styles.accountIcon}><Icon name="location-outline" size={19} /></View>
-            <View style={styles.accountCopy}>
-              <Text style={styles.accountLabel}>My farms</Text>
-              <View style={styles.locationValueRow}>
-                <Text style={[styles.accountValue, styles.locationAddress]} numberOfLines={1}>{farmAddress}</Text>
-                <View style={styles.memberDot} />
-                <Text style={[styles.pinStatus, farmMapLink ? styles.pinSet : styles.pinNeeded]}>{farmMapLink ? 'pin set' : 'add pin'}</Text>
-              </View>
-            </View>
-            <View style={styles.rowChevron}><Icon name="chevron-forward" size={16} color={colors.muted} /></View>
-          </Pressable>
           <View
             style={styles.accountRow}
             accessibilityRole="text"
@@ -516,12 +467,6 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
       loading={signingOut}
       onCancel={() => setConfirmSignOut(false)}
       onConfirm={() => { setConfirmSignOut(false); void signOut(); }}
-    />
-    <AppDialog
-      visible={Boolean(mapDialog)}
-      title={mapDialog?.title ?? ''}
-      message={mapDialog?.message ?? ''}
-      onConfirm={() => setMapDialog(null)}
     />
     <PhotoSourceDialog
       visible={photoSourceOpen}
@@ -640,25 +585,6 @@ function AccountRow({ icon, label, value, trailing, multiline = false }: {
   </View>;
 }
 
-function FarmBanner({ name, address }: { name: string; address: string }) {
-  return <View style={styles.farmBanner} accessibilityLabel={`${name}, ${address}`}>
-    <LinearGradient colors={['#9CCB94', '#659A5C', '#315E3B']} start={{ x: 0.1, y: 0 }} end={{ x: 0.9, y: 1 }} style={StyleSheet.absoluteFillObject} />
-    <View style={styles.farmSun} />
-    <View style={styles.farmHillBack} />
-    <View style={styles.farmHillFront} />
-    <View style={styles.farmRowOne} />
-    <View style={styles.farmRowTwo} />
-    <LinearGradient colors={['transparent', 'rgba(15, 23, 42, 0.78)']} locations={[0, 1]} style={styles.farmShade} />
-    <View style={styles.farmBannerLabel}>
-      <Icon name="leaf" size={15} color="#A7F3D0" />
-      <View style={styles.farmBannerCopy}>
-        <Text style={styles.farmBannerName} numberOfLines={1}>{name}</Text>
-        <Text style={styles.farmBannerAddress} numberOfLines={1}>{address}</Text>
-      </View>
-    </View>
-  </View>;
-}
-
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: 'transparent' },
   content: { width: '100%', maxWidth: 480, alignSelf: 'center', paddingHorizontal: spacing.lg, paddingTop: spacing.lg, paddingBottom: spacing.xxxl },
@@ -690,17 +616,6 @@ const styles = StyleSheet.create({
   roleText: { color: colors.primary, fontSize: 10, fontWeight: '700', letterSpacing: 0.3 },
   memberDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: '#CBD5E1' },
   memberSince: { color: colors.muted, fontSize: 11 },
-  farmBanner: { width: '100%', height: 108, position: 'relative', overflow: 'hidden', borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border },
-  farmSun: { position: 'absolute', top: 12, right: 42, width: 23, height: 23, borderRadius: 12, backgroundColor: '#FDE68A', opacity: 0.95 },
-  farmHillBack: { position: 'absolute', top: 35, left: -18, width: '115%', height: 54, borderRadius: 50, backgroundColor: '#79A866', transform: [{ rotate: '-3deg' }] },
-  farmHillFront: { position: 'absolute', bottom: -17, left: -16, width: '118%', height: 64, borderRadius: 60, backgroundColor: '#3D7544', transform: [{ rotate: '3deg' }] },
-  farmRowOne: { position: 'absolute', left: '16%', bottom: 4, width: '92%', height: 38, borderTopWidth: 2, borderColor: 'rgba(192, 220, 142, 0.8)', transform: [{ rotate: '-12deg' }] },
-  farmRowTwo: { position: 'absolute', left: '26%', bottom: -9, width: '90%', height: 39, borderTopWidth: 2, borderColor: 'rgba(192, 220, 142, 0.65)', transform: [{ rotate: '-12deg' }] },
-  farmShade: { ...StyleSheet.absoluteFillObject },
-  farmBannerLabel: { position: 'absolute', left: 12, right: 12, bottom: 10, flexDirection: 'row', alignItems: 'center', gap: 7 },
-  farmBannerCopy: { flex: 1 },
-  farmBannerName: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
-  farmBannerAddress: { color: '#E2E8F0', fontSize: 10, marginTop: 1 },
   card: { backgroundColor: colors.surface, borderRadius: radii.xl, padding: spacing.lg, borderWidth: 1, borderColor: colors.border, marginBottom: spacing.lg, ...shadows.card },
   cardHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, marginBottom: spacing.md },
   cardHeading: { color: colors.text, fontSize: 14, fontWeight: '800' },
@@ -723,11 +638,6 @@ const styles = StyleSheet.create({
   accountValue: { flexShrink: 1, color: colors.text, fontSize: 12, fontWeight: '600' },
   verifiedBadge: { flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 7, paddingVertical: 5, borderRadius: 12, borderWidth: 1, borderColor: '#BFDBFE', backgroundColor: colors.primarySoft },
   verifiedBadgeText: { color: colors.primary, fontSize: 8, fontWeight: '700' },
-  locationValueRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 1 },
-  locationAddress: { flex: 1 },
-  pinStatus: { fontSize: 9, fontWeight: '600' },
-  pinSet: { color: colors.primary },
-  pinNeeded: { color: colors.warning },
   rowChevron: { width: 30, height: 30, alignItems: 'center', justifyContent: 'center', borderRadius: radii.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   roleChoices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 9, marginBottom: 4 },
   roleChoice: { borderWidth: 1, borderColor: colors.border, borderRadius: 20, paddingVertical: 10, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center', gap: 7 },

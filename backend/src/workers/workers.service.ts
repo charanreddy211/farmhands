@@ -474,7 +474,7 @@ export class WorkersService {
           name: `${worker.firstName} ${worker.lastName}`.trim(),
           area: worker.labourArea,
           skills: allowedFarmWorkSkills(worker.labourSkills),
-          dailyRate: worker.labourDailyRate,
+          dailyRate: null,
           travelRadius: worker.labourTravelRadius,
           available: freeToday,
           availableDates: filterCurrentAvailabilityDates(worker.labourAvailableDates),
@@ -991,7 +991,7 @@ export class WorkersService {
         name: displayName,
         area: serviceType === 'tractor' ? worker.labourArea || 'Nearby area' : worker.labourArea,
         skills: workerSkills,
-        dailyRate: serviceType === 'tractor' ? worker.tractorRate : worker.labourDailyRate,
+        dailyRate: serviceType === 'tractor' ? worker.tractorRate : null,
         travelRadius: serviceType === 'tractor' ? worker.tractorTravelRadius : worker.labourTravelRadius,
         tractorServiceMode: worker.tractorServiceMode,
         tractorBrand: worker.tractorBrand,
@@ -1019,6 +1019,10 @@ export class WorkersService {
             : labourAvailabilityRangeCapacity(worker.labourAvailablePeopleByDate, requestedDates))
           : labourGroupCapacity(groupsByLeader.get(worker.id)),
         groupSizeByDate: worker.labourAvailablePeopleByDate ?? {},
+        labourWorkPreferencesByDate: serviceType === 'tractor' ? {} : Object.fromEntries(
+          Object.entries(worker.labourWorkPreferencesByDate ?? {})
+            .filter(([date]) => requestedDates.length ? requestedDates.includes(date) && availableDates.has(date) : availableDates.has(date)),
+        ),
         rating: stats.averageRating === null ? null : Math.round(stats.averageRating * 10) / 10,
         reviewCount: stats.reviewCount,
         myReviewCount: workedWithCountMap.get(worker.id) ?? 0,

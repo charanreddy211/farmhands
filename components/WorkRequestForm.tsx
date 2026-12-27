@@ -4,24 +4,20 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import AppTextInput from './AppTextInput';
 import Text from './AppText';
-import type { FarmLocation } from '../api/profile';
 import { createIdempotencyKey, createRequest, fetchRequestOptions } from '../api/requests';
 import type { LabourRequest } from '../api/requests';
 import type { WorkerProfile } from '../api/workers';
 import { colors, radii, shadows, spacing } from '../theme';
 import { FieldError, MotionPressable, ScreenReveal } from './ui';
-import FarmSelector, { hasFarmPin } from './FarmSelector';
-import MyFarmsScreen from './MyFarmsScreen';
+import BookingSelectField from './BookingSelectField';
+import BookingLocationField, { type BookingLocation } from './BookingLocationField';
 
 const Pressable = MotionPressable;
 
 type Props = {
   farmerId: string;
-  farms: FarmLocation[];
-  initialFarmId: string | null;
-  onFarmsChange: (farms: FarmLocation[]) => void;
-  onChangeSearchFarm: (farm: FarmLocation) => void;
-  homeLocation: { address: string; latitude: number | null; longitude: number | null };
+  initialSearchLocation: BookingLocation | null;
+  onChangeSearchLocation: (location: BookingLocation) => void;
   selectedWorkers: WorkerProfile[];
   initialDates: { from: string; to: string };
   onBackToSearch: () => void;
@@ -91,25 +87,19 @@ function Icon({ name, size = 20, color = colors.text }: {
 
 export default function WorkRequestForm({
   farmerId,
-  farms,
-  initialFarmId,
-  onFarmsChange,
-  onChangeSearchFarm,
-  homeLocation,
+  initialSearchLocation,
+  onChangeSearchLocation,
   selectedWorkers,
   initialDates,
   onBackToSearch,
   onRequestCreated,
   onViewRequests,
 }: Props) {
-  const initialFarm = farms.find((farm) => farm.id === initialFarmId && hasFarmPin(farm)) ?? null;
-  const [managingFarms, setManagingFarms] = useState(false);
   const [workType, setWorkType] = useState('');
   const [customWorkType, setCustomWorkType] = useState('');
-  const [crop, setCrop] = useState(initialFarm?.crop ?? '');
+  const [crop, setCrop] = useState('');
   const [customCrop, setCustomCrop] = useState('');
-  const [farmLocationId, setFarmLocationId] = useState<string | null>(initialFarm?.id ?? null);
-  const [area, setArea] = useState(initialFarm?.address || '');
+  const [farmLocation, setFarmLocation] = useState<BookingLocation | null>(initialSearchLocation);
   const selectedCapacity = selectedWorkers.reduce((total, worker) => total + (worker.groupSize ?? 1), 0);
   const [people, setPeople] = useState(String(Math.min(Math.max(selectedCapacity, 1), 100)));
   const [pay, setPay] = useState('');
@@ -122,7 +112,6 @@ export default function WorkRequestForm({
   const submitIdempotencyKey = useRef<string | null>(null);
   const [workOptions, setWorkOptions] = useState(FALLBACK_WORK_TYPES);
   const [cropOptions, setCropOptions] = useState(FALLBACK_CROPS);
-  const [showAllCrops, setShowAllCrops] = useState(false);
   const [optionsLoading, setOptionsLoading] = useState(true);
   const [optionsError, setOptionsError] = useState('');
   const effectiveWorkType = workType === 'Other farm work' ? customWorkType : workType;
@@ -132,10 +121,7 @@ export default function WorkRequestForm({
   const requestDays = dateKeysBetween(initialDates.from, initialDates.to);
   const dayCount = requestDays.length;
   const estimatedTotal = peopleNeeded * dayCount * payPerDay;
-  const initialCropOptions = cropOptions.slice(0, 8);
-  const visibleCropOptions = showAllCrops || cropOptions.length <= 8
-    ? cropOptions
-    : Array.from(new Set([...initialCropOptions, ...(crop && !initialCropOptions.includes(crop) ? [crop] : [])]));
+  const area = farmLocation?.address ?? '';
 
   function clearFieldError(field: string) {
     setError('');
@@ -154,7 +140,7 @@ export default function WorkRequestForm({
         if (!active) return;
         const allowedWorkTypes = new Set(FALLBACK_WORK_TYPES);
         setWorkOptions([...new Set([...FALLBACK_WORK_TYPES, ...options.workTypes.filter((option) => allowedWorkTypes.has(option))])]);
-        setCropOptions([...new Set([...FALLBACK_CROPS, ...options.crops.filter(Boolean), ...(initialFarm?.crop ? [initialFarm.crop] : [])])]);
+        setCropOptions([...new Set([...FALLBACK_CROPS, ...options.crops.filter(Boolean)])]);
         setOptionsError('');
       })
       .catch(() => {
@@ -162,7 +148,7 @@ export default function WorkRequestForm({
       })
       .finally(() => { if (active) setOptionsLoading(false); });
     return () => { active = false; };
-  }, [farmerId, initialFarm?.crop]);
+  }, [farmerId]);
 
   function validateDetails(): boolean {
     const work = effectiveWorkType.trim();
@@ -173,7 +159,7 @@ export default function WorkRequestForm({
     if (workType === 'Other farm work' && !customWorkType.trim()) nextFieldErrors.customWork = 'Tell us what work is needed.';
     if (!selectedCrop) nextFieldErrors.crop = 'Choose the crop.';
     if (crop === 'Other crop' && !customCrop.trim()) nextFieldErrors.customCrop = 'Tell us which crop you are growing.';
-    if (!farmLocationId || !farms.some((farm) => farm.id === farmLocationId && hasFarmPin(farm))) nextFieldErrors.area = 'Choose a saved farm with a map pin.';
+    if (!farmLocation) nextFieldErrors.area = 'Select the farm location from the suggestions.';
     if (work.length > 80 || selectedCrop.length > 80 || farmArea.length > 160
       || work.length + selectedCrop.length + 1 > 160) {
       if (work.length > 80 || work.length + selectedCrop.length + 1 > 160) nextFieldErrors.work = 'Keep the work description under 80 characters.';
@@ -223,7 +209,7 @@ export default function WorkRequestForm({
         title: `${selectedCrop} ${work}`,
         workType: work,
         crop: selectedCrop,
-        farmLocationId,
+        farmLocation: farmLocation ?? undefined,
         area: farmArea,
         startDate: initialDates.from,
         endDate: initialDates.to,
@@ -241,22 +227,6 @@ export default function WorkRequestForm({
       setSubmitting(false);
     }
   }
-
-  function selectFarm(farm: FarmLocation) {
-    if (farm.id !== initialFarmId) {
-      // Availability and distance were calculated from the previous field.
-      onChangeSearchFarm(farm);
-      return;
-    }
-    setFarmLocationId(farm.id);
-    setArea(farm.address);
-    if (farm.crop) setCrop(farm.crop);
-    clearFieldError('area');
-    setManagingFarms(false);
-  }
-
-  if (managingFarms) return <MyFarmsScreen farmerId={farmerId} farms={farms}
-    onFarmsChange={onFarmsChange} onBack={() => setManagingFarms(false)} onSelect={selectFarm} />;
 
   if (createdRequest) {
     return <View style={styles.page}>
@@ -284,7 +254,7 @@ export default function WorkRequestForm({
 
         <View style={styles.nextStepsCard}>
           <Text style={styles.nextStepsTitle}>What happens next?</Text>
-          <View style={styles.nextStep}><View style={styles.nextStepNumber}><Text style={styles.nextStepNumberText}>1</Text></View><View style={styles.nextStepCopy}><Text style={styles.nextStepTitle}>Workers review your request</Text><Text style={styles.nextStepText}>They have up to 6 hours to accept or decline.</Text></View></View>
+          <View style={styles.nextStep}><View style={styles.nextStepNumber}><Text style={styles.nextStepNumberText}>1</Text></View><View style={styles.nextStepCopy}><Text style={styles.nextStepTitle}>Workers review your request</Text><Text style={styles.nextStepText}>Replies close within 24 hours or at 6 AM on the work day, whichever comes first.</Text></View></View>
           <View style={styles.nextStep}><View style={styles.nextStepNumber}><Text style={styles.nextStepNumberText}>2</Text></View><View style={styles.nextStepCopy}><Text style={styles.nextStepTitle}>You get an update</Text><Text style={styles.nextStepText}>Accepted requests will appear in your Bookings tab.</Text></View></View>
           <View style={styles.nextStep}><View style={styles.nextStepNumber}><Text style={styles.nextStepNumberText}>3</Text></View><View style={styles.nextStepCopy}><Text style={styles.nextStepTitle}>Chat after acceptance</Text><Text style={styles.nextStepText}>Confirm the farm location and arrival time together.</Text></View></View>
         </View>
@@ -303,7 +273,6 @@ export default function WorkRequestForm({
   }
 
   if (step === 'review') {
-    const selectedFarm = farms.find((farm) => farm.id === farmLocationId);
     return <View style={styles.page}>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.reviewHeader}>
@@ -335,7 +304,7 @@ export default function WorkRequestForm({
           <ReviewRow icon="calendar-outline" label="Dates" value={`${formatDate(initialDates.from)}${initialDates.from === initialDates.to ? '' : ` – ${formatDate(initialDates.to)}`}`} />
           <ReviewRow icon="list-outline" label="Work" value={effectiveWorkType.trim()} />
           <ReviewRow icon="leaf-outline" label="Crop" value={effectiveCrop.trim()} />
-          <ReviewRow icon="location-outline" label={selectedFarm?.name || 'Farm'} value={area.trim()} />
+          <ReviewRow icon="location-outline" label="Farm" value={area.trim()} />
         </View>
 
         <View style={styles.costCard}>
@@ -346,7 +315,7 @@ export default function WorkRequestForm({
 
         <View style={styles.replyNotice}>
           <Icon name="time-outline" size={18} color={colors.muted} />
-          <Text style={styles.replyText}>They have 6 hours to reply.</Text>
+          <Text style={styles.replyText}>Replies close within 24 hours or at 6 AM on the work day.</Text>
         </View>
         {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
       </ScrollView>
@@ -389,27 +358,11 @@ export default function WorkRequestForm({
 
       <View style={styles.sectionCard}>
         <Text style={styles.sectionTitle}>What work is needed?</Text>
-        <View style={styles.selectionHeader}><View style={styles.selectionIcon}><Icon name="hand-left-outline" size={17} color={colors.primary} /></View><View style={styles.selectionHeaderCopy}><Text style={styles.selectionTitle}>Type of work</Text><Text style={styles.selectionHint}>Choose one</Text></View>{workType && <Text style={styles.selectedValue}>{friendlyWorkLabel(workType)}</Text>}</View>
-        <View style={styles.choiceRow}>
-          {workOptions.map((option) => <Pressable key={option} style={({ pressed }) => [styles.choice, workType === option && styles.choiceSelected, pressed && styles.choicePressed]} onPress={() => { setWorkType(option); clearFieldError('work'); clearFieldError('customWork'); }} accessibilityRole="radio" accessibilityState={{ selected: workType === option }}>
-            {workType === option && <Icon name="checkmark" size={14} color="#FFFFFF" />}
-            <Text style={[styles.choiceText, workType === option && styles.choiceTextSelected]}>{friendlyWorkLabel(option)}</Text>
-          </Pressable>)}
-        </View>
-        {!!fieldErrors.work && !workType && <FieldError>{fieldErrors.work}</FieldError>}
+        <BookingSelectField label="Type of work" value={workType} options={workOptions} formatLabel={friendlyWorkLabel}
+          error={fieldErrors.work} onSelect={(option) => { setWorkType(option); clearFieldError('work'); clearFieldError('customWork'); }} />
         {workType === 'Other farm work' && <Field label="Tell us the work" value={customWorkType} onChangeText={(value) => { setCustomWorkType(value); clearFieldError('customWork'); }} placeholder="For example: bund repair" error={fieldErrors.customWork} />}
-        <View style={styles.selectionHeader}><View style={styles.selectionIcon}><Icon name="leaf-outline" size={17} color={colors.primary} /></View><View style={styles.selectionHeaderCopy}><Text style={styles.selectionTitle}>Crop in your field</Text><Text style={styles.selectionHint}>Choose one</Text></View>{crop && <Text style={styles.selectedValue}>{friendlyCropLabel(crop)}</Text>}</View>
-        <View style={styles.choiceRow}>
-          {visibleCropOptions.map((option) => <Pressable key={option} style={({ pressed }) => [styles.choice, crop === option && styles.choiceSelected, pressed && styles.choicePressed]} onPress={() => { setCrop(option); clearFieldError('crop'); clearFieldError('customCrop'); }} accessibilityRole="radio" accessibilityState={{ selected: crop === option }}>
-            {crop === option && <Icon name="checkmark" size={14} color="#FFFFFF" />}
-            <Text style={[styles.choiceText, crop === option && styles.choiceTextSelected]}>{friendlyCropLabel(option)}</Text>
-          </Pressable>)}
-        </View>
-        {cropOptions.length > 8 && <Pressable style={({ pressed }) => [styles.showMoreButton, pressed && styles.choicePressed]} onPress={() => setShowAllCrops((value) => !value)} accessibilityRole="button" accessibilityState={{ expanded: showAllCrops }}>
-          <Text style={styles.showMoreText}>{showAllCrops ? 'Show fewer crops' : `Show all ${cropOptions.length} crops`}</Text>
-          <Icon name={showAllCrops ? 'chevron-up' : 'chevron-down'} size={17} color={colors.primary} />
-        </Pressable>}
-        {!!fieldErrors.crop && !crop && <FieldError>{fieldErrors.crop}</FieldError>}
+        <BookingSelectField label="Crop in your field" value={crop} options={cropOptions} formatLabel={friendlyCropLabel}
+          error={fieldErrors.crop} onSelect={(option) => { setCrop(option); clearFieldError('crop'); clearFieldError('customCrop'); }} />
         {crop === 'Other crop' && <Field label="Tell us the crop" value={customCrop} onChangeText={(value) => { setCustomCrop(value); clearFieldError('customCrop'); }} placeholder="For example: tomato" error={fieldErrors.customCrop} />}
         {optionsLoading && <Text style={styles.optionsHint}>Loading your farm options…</Text>}
         {!!optionsError && <Text style={styles.optionsHint}>{optionsError}</Text>}
@@ -417,8 +370,13 @@ export default function WorkRequestForm({
 
       <View style={styles.sectionCard}>
         <Text style={styles.sectionTitle}>Where will the work happen?</Text>
-        <FarmSelector farms={farms} selectedId={farmLocationId} onSelect={selectFarm} onManage={() => setManagingFarms(true)} />
-        <FieldError>{fieldErrors.area}</FieldError>
+        <BookingLocationField location={farmLocation} error={fieldErrors.area} onChange={(location) => {
+          setFarmLocation(location);
+          clearFieldError('area');
+          if (location && initialSearchLocation && (location.latitude !== initialSearchLocation.latitude || location.longitude !== initialSearchLocation.longitude)) {
+            onChangeSearchLocation(location);
+          }
+        }} />
         <View style={styles.dateCard}>
           <Icon name="calendar-outline" color={colors.primary} />
           <View style={styles.dateCopy}><Text style={styles.dateLabel}>Work date</Text><Text style={styles.dateText}>{formatDate(initialDates.from)}{initialDates.from === initialDates.to ? '' : ` – ${formatDate(initialDates.to)}`}</Text></View>
@@ -429,7 +387,7 @@ export default function WorkRequestForm({
       <View style={styles.sectionCard}>
         <Text style={styles.sectionTitle}>How many workers and pay?</Text>
         <Text style={styles.fieldLabel}>Number of workers</Text>
-        <Text style={styles.fieldHint}>Choose up to {selectedCapacity} {selectedCapacity === 1 ? 'person' : 'people'} from the selected groups.</Text>
+        <Text style={styles.fieldHint}>Choose how many people you need. You can invite extra groups so the first {selectedCapacity > 1 ? 'workers' : 'worker'} can reply.</Text>
         <View style={styles.choiceRow}>
           {Array.from({ length: Math.min(selectedCapacity, 6) }, (_, index) => String(index + 1)).map((option) => <Pressable key={option} style={({ pressed }) => [styles.choice, people === option && styles.choiceSelected, pressed && styles.choicePressed]} onPress={() => { setPeople(option); clearFieldError('people'); }} accessibilityRole="radio" accessibilityState={{ selected: people === option }}>
             <Text style={[styles.choiceText, people === option && styles.choiceTextSelected]}>{option} {option === '1' ? 'person' : 'people'}</Text>
@@ -450,6 +408,7 @@ export default function WorkRequestForm({
         </View>
         {pay === 'other' && <Field label="Enter daily pay (₹)" value={customPay} onChangeText={(value) => { setCustomPay(value); clearFieldError('pay'); }} placeholder="For example: 550" keyboardType="number-pad" error={fieldErrors.pay} />}
         {!!fieldErrors.people && <FieldError>{fieldErrors.people}</FieldError>}
+        {selectedCapacity > peopleNeeded && peopleNeeded > 0 && <Text style={styles.fieldHint}>Only the first {peopleNeeded} people needed will be confirmed. Remaining invitations close automatically.</Text>}
         {!!fieldErrors.pay && pay !== 'other' && <FieldError>{fieldErrors.pay}</FieldError>}
         {Number.isInteger(peopleNeeded) && peopleNeeded > 0 && Number.isInteger(payPerDay) && payPerDay > 0 && dayCount > 0
           && <View style={styles.totalRow}>

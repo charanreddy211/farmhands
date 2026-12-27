@@ -101,6 +101,9 @@ export class User {
   @Column({ type: 'jsonb', default: () => "'{}'::jsonb" })
   labourAvailablePeopleByDate!: Record<string, number>;
 
+  @Column({ type: 'jsonb', default: () => "'{}'::jsonb" })
+  labourWorkPreferencesByDate!: Record<string, { workTypes: string[]; expectedPay: number | null }>;
+
   @Column({ type: 'varchar', length: 10, default: 'full_day' })
   labourShift!: 'morning' | 'full_day';
 

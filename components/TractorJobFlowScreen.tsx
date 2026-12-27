@@ -13,11 +13,12 @@ import {
 } from '../api/requests';
 import { fetchWorkers, type WorkerProfile, type WorkerSearchResponse } from '../api/workers';
 import type { FarmLocation } from '../api/profile';
-import FarmSelector, { hasFarmPin } from './FarmSelector';
-import MyFarmsScreen from './MyFarmsScreen';
+import BookingLocationField, { type BookingLocation } from './BookingLocationField';
+import { hasFarmPin } from '../api/profile';
 import { colors, radii, shadows, spacing } from '../theme';
 import { tractorBookingConfig } from '../api/tractor-booking-config';
-import { ChoiceCard as SharedChoiceCard, FieldError, MotionPressable, PrimaryButton as SharedPrimaryButton, ScreenContainer, ScreenHeader, TextField } from './ui';
+import { tractorReplyDeadline } from '../api/offer-time';
+import { ChoiceCard as SharedChoiceCard, FieldError, MotionPressable, PrimaryButton as SharedPrimaryButton, SecondaryButton, ScreenContainer, ScreenHeader, TextField } from './ui';
 
 const Pressable = MotionPressable;
 
@@ -27,17 +28,17 @@ type Props = {
   onFarmsChange: (farms: FarmLocation[]) => void;
   homeLocation: { address: string; latitude: number | null; longitude: number | null };
   initialWorkerId?: string | null;
+  initialWorkerName?: string;
   initialScheduledDate?: string | null;
   initialTractorMode?: 'with_tractor' | 'driver_only';
   initialDurationHours?: number;
   initialFarmId?: string | null;
-  initialSearchLocation?: { address: string; latitude: number; longitude: number } | null;
+  initialSearchLocation?: BookingLocation | null;
   onBack: () => void;
   onOpenBookings: () => void;
 };
 
-type Step = 'details' | 'list' | 'profile' | 'review' | 'sent';
-type DetailStep = 'start' | 'job' | 'offer';
+type Step = 'details' | 'list' | 'profile' | 'sent';
 type TractorMode = 'with_tractor' | 'driver_only' | 'all';
 type BookingTiming = 'now' | 'later';
 type SentRequestStatus = 'waiting' | 'booked' | 'expired' | 'cancelled';
@@ -70,6 +71,7 @@ export default function TractorJobFlowScreen({
   onFarmsChange,
   homeLocation,
   initialWorkerId = null,
+  initialWorkerName,
   initialScheduledDate = null,
   initialTractorMode = 'with_tractor',
   initialDurationHours,
@@ -83,11 +85,13 @@ export default function TractorJobFlowScreen({
     ? initialScheduledDate
     : addFarmDays(today, 1);
   const startsLater = firstScheduledDate > today;
-  const defaultFarmId = farms.find((farm) => farm.id === initialFarmId && hasFarmPin(farm))?.id
-    ?? farms.find(hasFarmPin)?.id ?? '';
-  const [managingFarms, setManagingFarms] = useState(false);
+  const initialFarm = farms.find((farm) => farm.id === initialFarmId && hasFarmPin(farm));
+  const [bookingLocation, setBookingLocation] = useState<BookingLocation | null>(() =>
+    initialSearchLocation ?? (initialFarm && hasFarmPin(initialFarm)
+      ? { address: initialFarm.address, latitude: initialFarm.latitude!, longitude: initialFarm.longitude!, mapLink: initialFarm.mapLink }
+      : homeLocation.latitude != null && homeLocation.longitude != null && homeLocation.address
+        ? { address: homeLocation.address, latitude: homeLocation.latitude, longitude: homeLocation.longitude } : null));
   const [step, setStep] = useState<Step>('details');
-  const [detailStep, setDetailStep] = useState<DetailStep>('start');
   const [workType, setWorkType] = useState(WORK_OPTIONS[0]);
   const [customWork, setCustomWork] = useState('');
   const [acres, setAcres] = useState(1);
@@ -112,25 +116,11 @@ export default function TractorJobFlowScreen({
   const [sentBooking, setSentBooking] = useState<BookingListItem | null>(null);
   const [sentStatus, setSentStatus] = useState<SentRequestStatus>('waiting');
   const [requestCancelling, setRequestCancelling] = useState(false);
-  const [clock, setClock] = useState(Date.now());
-  const [selectedFarmId, setSelectedFarmId] = useState(defaultFarmId);
   const [searchRadiusKm, setSearchRadiusKm] = useState<typeof TRACTOR_SEARCH_DISTANCE_RANGES[number]>(tractorBookingConfig.searchRadiusKm);
 
-  useEffect(() => {
-    if (!farms.length) {
-      setSelectedFarmId('');
-      return;
-    }
-    if (selectedFarmId === '') return;
-    if (!farms.some((location) => location.id === selectedFarmId)) {
-      setSelectedFarmId(farms[0].id);
-    }
-  }, [farms, initialFarmId, selectedFarmId]);
-
-  const farm = farms.find((location) => location.id === selectedFarmId);
-  const searchCoordinates = farm && hasFarmPin(farm)
-    ? { latitude: farm.latitude!, longitude: farm.longitude! } : null;
-  const searchLocationLabel = farm?.address || '';
+  const searchCoordinates = bookingLocation
+    ? { latitude: bookingLocation.latitude, longitude: bookingLocation.longitude } : null;
+  const searchLocationLabel = bookingLocation?.address || '';
   const scheduledDateOptions = Array.from({ length: tractorBookingConfig.scheduleDays }, (_, index) => {
     const value = addFarmDays(today, index);
     return { label: scheduleDateLabel(value), value };
@@ -157,10 +147,10 @@ export default function TractorJobFlowScreen({
     distanceExclusionMessages.push(`${result.distanceExclusions.driverTravelRadius} drivers were beyond their own travel radius.`);
   }
 
-  async function findDrivers(searchMode: TractorMode = tractorMode) {
+  async function findDrivers(searchMode: TractorMode = tractorMode, sendSelectedId?: string) {
     const nextErrors: Record<string, string> = {};
     if (!searchCoordinates) {
-      nextErrors.farm = farm ? 'Add a map pin to this farm before searching.' : 'Add a map location for this search before searching.';
+      nextErrors.farm = 'Select a farm location before searching.';
     }
     if (!jobName) nextErrors.work = 'Choose the tractor work.';
     if (workType === 'Other' && !customWork.trim()) nextErrors.work = 'Tell us what tractor work is needed.';
@@ -196,12 +186,17 @@ export default function TractorJobFlowScreen({
           startAt: startAt.toISOString(),
       });
       setResult(next);
+      if (sendSelectedId && next.workers.some((worker) => worker.id === sendSelectedId && worker.available)) {
+        await submitRequest([sendSelectedId]);
+        return;
+      }
       if (initialWorkerId && next.workers.some((worker) => worker.id === initialWorkerId && worker.available)) {
         setSelectedDriverId(initialWorkerId);
       } else if (initialWorkerId) {
         setSelectedDriverId(null);
       }
       setStep('list');
+      if (sendSelectedId) setError('This driver is no longer available. Choose another driver.');
     } catch (searchError) {
       setError(searchError instanceof Error ? searchError.message : 'Could not find tractor drivers. Please try again.');
     } finally {
@@ -209,21 +204,10 @@ export default function TractorJobFlowScreen({
     }
   }
 
-  function reviewRequest(targetWorkerIds = matchingDrivers.slice(0, tractorBookingConfig.maxBroadcastDrivers).map((worker) => worker.id)) {
-    const workerIds = targetWorkerIds;
-    if (!workerIds.length) {
-      setError('No online tractor drivers were found nearby. Try again later.');
-      return;
-    }
-    setReviewWorkerIds(workerIds);
-    setError('');
-    setStep('review');
-  }
-
-  async function submitRequest() {
+  async function submitRequest(targetIds: string[]) {
     if (tractorMode === 'all') { setError('Choose With tractor or Driver only first.'); return; }
     const requestServiceMode = tractorMode === 'driver_only' ? 'driver_only' : 'tractor_driver';
-    if (!reviewWorkerIds.length) {
+    if (!targetIds.length) {
       setError('Choose at least one driver before sending the request.');
       return;
     }
@@ -242,7 +226,7 @@ export default function TractorJobFlowScreen({
         title: `${jobName} · ${requestServiceMode === 'driver_only' ? 'Driver only' : 'Tractor + driver'}`,
         workType: jobName,
         crop: 'Tractor work',
-        farmLocationId: farm?.id ?? null,
+        farmLocation: bookingLocation ?? undefined,
         area: searchLocationLabel,
         startDate: requestStartDate,
         endDate: requestEndDate,
@@ -251,9 +235,10 @@ export default function TractorJobFlowScreen({
         startAt: requestStartAt.toISOString(),
         durationHours,
         farmerId,
-        workerIds: reviewWorkerIds,
+        workerIds: targetIds,
       }, idempotencyKey);
       setSentRequest(request);
+      setReviewWorkerIds(targetIds);
       submitIdempotencyKey.current = null;
       setSentBooking(null);
       setSentStatus('waiting');
@@ -303,7 +288,16 @@ export default function TractorJobFlowScreen({
         if (active && confirmed) {
           setSentBooking(confirmed);
           setSentStatus('booked');
-        } else if (active && Date.parse(sentRequest.expiresAt) <= Date.now()) {
+          return;
+        }
+        const pastItems = await fetchBookings(farmerId, 'farmer', 'past');
+        const past = pastItems.find((item) => item.request.id === sentRequest.id);
+        if (active && past?.booking?.status === 'completed') {
+          setSentBooking(past);
+          setSentStatus('booked');
+        } else if (active && past?.request.status === 'closed') {
+          setSentStatus('cancelled');
+        } else if (active && (past?.request.status === 'expired' || Date.parse(sentRequest.expiresAt) <= Date.now())) {
           setSentStatus('expired');
         }
       } catch (refreshError) {
@@ -320,41 +314,17 @@ export default function TractorJobFlowScreen({
     };
   }, [farmerId, sentRequest, sentStatus, step]);
 
-  useEffect(() => {
-    if (step !== 'sent') return undefined;
-    const interval = setInterval(() => setClock(Date.now()), 1000);
-    return () => clearInterval(interval);
-  }, [step]);
-
   const sentExpiresAt = sentBooking?.expiresAt ?? sentRequest?.expiresAt ?? '';
-  const secondsRemaining = sentExpiresAt
-    ? Math.max(0, Math.ceil((Date.parse(sentExpiresAt) - clock) / 1000))
-    : 0;
-  const countdownLabel = `${Math.floor(secondsRemaining / 60)}:${String(secondsRemaining % 60).padStart(2, '0')}`;
   const reviewDrivers = reviewWorkerIds
     .map((workerId) => matchingDrivers.find((worker) => worker.id === workerId))
     .filter((worker): worker is WorkerProfile => Boolean(worker));
   const firstReviewDriver = reviewDrivers[0] ?? null;
 
-  const detailStepNumber = detailStep === 'start' ? 1 : detailStep === 'job' ? 2 : 3;
-  const detailStepTitle = detailStep === 'start' ? 'Where and when?' : detailStep === 'job' ? 'What work is needed?' : 'Set your offer';
-
   function handleDetailsBack() {
-    if (detailStep === 'offer') {
-      setDetailStep('job');
-      setError('');
-      return;
-    }
-    if (detailStep === 'job') {
-      setDetailStep('start');
-      setError('');
-      return;
-    }
     onBack();
   }
 
   function openDetails() {
-    setDetailStep('start');
     setError('');
     setStep('details');
   }
@@ -368,8 +338,6 @@ export default function TractorJobFlowScreen({
         handleDetailsBack();
       } else if (step === 'profile') {
         setStep('list');
-      } else if (step === 'review') {
-        setStep(selectedDriverId ? 'profile' : 'list');
       } else if (step === 'sent') {
         onBack();
       } else {
@@ -378,36 +346,25 @@ export default function TractorJobFlowScreen({
       return true;
     });
     return () => subscription.remove();
-  }, [detailStep, onBack, openDropdown, selectedDriverId, step]);
+  }, [onBack, openDropdown, selectedDriverId, step]);
 
-  if (managingFarms) return <MyFarmsScreen farmerId={farmerId} farms={farms} onFarmsChange={onFarmsChange}
-    onBack={() => setManagingFarms(false)} onSelect={(selected) => { setSelectedFarmId(selected.id); setManagingFarms(false); }} />;
-  if (step === 'details') return <Screen onBack={handleDetailsBack} title="Book a tractor" subtitle="A few quick choices, then we’ll show available services." progress={detailStepNumber} footer={
+  if (step === 'details') return <Screen onBack={handleDetailsBack} title="Tractor job" subtitle={initialWorkerId ? `Request ${initialWorkerName || 'the selected driver'}` : 'Enter the job details to find drivers.'} footer={
     <PrimaryButton
-      label={detailStep === 'start' ? 'Continue to job details' : detailStep === 'job' ? 'Continue to offer' : 'Find available services'}
+      label={initialWorkerId ? `Request ${initialWorkerName || 'selected driver'}` : 'Find available services'}
       onPress={() => {
         setError('');
-        if (detailStep === 'start') {
-          if (!searchCoordinates) { setFieldErrors({ farm: 'Choose a saved farm with a map pin.' }); return; }
-          setDetailStep('job');
-        }
-        else if (detailStep === 'job') setDetailStep('offer');
-        else if (offerChoice === 'custom' && (!Number.isInteger(Number(customOfferAmount)) || Number(customOfferAmount) < 1)) {
-          setFieldErrors({ offer: 'Enter a whole-number offer in rupees.' });
-          setError('Fix the highlighted field to continue.');
-        } else void findDrivers();
+        if (!searchCoordinates) { setFieldErrors({ farm: 'Select a farm location from the suggestions.' }); return; }
+        void findDrivers(tractorMode, initialWorkerId ?? undefined);
       }}
-      loading={detailStep === 'offer' && loading}
+      loading={loading}
     />
   }>
-    <Text style={styles.stepHeading}>{detailStepTitle}</Text>
-    {detailStep === 'start' && <>
+    {initialWorkerName && <View style={styles.jobSummary}><View style={styles.summaryCopy}><Text style={styles.label}>SELECTED DRIVER</Text><Text style={styles.cardTitle}>{initialWorkerName}</Text></View></View>}
+    <>
       <Text style={styles.question}>Choose the farm and time for your tractor work.</Text>
-      <FarmSelector farms={farms} selectedId={selectedFarmId} onSelect={(selected) => {
-        setSelectedFarmId(selected.id); setFieldErrors((current) => ({ ...current, farm: undefined }));
-      }} onManage={() => setManagingFarms(true)} />
-      <FieldError>{fieldErrors.farm}</FieldError>
-      {!searchCoordinates && <View style={styles.warningCard}><Ionicons name="warning-outline" size={19} color={colors.warning} /><Text style={styles.warningText}>Choose a location with a saved map pin before we can find nearby tractor services.</Text></View>}
+      <BookingLocationField location={bookingLocation} error={fieldErrors.farm} onChange={(location) => {
+        setBookingLocation(location); setFieldErrors((current) => ({ ...current, farm: undefined }));
+      }} />
       <Text style={styles.label}>WHEN DO YOU NEED IT?</Text>
       <View style={styles.timingCards}>
         <ChoiceCard icon="flash-outline" title="Now" description="Start as soon as a driver accepts" selected={bookingTiming === 'now'} onPress={() => setBookingTiming('now')} />
@@ -441,8 +398,8 @@ export default function TractorJobFlowScreen({
           ))}
         </View>
       </View>
-    </>}
-    {detailStep === 'job' && <>
+    </>
+    <>
       <Text style={styles.question}>What work should the tractor do?</Text>
       <DropdownField label="TYPE OF WORK" value={workType} options={WORK_OPTIONS.map((value) => ({ label: value, value }))} onSelect={(value) => { setWorkType(value); setFieldErrors((current) => ({ ...current, work: undefined })); setOpenDropdown(null); }} open={openDropdown === 'work'} onToggle={() => setOpenDropdown(openDropdown === 'work' ? null : 'work')} error={fieldErrors.work} />
       {workType === 'Other' && <TextInput value={customWork} onChange={(value) => { setCustomWork(value); setFieldErrors((current) => ({ ...current, work: undefined })); }} placeholder="Tell us the tractor work" error={fieldErrors.work} />}
@@ -452,8 +409,8 @@ export default function TractorJobFlowScreen({
       <FieldError>{fieldErrors.acres}</FieldError>
       <Text style={styles.label}>HOW LONG?</Text>
       <DropdownField label="WORK DURATION" value={`${durationHours} ${durationHours === 1 ? 'hour' : 'hours'}`} options={tractorBookingConfig.durationHours.map((value) => ({ label: `${value} ${value === 1 ? 'hour' : 'hours'}`, value: String(value) }))} onSelect={(value) => { setDurationHours(Number(value)); setOpenDropdown(null); }} open={openDropdown === 'duration'} onToggle={() => setOpenDropdown(openDropdown === 'duration' ? null : 'duration')} />
-    </>}
-    {detailStep === 'offer' && <>
+    </>
+    <>
       <Text style={styles.question}>What is your total offer for this job?</Text>
       <View style={styles.summaryCard}>
         <View style={styles.summaryRow}><Ionicons name="location-outline" size={18} color={colors.primary} /><Text style={styles.cardText}>{searchLocationLabel}</Text></View>
@@ -463,53 +420,49 @@ export default function TractorJobFlowScreen({
       <DropdownField label="TOTAL OFFER FOR THE WHOLE JOB" value={offerChoice === 'custom' ? 'Custom amount' : `₹${Number(offerChoice).toLocaleString('en-IN')}`} options={[...tractorBookingConfig.offerAmountsInr.map((value) => ({ label: `₹${value.toLocaleString('en-IN')}`, value: String(value) })), { label: 'Enter a different amount', value: 'custom' }]} onSelect={(value) => { setOfferChoice(value); setFieldErrors((current) => ({ ...current, offer: undefined })); setOpenDropdown(null); }} open={openDropdown === 'offer'} onToggle={() => setOpenDropdown(openDropdown === 'offer' ? null : 'offer')} error={fieldErrors.offer} />
       {offerChoice === 'custom' && <TextInput value={customOfferAmount} onChange={(value) => { setCustomOfferAmount(value); setFieldErrors((current) => ({ ...current, offer: undefined })); }} placeholder="Enter total offer in rupees" keyboardType="number-pad" error={fieldErrors.offer} />}
       <Text style={styles.hintText}>Only nearby drivers who are free for these hours will receive your offer. Your exact farm location is shared only after a driver accepts.</Text>
-    </>}
+    </>
     {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
   </Screen>;
 
-  if (step === 'sent') return <Screen onBack={onBack} title={sentStatus === 'booked' ? 'Driver booked' : sentStatus === 'expired' ? 'No driver accepted' : sentStatus === 'cancelled' ? 'Request cancelled' : 'Asking the driver'} subtitle={sentStatus === 'waiting' ? reviewWorkerIds.length > 1 ? 'The next nearby driver is asked if this driver does not reply.' : 'Waiting for the selected driver to reply.' : 'You can review the latest booking details any time.'}>
+  if (step === 'sent' && sentStatus === 'expired') return <Screen
+    onBack={onBack}
+    title="No driver accepted"
+    subtitle="Your offer is closed. You can search again."
+  >
+    <View style={styles.closedOfferCard}>
+      <View style={styles.closedOfferIcon}><Ionicons name="time-outline" size={26} color={colors.warning} /></View>
+      <Text style={styles.closedOfferLabel}>OFFER CLOSED</Text>
+      <Text style={styles.closedOfferTitle}>{jobName}</Text>
+      <Text style={styles.closedOfferMeta}>{durationHours} {durationHours === 1 ? 'hour' : 'hours'} · {startLabel}</Text>
+      <View style={styles.closedOfferDivider} />
+      <View style={styles.closedOfferPriceRow}>
+        <Text style={styles.closedOfferMeta}>Your total offer</Text>
+        <Text style={styles.closedOfferPrice}>₹{offerAmount.toLocaleString('en-IN')}</Text>
+      </View>
+      <Text style={styles.closedOfferHint}>No booking was made. Try another driver or adjust your offer.</Text>
+    </View>
+    <View style={styles.sentActions}>
+      <PrimaryButton label="Find drivers again" onPress={() => { void findDrivers(tractorMode); }} />
+      <SecondaryButton label="View bookings" onPress={onOpenBookings} />
+    </View>
+  </Screen>;
+
+  if (step === 'sent') return <Screen onBack={onBack} title={sentStatus === 'booked' ? 'Driver booked' : sentStatus === 'cancelled' ? 'Request cancelled' : 'Asking the driver'} subtitle={sentStatus === 'waiting' ? reviewWorkerIds.length > 1 ? 'The next nearby driver is asked if this driver declines.' : 'Waiting for the selected driver to reply.' : 'You can review the latest booking details any time.'}>
     <View style={styles.successCard}>
       <Ionicons name={sentStatus === 'booked' ? 'checkmark-circle' : sentStatus === 'waiting' ? 'time-outline' : 'close-circle'} size={44} color={sentStatus === 'booked' ? colors.success : sentStatus === 'waiting' ? colors.primary : colors.muted} />
       <Text style={styles.successTitle}>{sentStatus === 'booked'
         ? `${sentBooking?.worker?.name || 'A driver'} accepted your offer`
-        : sentStatus === 'expired'
-          ? 'No nearby driver accepted this offer'
-          : sentStatus === 'cancelled'
-            ? 'The tractor request was cancelled'
-            : `Waiting for ${sentBooking?.worker?.name || firstReviewDriver?.name || 'a driver'}`}</Text>
+        : sentStatus === 'cancelled'
+          ? 'The tractor request was cancelled'
+          : `Waiting for ${sentBooking?.worker?.name || firstReviewDriver?.name || 'a driver'}`}</Text>
       <Text style={styles.cardText}>{jobName} · {durationHours}h · {startLabel}</Text>
       <Text style={styles.price}>₹{offerAmount.toLocaleString('en-IN')} total</Text>
-      {sentStatus === 'waiting' && <Text style={styles.cardText}>Reply window · {countdownLabel}.{reviewWorkerIds.length > 1 ? ' The next nearest driver will be asked automatically.' : ''}</Text>}
+      {sentStatus === 'waiting' && <Text style={styles.cardText}>{tractorReplyDeadline(sentExpiresAt)}.{reviewWorkerIds.length > 1 ? ' The next driver is asked if this driver declines.' : ''}</Text>}
       {sentStatus === 'booked' && <Text style={styles.cardText}>Your farm location is shared with the driver for this booking.</Text>}
-      {sentStatus === 'expired' && <Text style={styles.cardText}>No driver accepted before the reply windows ended. You can try another search.</Text>}
       {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
     </View>
     {sentStatus === 'waiting' && <PrimaryButton label={requestCancelling ? 'Cancelling…' : 'Cancel request'} onPress={() => { void cancelPendingRequest(); }} loading={requestCancelling} />}
-    {sentStatus === 'expired' && <PrimaryButton label="Find drivers again" onPress={() => setStep('list')} />}
-    {sentStatus !== 'waiting' && <PrimaryButton label="View bookings" onPress={onOpenBookings} />}
-  </Screen>;
-
-  if (step === 'review') return <Screen onBack={() => setStep(selectedDriver ? 'profile' : 'list')} title="Review request" subtitle="Check the work, timing, and total offer before sending.">
-    <View style={styles.profileCard}>
-      <View style={styles.profileHeading}>
-        <View style={styles.avatar}><Text style={styles.avatarText}>{firstReviewDriver ? initials(firstReviewDriver.name) : 'T'}</Text></View>
-        <View style={styles.providerCopy}>
-          <Text style={styles.cardTitle}>{firstReviewDriver ? firstReviewDriver.name : `${reviewDrivers.length} nearby drivers`}</Text>
-          <Text style={styles.onlineLabel}>{reviewDrivers.length > 1 ? 'ONE DRIVER AT A TIME' : 'TRACTOR REQUEST'}</Text>
-        </View>
-      </View>
-      <Text style={styles.cardText}>Work · {jobName}</Text>
-      <Text style={styles.cardText}>Service · {tractorMode === 'driver_only' ? 'Driver only' : tractorMode === 'with_tractor' ? 'Tractor + driver' : 'Choose a service'}</Text>
-      <Text style={styles.cardText}>When · {startLabel} · {durationHours} hours</Text>
-      <Text style={styles.cardText}>Farm · {searchLocationLabel}</Text>
-      <Text style={styles.cardText}>Offer · ₹{offerAmount.toLocaleString('en-IN')} total</Text>
-      <Text style={styles.privacyNote}>The driver sees the general area first. Your exact farm location is shared only after they accept.</Text>
-      <Text style={styles.hintText}>{reviewDrivers.length > 1
-        ? `Each driver has a limited time to respond. If they pass or do not reply, the next nearby driver is asked automatically. ${reviewDrivers.length} drivers are in this request queue.`
-        : 'The selected driver has a limited time to respond. You can try another driver if they are unavailable.'}</Text>
-    </View>
-    {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
-    <PrimaryButton label={loading ? 'Sending…' : `Request ${firstReviewDriver?.name || 'tractor driver'} now`} onPress={() => { void submitRequest(); }} loading={loading} />
+    {sentStatus !== 'waiting' && <View style={styles.sentActions}><PrimaryButton label="View bookings" onPress={onOpenBookings} /></View>}
   </Screen>;
 
   if (step === 'profile' && selectedDriver) return <Screen onBack={() => setStep('list')} title="Tractor driver" subtitle="Driver profile">
@@ -530,13 +483,7 @@ export default function TractorJobFlowScreen({
       <Text style={styles.privacyNote}>Your exact farm location is shared only after the driver accepts.</Text>
     </View>
     {!!error && <Text style={styles.errorText}>{error}</Text>}
-    <PrimaryButton
-      label="Review request"
-      onPress={() => reviewRequest([
-        selectedDriver.id,
-        ...matchingDrivers.filter((worker) => worker.id !== selectedDriver.id).map((worker) => worker.id),
-      ].slice(0, tractorBookingConfig.maxBroadcastDrivers))}
-    />
+    <PrimaryButton label={`Request ${selectedDriver.name}`} loading={loading} onPress={() => { void submitRequest([selectedDriver.id]); }} />
   </Screen>;
 
   return <Screen onBack={openDetails} title={tractorMode === 'with_tractor' ? 'Tractors near you' : 'Drivers near you'} subtitle={`${jobName} · ${durationHours} ${durationHours === 1 ? 'hour' : 'hours'} · ${startLabel}`}>
@@ -573,7 +520,11 @@ export default function TractorJobFlowScreen({
         <Text style={{ color: colors.primary, fontWeight: '800' }}>Edit job details</Text>
       </Pressable>
     </View>}
-    {!!matchingDrivers.length && <PrimaryButton label={`Review offer for ${Math.min(matchingDrivers.length, tractorBookingConfig.maxBroadcastDrivers)} drivers`} onPress={() => reviewRequest()} />}
+    {!!matchingDrivers.length && <PrimaryButton
+      label={`Request ${Math.min(matchingDrivers.length, tractorBookingConfig.maxBroadcastDrivers)} nearby ${matchingDrivers.length === 1 ? 'driver' : 'drivers'}`}
+      loading={loading}
+      onPress={() => { void submitRequest(matchingDrivers.slice(0, tractorBookingConfig.maxBroadcastDrivers).map((worker) => worker.id)); }}
+    />}
   </Screen>;
 }
 
@@ -693,6 +644,16 @@ const styles = StyleSheet.create({
   secondaryButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, marginTop: 14, marginBottom: 8, borderRadius: 16, borderWidth: 1, borderColor: colors.border },
   secondaryButtonText: { color: colors.text, fontSize: 14, fontWeight: '800' },
   successCard: { alignItems: 'center', padding: 24, borderRadius: radii.xl, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
+  closedOfferCard: { padding: 20, gap: 8, borderRadius: radii.xl, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
+  closedOfferIcon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22, backgroundColor: colors.warningSoft },
+  closedOfferLabel: { color: colors.warning, fontSize: 11, fontWeight: '800', letterSpacing: 0.8, marginTop: 4 },
+  closedOfferTitle: { color: colors.text, fontSize: 22, fontWeight: '800' },
+  closedOfferMeta: { color: colors.muted, fontSize: 15, lineHeight: 22 },
+  closedOfferDivider: { height: 1, backgroundColor: colors.border, marginVertical: 4 },
+  closedOfferPriceRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  closedOfferPrice: { color: colors.text, fontSize: 21, fontWeight: '800' },
+  closedOfferHint: { color: colors.muted, fontSize: 14, lineHeight: 21, marginTop: 4 },
+  sentActions: { gap: 12, marginTop: 20 },
   successTitle: { color: colors.text, fontSize: 18, fontWeight: '800', textAlign: 'center', marginTop: 10 },
   cardTitle: { color: colors.text, fontSize: 16, fontWeight: '800' },
   cardText: { color: colors.muted, fontSize: 13, lineHeight: 19, marginTop: 3 },
