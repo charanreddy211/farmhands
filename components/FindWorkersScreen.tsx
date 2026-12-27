@@ -48,21 +48,8 @@ const DEFAULT_DISTANCE = 10;
 const DISTANCE_PREFERENCE_KEY = 'farmhands.worker-distance';
 const SERVICE_TAB_PREFERENCE_KEY = 'farmhands.find-service-tab.v1';
 type SearchServiceType = 'labour' | 'tractor';
-const REQUESTED_WORKER_PERIODS_KEY = 'farmhands.requested-worker-periods.v1';
 
 type LocatedFarm = FarmLocation & { latitude: number; longitude: number };
-type RequestedWorkerPeriod = { workerId: string; from: string; to: string };
-
-function isRequestedWorkerPeriod(value: unknown): value is RequestedWorkerPeriod {
-  if (typeof value !== 'object' || value === null
-    || !('workerId' in value) || !('from' in value) || !('to' in value)) return false;
-  return typeof value.workerId === 'string'
-    && typeof value.from === 'string'
-    && typeof value.to === 'string'
-    && /^\d{4}-\d{2}-\d{2}$/.test(value.from)
-    && /^\d{4}-\d{2}-\d{2}$/.test(value.to)
-    && value.from <= value.to;
-}
 
 function Icon({ name, size = 20, color = colors.text }: { name: keyof typeof Ionicons.glyphMap; size?: number; color?: string }) {
   return <Ionicons name={name} size={size} color={color} />;
@@ -224,9 +211,6 @@ export default function FindWorkersScreen({
   const [cacheWarning, setCacheWarning] = useState('');
   const [retryAttempt, setRetryAttempt] = useState(0);
   const [selectedWorkersById, setSelectedWorkersById] = useState<Record<string, WorkerProfile>>({});
-  const [requestedWorkerPeriods, setRequestedWorkerPeriods] = useState<RequestedWorkerPeriod[]>([]);
-  const [requestedWorkersLoaded, setRequestedWorkersLoaded] = useState(false);
-  const [requestedWorkersStorageWarning, setRequestedWorkersStorageWarning] = useState('');
   const [selectedWorkerId, setSelectedWorkerId] = useState<string | null>(null);
   const [tractorMode, setTractorMode] = useState<'with_tractor' | 'driver_only' | 'all'>('with_tractor');
   const [tractorDurationHours, setTractorDurationHours] = useState<number>(tractorBookingConfig.durationHours[0]);
@@ -253,31 +237,6 @@ export default function FindWorkersScreen({
     return () => { active = false; };
     // Restore once per account. Date changes must not reset the selected tab.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [farmerId]);
-
-  useEffect(() => {
-    let active = true;
-    setRequestedWorkersLoaded(false);
-    setRequestedWorkerPeriods([]);
-    setRequestedWorkersStorageWarning('');
-    AsyncStorage.getItem(`${REQUESTED_WORKER_PERIODS_KEY}.${farmerId}`)
-      .then((saved) => {
-        if (saved === null) return;
-        const periods: unknown = JSON.parse(saved);
-        if (!Array.isArray(periods) || !periods.every(isRequestedWorkerPeriod)) {
-          throw new Error('Saved request history is invalid.');
-        }
-        if (active) setRequestedWorkerPeriods(periods);
-      })
-      .catch((storageError) => {
-        if (active) setRequestedWorkersStorageWarning(storageError instanceof Error
-          ? `Could not load sent-worker history: ${storageError.message}`
-          : 'Could not load sent-worker history.');
-      })
-      .finally(() => {
-        if (active) setRequestedWorkersLoaded(true);
-      });
-    return () => { active = false; };
   }, [farmerId]);
 
   useEffect(() => {
@@ -421,7 +380,7 @@ export default function FindWorkersScreen({
     let active = true;
     let slowTimer: ReturnType<typeof setTimeout> | null = null;
     const controller = new AbortController();
-    if (serviceTabLoadedFor !== farmerId || !distanceReady || !location || !requestedWorkersLoaded) {
+    if (serviceTabLoadedFor !== farmerId || !distanceReady || !location) {
       setLoading(false);
       setSlowNetwork(false);
       setResult(null);
@@ -487,7 +446,7 @@ export default function FindWorkersScreen({
       if (slowTimer) clearTimeout(slowTimer);
       controller.abort();
     };
-  }, [searchParams, retryAttempt, distanceReady, location, requestedWorkersLoaded, serviceTabLoadedFor, farmerId]);
+  }, [searchParams, retryAttempt, distanceReady, location, serviceTabLoadedFor, farmerId]);
 
   async function loadMoreWorkers() {
     if (!result?.hasMore || loadingMore || loading || offlineResults) return;
@@ -518,13 +477,11 @@ export default function FindWorkersScreen({
     ];
   }, [calendarMonth]);
 
+  // The API filters confirmed bookings and active invitations. Local sent
+  // history can outlive a decline or cancellation and must not hide workers.
   const visibleWorkers = useMemo(
-    () => result?.workers.filter((worker) =>
-      worker.id !== farmerId
-      && (serviceType === 'tractor' || !requestedWorkerPeriods.some((period) =>
-        period.workerId === worker.id && period.from <= to && period.to >= from))
-    ) ?? [],
-    [farmerId, from, requestedWorkerPeriods, result, serviceType, to],
+    () => result?.workers.filter((worker) => worker.id !== farmerId) ?? [],
+    [farmerId, result],
   );
   const selectedWorker = visibleWorkers.find((worker) => worker.id === selectedWorkerId) ?? null;
   const selectedWorkerIds = Object.keys(selectedWorkersById);
@@ -549,8 +506,7 @@ export default function FindWorkersScreen({
     }
     return derived;
   }, [result, visibleWorkers]);
-  const availablePeopleCount = availableWorkers
-    .reduce((total, worker) => total + (worker.groupSize ?? 1), 0);
+  const availablePeopleCount = result?.availablePeopleCount ?? 0;
   const countForRange = (range: typeof DISTANCE_RANGES[number]) => result?.rangeCounts?.[range] ?? 0;
   const selectedRangeCount = countForRange(distance);
   const widerRange = DISTANCE_RANGES.find((range) => range > distance && countForRange(range) > selectedRangeCount);
@@ -929,22 +885,9 @@ export default function FindWorkersScreen({
       selectedWorkers={Object.values(selectedWorkersById)}
       initialDates={{ from, to }}
       onBackToSearch={() => setWorkRequestOpen(false)}
-      onRequestCreated={async () => {
-        const periods = [
-          ...requestedWorkerPeriods,
-          ...selectedWorkerIds.map((workerId) => ({ workerId, from, to })),
-        ];
-        setRequestedWorkerPeriods(periods);
+      onRequestCreated={() => {
         setSelectedWorkersById({});
         setRetryAttempt((attempt) => attempt + 1);
-        setRequestedWorkersStorageWarning('');
-        try {
-          await AsyncStorage.setItem(`${REQUESTED_WORKER_PERIODS_KEY}.${farmerId}`, JSON.stringify(periods));
-        } catch (storageError) {
-          setRequestedWorkersStorageWarning(storageError instanceof Error
-            ? `Request sent, but sent-worker history could not be saved: ${storageError.message}`
-            : 'Request sent, but sent-worker history could not be saved.');
-        }
       }}
       onViewRequests={() => onOpenBookings('pending')}
     />;
@@ -1103,7 +1046,6 @@ export default function FindWorkersScreen({
       </View>}
       {!!cacheWarning && <Text style={styles.errorText} accessibilityRole="alert">{cacheWarning}</Text>}
       {!!distanceStorageWarning && <Text style={styles.errorText} accessibilityRole="alert">{distanceStorageWarning}</Text>}
-      {!!requestedWorkersStorageWarning && <Text style={styles.errorText} accessibilityRole="alert">{requestedWorkersStorageWarning}</Text>}
       {!!locationError && <Text style={styles.errorText} accessibilityRole="alert">{locationError}</Text>}
 
       {slowNetwork && !slowWarningDismissed && <View style={styles.slowNetworkCard} accessibilityRole="alert">
