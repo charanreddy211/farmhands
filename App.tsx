@@ -60,6 +60,7 @@ type TractorFlowSelection = {
   initialWorkerId?: string;
   initialWorkerName?: string;
   scheduledDate: string;
+  scheduledTime?: string;
   tractorMode: 'with_tractor' | 'driver_only';
   durationHours: number;
   farmId: string | null;
@@ -1142,6 +1143,7 @@ export default function App() {
           initialWorkerId={tractorFlowSelection?.initialWorkerId ?? null}
           initialWorkerName={tractorFlowSelection?.initialWorkerName}
           initialScheduledDate={tractorFlowSelection?.scheduledDate ?? null}
+          initialScheduledTime={tractorFlowSelection?.scheduledTime}
           initialTractorMode={tractorFlowSelection?.tractorMode ?? 'with_tractor'}
           initialDurationHours={tractorFlowSelection?.durationHours}
           initialFarmId={tractorFlowSelection?.farmId}

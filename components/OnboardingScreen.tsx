@@ -318,7 +318,7 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
         <Ionicons name="chevron-back" size={22} color="#2563EB" />
       </Pressable>
       <View style={styles.titleBlock}>
-        <Text style={styles.title}>{step === 'role'
+        <Text style={styles.title} accessibilityRole="header">{step === 'role'
           ? <>Choose your <Text style={styles.titleAccent}>role</Text></>
           : step === 'language'
             ? <>Choose your <Text style={styles.titleAccent}>language</Text></>
@@ -420,7 +420,7 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
       <AppTextInput style={styles.input} value={rate} onChangeText={(value) => { clearFieldError('rate'); setRate(value); }} placeholder="Enter amount" placeholderTextColor="#94A3B8" keyboardType="number-pad" />
       <FieldError message={fieldError?.field === 'rate' ? fieldError.message : undefined} />
       <Text style={styles.fieldLabel}>HOW FAR CAN YOU TRAVEL?</Text>
-      <View style={styles.chipRow}>{['10', '15', '25'].map((value) => <OptionChip key={value} label={`${value} km`} selected={travelRadius === value} onPress={() => { clearFieldError('travelRadius'); setTravelRadius(value); }} />)}</View>
+      <View style={styles.chipRow}>{['10', '15', '25'].map((value) => <OptionChip key={value} label={`${value} km`} single selected={travelRadius === value} onPress={() => { clearFieldError('travelRadius'); setTravelRadius(value); }} />)}</View>
       <FieldError message={fieldError?.field === 'travelRadius' ? fieldError.message : undefined} />
       <PlaceAutocompleteField
         label="WORK LOCATION"
@@ -458,7 +458,7 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
 
     {!!error && <Text style={styles.error} accessibilityRole="alert">{error}</Text>}
     <View style={styles.actions}>
-      <Pressable testID="onboarding-continue" style={[styles.continueButton, loading && styles.disabled]} onPress={() => {
+      <Pressable testID="onboarding-continue" accessibilityRole="button" accessibilityLabel={step === 'farmer' ? 'Finish setup' : 'Continue'} accessibilityState={{ disabled: loading, busy: loading }} style={[styles.continueButton, loading && styles.disabled]} onPress={() => {
         continueSetup();
       }} disabled={loading}>
         {loading ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.continueText}>{step === 'farmer' ? 'Finish setup' : 'Continue'}</Text>}
@@ -468,7 +468,7 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
 }
 
 function SetupChoice({ selected, icon, title, description, onPress }: { selected: boolean; icon: keyof typeof MaterialCommunityIcons.glyphMap; title: string; description: string; onPress: () => void }) {
-  return <Pressable style={[styles.setupChoice, selected && styles.setupChoiceSelected]} onPress={onPress} accessibilityRole="radio" accessibilityState={{ selected }}>
+  return <Pressable style={[styles.setupChoice, selected && styles.setupChoiceSelected]} onPress={onPress} accessibilityRole="radio" accessibilityLabel={title} accessibilityHint={description} accessibilityState={{ checked: selected }}>
     <View style={styles.setupChoiceIcon}><ServiceIcon icon={icon} color="#2563EB" /></View>
     <View style={styles.setupChoiceCopy}><Text style={styles.setupChoiceTitle}>{title}</Text><Text style={styles.setupChoiceDescription}>{description}</Text></View>
     <View style={[styles.setupChoiceCheck, selected && styles.setupChoiceCheckSelected]}>{selected && <Ionicons name="checkmark" size={17} color="#FFFFFF" />}</View>
@@ -482,8 +482,8 @@ function ServiceIcon({ icon, color }: { icon: keyof typeof MaterialCommunityIcon
   return <MaterialCommunityIcons name={icon} size={24} color={color} />;
 }
 
-function OptionChip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
-  return <Pressable style={[styles.optionChip, selected && styles.optionChipSelected]} onPress={onPress}><Text style={[styles.optionChipText, selected && styles.optionChipTextSelected]}>{label}</Text></Pressable>;
+function OptionChip({ label, selected, single = false, onPress }: { label: string; selected: boolean; single?: boolean; onPress: () => void }) {
+  return <Pressable style={[styles.optionChip, selected && styles.optionChipSelected]} onPress={onPress} accessibilityRole={single ? 'radio' : 'checkbox'} accessibilityState={{ checked: selected }}><Text style={[styles.optionChipText, selected && styles.optionChipTextSelected]}>{label}</Text></Pressable>;
 }
 
 function FieldError({ message }: { message?: string }) {
@@ -492,13 +492,13 @@ function FieldError({ message }: { message?: string }) {
 
 const styles = StyleSheet.create({
   choiceList: { gap: spacing.md },
-  page: { flexGrow: 1, width: '100%', maxWidth: 760, alignSelf: 'center', padding: spacing.xl, paddingTop: spacing.xxxl, paddingBottom: 26, backgroundColor: 'transparent' },
-  topBar: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md, marginBottom: 18 },
+  page: { flexGrow: 1, width: '100%', maxWidth: 560, alignSelf: 'center', paddingHorizontal: spacing.lg, paddingTop: spacing.xl, paddingBottom: spacing.xl, backgroundColor: 'transparent' },
+  topBar: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md, marginBottom: spacing.lg },
   titleBlock: { flex: 1 },
   stepBackButton: { ...appHeaderButton },
-  title: { color: colors.text, fontSize: 32, lineHeight: 39, fontWeight: '800', letterSpacing: -0.7 },
+  title: { color: colors.text, fontSize: 27, lineHeight: 34, fontWeight: '800', letterSpacing: -0.5 },
   titleAccent: { color: colors.primary },
-  subtitle: { color: colors.muted, fontSize: 16, lineHeight: 23, marginTop: 8 },
+  subtitle: { color: colors.muted, fontSize: 15, lineHeight: 21, marginTop: 4 },
   roleCard: { minHeight: 96, borderRadius: radii.xl, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, padding: spacing.lg, marginBottom: 14, flexDirection: 'row', alignItems: 'center', gap: spacing.md, ...shadows.card },
   selectedCard: { borderColor: colors.primary, borderWidth: 2, backgroundColor: colors.primarySoft },
   setupChoice: { minHeight: 88, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, padding: 14, marginBottom: 12, flexDirection: 'row', alignItems: 'center', gap: spacing.md, ...shadows.card },
@@ -516,10 +516,10 @@ const styles = StyleSheet.create({
   roleCopy: { flex: 1 },
   roleTitle: { color: colors.text, fontSize: 18, fontWeight: '700' },
   roleDescription: { color: colors.muted, fontSize: 14, marginTop: 4 },
-  fieldLabel: { color: colors.muted, fontWeight: '800', fontSize: 13, letterSpacing: 0.8, marginTop: 22, marginBottom: 12 },
+  fieldLabel: { color: colors.muted, fontWeight: '700', fontSize: 13, letterSpacing: 0.5, marginTop: 16, marginBottom: 8 },
   optionalLabel: { color: '#98A2B3', fontWeight: '500', letterSpacing: 0 },
   languageRow: { flexDirection: 'column', gap: 14 },
-  languageChoice: { minHeight: 82, paddingHorizontal: 20, borderRadius: radii.xl, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', ...shadows.card },
+  languageChoice: { minHeight: 64, paddingHorizontal: 16, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', ...shadows.card },
   languageCopy: { alignItems: 'flex-start', gap: 3 },
   languageSelected: { borderColor: colors.primary, borderWidth: 2 },
   languageDisabled: { opacity: 0.55 },
@@ -548,19 +548,19 @@ const styles = StyleSheet.create({
   rateTabText: { color: '#475569', fontSize: 12, fontWeight: '700' },
   rateTabTextSelected: { color: '#FFFFFF' },
   rateUnit: { color: colors.muted, fontSize: 12, marginTop: -4, marginBottom: 8 },
-  optionChip: { borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, paddingHorizontal: 13, paddingVertical: 10 },
+  optionChip: { minHeight: 44, justifyContent: 'center', borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, paddingHorizontal: 13, paddingVertical: 8 },
   optionChipSelected: { borderColor: colors.primary, backgroundColor: colors.primary },
-  optionChipText: { color: colors.text, fontSize: 12, fontWeight: '700' },
+  optionChipText: { color: colors.text, fontSize: 14, fontWeight: '700' },
   optionChipTextSelected: { color: '#FFFFFF' },
   infoBox: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.primarySoft, borderRadius: radii.md, padding: 13, marginTop: 8 },
   infoText: { flex: 1, color: colors.muted, fontSize: 12, lineHeight: 17 },
   hint: { color: colors.muted, fontSize: 13, lineHeight: 18, marginTop: 8 },
   error: { color: colors.danger, fontSize: 13, marginTop: 14 },
   fieldError: { color: colors.danger, fontSize: 12, lineHeight: 17, marginTop: -4, marginBottom: 8 },
-  actions: { flexDirection: 'row', marginTop: 'auto', paddingTop: 30 },
+  actions: { flexDirection: 'row', marginTop: 'auto', paddingTop: spacing.xl },
   backButton: { minHeight: 56, borderRadius: radii.xl, paddingHorizontal: 20, justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   backText: { color: colors.text, fontWeight: '700' },
-  continueButton: { flex: 1, minHeight: 58, borderRadius: radii.xl, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.primary, ...shadows.card },
-  continueText: { color: '#FFFFFF', fontWeight: '700', fontSize: 18 },
+  continueButton: { flex: 1, minHeight: 56, borderRadius: radii.lg, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.primary, ...shadows.card },
+  continueText: { color: '#FFFFFF', fontWeight: '700', fontSize: 16 },
   disabled: { opacity: 0.65 },
 });

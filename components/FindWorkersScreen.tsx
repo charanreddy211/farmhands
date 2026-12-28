@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ActivityIndicator, Animated, Easing, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Animated, AppState, Easing, Modal, Platform, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import Text from './AppText';
 import AppTextInput from './AppTextInput';
 import FullScreenLoader from './FullScreenLoader';
@@ -8,6 +8,7 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import PlaceAutocompleteField from './PlaceAutocompleteField';
 import { FarmLocation, updateProfile } from '../api/profile';
 import WorkRequestForm from './WorkRequestForm';
+import TractorAvailabilityPicker from './TractorAvailabilityPicker';
 import { autocompletePlaces, fetchPlaceDetails, PlaceDetails } from '../api/places';
 import { fetchWorkers, saveWorkerSearchAlert, FarmerAlert, WorkerProfile, WorkerSearchParams, WorkerSearchResponse } from '../api/workers';
 import { tractorBookingConfig } from '../api/tractor-booking-config';
@@ -31,6 +32,7 @@ type Props = {
     initialWorkerId?: string;
     initialWorkerName?: string;
     scheduledDate: string;
+    scheduledTime?: string;
     tractorMode: 'with_tractor' | 'driver_only';
     durationHours: number;
     farmId: string | null;
@@ -59,6 +61,12 @@ function dateKey(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
+function farmToday(date: Date): string {
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date);
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((item) => item.type === type)?.value;
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
+
 function canSearchSameDay(now: Date): boolean {
   const hour = Number(new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Kolkata',
@@ -83,6 +91,17 @@ function dateLabel(value: string, includeYear = false): string {
     month: 'short',
     ...(includeYear ? { year: 'numeric' } : {}),
   });
+}
+
+function displaySlotTime(value: string): string {
+  const [hour, minute] = value.split(':').map(Number);
+  return `${hour % 12 || 12}:${String(minute).padStart(2, '0')} ${hour < 12 ? 'am' : 'pm'}`;
+}
+
+function suggestedDuration(worker: WorkerProfile): number {
+  const interval = worker.availableIntervals?.[0];
+  const minutes = interval ? Math.floor((Date.parse(interval.endAt) - Date.parse(interval.startAt)) / 60000) : 60;
+  return Math.max(1, Math.min(60, Number.isFinite(minutes) ? minutes : 60)) / 60;
 }
 
 function dateChipLabel(value: string, relativeTo?: string): string {
@@ -133,7 +152,7 @@ function makeSearchParams(input: {
     workedWithMe: input.workedWithMe,
     serviceType: input.serviceType,
     ...(input.serviceType === 'tractor' ? { tractorMode: input.tractorMode } : {}),
-    ...(input.serviceType === 'tractor' ? { durationHours: input.tractorDurationHours } : {}),
+    ...(input.serviceType === 'tractor' && input.tractorDurationHours > 0 ? { durationHours: input.tractorDurationHours } : {}),
   };
 }
 
@@ -152,6 +171,8 @@ export default function FindWorkersScreen({
   initialWorkerToRequest,
   onInitialWorkerRequestConsumed,
 }: Props) {
+  const { width, fontScale } = useWindowDimensions();
+  const compactRadius = width >= 360 && fontScale <= 1.2;
   const [serviceType, setServiceType] = useState<SearchServiceType>('labour');
   const [serviceTabLoadedFor, setServiceTabLoadedFor] = useState<string | null>(null);
   const [serviceTabWarning, setServiceTabWarning] = useState('');
@@ -162,7 +183,7 @@ export default function FindWorkersScreen({
     return () => clearInterval(interval);
   }, []);
   const now = new Date(clockTick);
-  const today = dateKey(now);
+  const today = farmToday(now);
   // Tractor availability is a live signal, so farmers may search Today at any
   // time. The 7 a.m. same-day cutoff applies to labour availability only.
   const sameDaySearchAvailable = serviceType === 'tractor' || canSearchSameDay(now);
@@ -184,6 +205,7 @@ export default function FindWorkersScreen({
   const [pickingDates, setPickingDates] = useState(false);
   const [selectingEndDate, setSelectingEndDate] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [slotWorker, setSlotWorker] = useState<WorkerProfile | null>(null);
   const [moreDistancesOpen, setMoreDistancesOpen] = useState(false);
   const [distance, setDistance] = useState<typeof DISTANCE_RANGES[number]>(DEFAULT_DISTANCE);
   const [distanceReady, setDistanceReady] = useState(false);
@@ -202,6 +224,8 @@ export default function FindWorkersScreen({
   const [locationError, setLocationError] = useState('');
   const [distanceStorageWarning, setDistanceStorageWarning] = useState('');
   const [result, setResult] = useState<WorkerSearchResponse | null>(null);
+  const resultRef = useRef<WorkerSearchResponse | null>(null);
+  useEffect(() => { resultRef.current = result; }, [result]);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [slowNetwork, setSlowNetwork] = useState(false);
@@ -213,7 +237,7 @@ export default function FindWorkersScreen({
   const [selectedWorkersById, setSelectedWorkersById] = useState<Record<string, WorkerProfile>>({});
   const [selectedWorkerId, setSelectedWorkerId] = useState<string | null>(null);
   const [tractorMode, setTractorMode] = useState<'with_tractor' | 'driver_only' | 'all'>('with_tractor');
-  const [tractorDurationHours, setTractorDurationHours] = useState<number>(tractorBookingConfig.durationHours[0]);
+  const [tractorDurationHours, setTractorDurationHours] = useState<number>(0);
   const [workRequestOpen, setWorkRequestOpen] = useState(false);
   const [savingAlert, setSavingAlert] = useState(false);
   const [alertSaved, setAlertSaved] = useState(false);
@@ -448,6 +472,38 @@ export default function FindWorkersScreen({
     };
   }, [searchParams, retryAttempt, distanceReady, location, serviceTabLoadedFor, farmerId]);
 
+  useEffect(() => {
+    if (serviceType !== 'tractor' || !location || !distanceReady || serviceTabLoadedFor !== farmerId) return;
+    let active = true;
+    let refreshing = false;
+    const controller = new AbortController();
+    const refreshAvailability = async () => {
+      if (!active || refreshing || AppState.currentState !== 'active') return;
+      refreshing = true;
+      try {
+        const previous = resultRef.current;
+        const pageCount = Math.max(1, previous?.page ?? 1);
+        const pages = await Promise.all(Array.from({ length: pageCount }, (_, index) =>
+          fetchWorkers({ ...searchParams, page: index + 1, ...(previous ? { pageSize: previous.pageSize } : {}) }, controller.signal)
+        ));
+        if (!active) return;
+        const lastPage = pages[pages.length - 1];
+        const workers = [...new Map(pages.flatMap((page) => page.workers).map((worker) => [worker.id, worker])).values()];
+        setResult((current) => (current?.page ?? 1) > pageCount ? current : { ...lastPage, workers });
+        setOfflineResults(false);
+      } catch {
+        // Keep the last result visible during a temporary network interruption.
+      } finally {
+        refreshing = false;
+      }
+    };
+    const interval = setInterval(() => { void refreshAvailability(); }, 30000);
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void refreshAvailability();
+    });
+    return () => { active = false; controller.abort(); clearInterval(interval); subscription.remove(); };
+  }, [serviceType, searchParams, location, distanceReady, serviceTabLoadedFor, farmerId]);
+
   async function loadMoreWorkers() {
     if (!result?.hasMore || loadingMore || loading || offlineResults) return;
     setLoadingMore(true);
@@ -556,7 +612,7 @@ export default function FindWorkersScreen({
       setTo(today);
       setSelectingEndDate(false);
       setTractorMode('with_tractor');
-      setTractorDurationHours(tractorBookingConfig.durationHours[0]);
+      setTractorDurationHours(0);
     }
   }
 
@@ -656,7 +712,7 @@ export default function FindWorkersScreen({
     setQuery('');
     if (serviceType === 'tractor') {
       setTractorMode('with_tractor');
-      setTractorDurationHours(tractorBookingConfig.durationHours[0]);
+      setTractorDurationHours(0);
     }
     setAlertSaved(false);
   }
@@ -746,7 +802,7 @@ export default function FindWorkersScreen({
         </View>
         <View style={styles.quickActions}>
           <Pill label="Tomorrow" onPress={() => setQuickDateRange('tomorrow')} />
-          <Pill label="This weekend" onPress={() => setQuickDateRange('weekend')} />
+          {serviceType !== 'tractor' && <Pill label="This weekend" onPress={() => setQuickDateRange('weekend')} />}
         </View>
         <View style={styles.summaryCard}>
           <Text style={styles.summaryTitle}>{rangeLabel(from, to)} · {daysBetween(from, to)} {daysBetween(from, to) === 1 ? 'day' : 'days'}</Text>
@@ -970,24 +1026,22 @@ export default function FindWorkersScreen({
 
       <View style={styles.distancePanel}>
         <View style={styles.distancePanelHeading}>
-          <View>
             <Text style={styles.distancePanelTitle}>Search radius</Text>
             <Pressable style={styles.originButton} onPress={() => {
               setOriginQuery(originLabel);
               setOriginPickerOpen(true);
               setOriginError('');
-            }} accessibilityRole="button">
+            }} accessibilityRole="button" accessibilityLabel={location ? `Search location: ${originLabel || 'selected location'}` : 'Choose a farm or location'}>
               <Icon name="location-outline" size={16} color={colors.primary} />
               <Text style={styles.originButtonText} numberOfLines={1}>{location ? `From ${originLabel || 'selected location'}` : 'Choose a farm or location'}</Text>
               <Icon name="chevron-down" size={15} color={colors.muted} />
             </Pressable>
-          </View>
         </View>
-        <View style={styles.distanceChips}>
+        <View style={[styles.distanceChips, !compactRadius && styles.distanceChipsWrap]}>
           {QUICK_DISTANCE_RANGES.map((range) => (
             <Pressable
               key={range}
-              style={[styles.distanceChip, distance === range && styles.distanceChipSelected]}
+              style={[styles.distanceChip, !compactRadius && styles.distanceChipWrap, distance === range && styles.distanceChipSelected]}
               onPress={() => { void selectDistance(range); }}
               testID={`find-radius-${range}`}
               accessibilityRole="button"
@@ -999,7 +1053,7 @@ export default function FindWorkersScreen({
             </Pressable>
           ))}
           <Pressable
-            style={[styles.distanceChip, distance > 5 && styles.distanceChipSelected]}
+            style={[styles.distanceChip, !compactRadius && styles.distanceChipWrap, distance > 5 && styles.distanceChipSelected]}
             onPress={() => setMoreDistancesOpen(true)}
             accessibilityRole="button"
             accessibilityState={{ selected: distance > 5, expanded: moreDistancesOpen }}
@@ -1011,7 +1065,7 @@ export default function FindWorkersScreen({
         </View>
       </View>
 
-      {serviceType === 'tractor' && (tractorMode !== 'with_tractor' || tractorDurationHours !== tractorBookingConfig.durationHours[0]) && <View style={styles.activeTractorFilters}>
+      {serviceType === 'tractor' && (tractorMode !== 'with_tractor' || tractorDurationHours !== 0) && <View style={styles.activeTractorFilters}>
         {tractorMode !== 'with_tractor' && <Pressable
           style={styles.activeTractorFilter}
           onPress={() => { setTractorMode('with_tractor'); setSelectedWorkersById({}); setResult(null); setAlertSaved(false); }}
@@ -1021,9 +1075,9 @@ export default function FindWorkersScreen({
           <Text style={styles.activeTractorFilterText}>{tractorMode === 'driver_only' ? 'Driver only' : 'All services'}</Text>
           <Icon name="close-circle" size={16} color={colors.primary} />
         </Pressable>}
-        {tractorDurationHours !== tractorBookingConfig.durationHours[0] && <Pressable
+        {tractorDurationHours !== 0 && <Pressable
           style={styles.activeTractorFilter}
-          onPress={() => { setTractorDurationHours(tractorBookingConfig.durationHours[0]); setSelectedWorkersById({}); setResult(null); setAlertSaved(false); }}
+          onPress={() => { setTractorDurationHours(0); setSelectedWorkersById({}); setResult(null); setAlertSaved(false); }}
           accessibilityRole="button"
           accessibilityLabel="Remove duration filter and return to default duration"
         >
@@ -1098,6 +1152,7 @@ export default function FindWorkersScreen({
           <Text style={styles.widenButtonText}>Widen to {widerRange} km</Text>
           <Icon name="arrow-forward" size={17} color={colors.primary} />
         </Pressable>}
+        {serviceType === 'tractor' && <Pressable onPress={() => setRetryAttempt((attempt) => attempt + 1)} accessibilityRole="button"><Text style={styles.retryText}>Refresh availability</Text></Pressable>}
         <Pressable onPress={resetFilters} accessibilityRole="button"><Text style={styles.retryText}>Clear filters</Text></Pressable>
       </View>}
 
@@ -1150,7 +1205,7 @@ export default function FindWorkersScreen({
         {availableWorkers.map((worker) => {
           const selected = Boolean(selectedWorkersById[worker.id]);
           const selectionDisabled = offlineResults || loading;
-          return <View key={worker.id} style={[styles.workerCard, selected && styles.workerCardSelected]}>
+          return <View key={worker.id} style={[styles.workerCard, serviceType === 'tractor' && styles.tractorCard, selected && styles.workerCardSelected]}>
             <Pressable
               style={styles.workerInfo}
               onPress={() => setSelectedWorkerId(worker.id)}
@@ -1162,9 +1217,17 @@ export default function FindWorkersScreen({
               <View style={styles.nameAndBadge}>
                 <Text style={styles.workerName}>{worker.name}</Text>
                 <View style={styles.availableBadge}><Text style={styles.availableBadgeText}>{serviceType === 'tractor'
-                  ? 'AVAILABLE'
+                  ? 'FREE TIMES'
                   : `${worker.groupSize ?? 1} ${(worker.groupSize ?? 1) === 1 ? 'PERSON' : 'PEOPLE'} FREE`}</Text></View>
               </View>
+              {serviceType === 'tractor' && worker.nextAvailableDate && worker.nextAvailableTime && <View style={styles.nextFreeCard}>
+                <View style={styles.nextFreeIcon}><Icon name="time-outline" size={21} color={colors.success} /></View>
+                <View style={styles.nextFreeCopy}>
+                  <Text style={styles.nextFreeLabel}>{worker.currentJobInProgress ? 'Expected next free' : 'Next free slot'} · {dateChipLabel(worker.nextAvailableDate, today)}</Text>
+                  <Text style={styles.nextFreeTime}>{displaySlotTime(worker.nextAvailableTime)}</Text>
+                  {worker.currentJobInProgress && <Text style={styles.workerMeta}>Working on another farm</Text>}
+                </View>
+              </View>}
               <Text style={styles.workerMeta}>
                 {worker.rating === null ? 'No ratings yet' : `★ ${worker.rating.toFixed(1)} · ${worker.reviewCount} reviews`}
                 {worker.distanceKm === null ? '' : ` · About ${worker.distanceKm.toFixed(1)} km away${worker.distanceIsApproximate ? ' (straight-line estimate)' : ''}`}
@@ -1190,8 +1253,8 @@ export default function FindWorkersScreen({
                 </View>
               </View>
             </Pressable>
-            <Pressable
-              style={[styles.selectionBox, selected && styles.selectionBoxSelected, selectionDisabled && styles.selectionBoxDisabled]}
+            {serviceType !== 'tractor' && <Pressable
+              style={styles.selectionTarget}
               onPress={() => toggleWorker(worker)}
               testID={`find-worker-select-${worker.id}`}
               disabled={selectionDisabled}
@@ -1199,8 +1262,16 @@ export default function FindWorkersScreen({
               accessibilityLabel={`Select ${worker.name}`}
               accessibilityState={{ checked: selected, disabled: selectionDisabled }}
             >
-              {selected && <Icon name="checkmark" size={20} color="#FFFFFF" />}
-            </Pressable>
+              <View style={[styles.selectionBox, selected && styles.selectionBoxSelected, selectionDisabled && styles.selectionBoxDisabled]}>
+                {selected && <Icon name="checkmark" size={20} color="#FFFFFF" />}
+              </View>
+            </Pressable>}
+            {serviceType === 'tractor' && <Pressable style={styles.tractorTimesButton} disabled={selectionDisabled}
+              onPress={() => setSlotWorker(worker)} accessibilityRole="button" accessibilityLabel={`View free times for ${worker.name}`}>
+              <Icon name="calendar-outline" size={17} color={colors.primary} />
+              <Text style={styles.workerProfileHint}>View free times</Text>
+              <Icon name="arrow-forward" size={16} color={colors.primary} />
+            </Pressable>}
           </View>;
         })}
         {result.hasMore && <Pressable
@@ -1228,7 +1299,7 @@ export default function FindWorkersScreen({
             initialWorkerName: selectedWorkersById[selectedWorkerIds[0]]?.name,
             scheduledDate: from,
             tractorMode: tractorMode === 'driver_only' ? 'driver_only' : 'with_tractor',
-            durationHours: tractorDurationHours,
+            durationHours: tractorDurationHours || tractorBookingConfig.durationHours[0],
             farmId: originFarmId,
           location: location ? { address: originLabel, ...location, areaName: originAreaName } : null,
           });
@@ -1246,6 +1317,18 @@ export default function FindWorkersScreen({
       <BottomTab label="Profile" icon="person-outline" onPress={onOpenProfile} />
     </View>
 
+    {slotWorker && <TractorAvailabilityPicker key={slotWorker.id} worker={slotWorker} date={from}
+      initialDuration={tractorDurationHours || suggestedDuration(slotWorker)} onClose={() => setSlotWorker(null)}
+      onContinue={(scheduledTime, durationHours) => {
+        const worker = slotWorker;
+        setSlotWorker(null);
+        onOpenTractorFlow({
+          initialWorkerId: worker.id, initialWorkerName: worker.name, scheduledDate: from, scheduledTime,
+          tractorMode: worker.tractorServiceMode === 'driver_only' ? 'driver_only' : 'with_tractor',
+          durationHours, farmId: originFarmId,
+          location: location ? { address: originLabel, ...location, areaName: originAreaName } : null,
+        });
+      }} />}
     <Modal visible={filtersOpen} transparent animationType="slide" onRequestClose={() => setFiltersOpen(false)}>
       <View style={styles.modalBackdrop}>
         <Pressable style={StyleSheet.absoluteFill} onPress={() => setFiltersOpen(false)} accessibilityRole="button" accessibilityLabel="Dismiss filters by tapping outside" />
@@ -1282,7 +1365,9 @@ export default function FindWorkersScreen({
                 <FilterPill label="Tractor + driver" selected={tractorMode === 'with_tractor'} onPress={() => { setTractorMode('with_tractor'); setSelectedWorkersById({}); setResult(null); setAlertSaved(false); }} />
                 <FilterPill label="Driver only" selected={tractorMode === 'driver_only'} onPress={() => { setTractorMode('driver_only'); setSelectedWorkersById({}); setResult(null); setAlertSaved(false); }} />
               </FilterSection>
-              <FilterSection title="How long do you need it?">
+              <FilterSection title="Work duration">
+                <FilterPill label="Any free time" selected={tractorDurationHours === 0}
+                  onPress={() => { setTractorDurationHours(0); setSelectedWorkersById({}); setResult(null); setAlertSaved(false); }} />
                 {tractorBookingConfig.durationHours.map((hours) => <FilterPill
                   key={hours}
                   label={`${hours} ${hours === 1 ? 'hour' : 'hours'}`}
@@ -1459,8 +1544,8 @@ function BottomTab({ label, icon, selected, disabled, badgeCount = 0, onPress }:
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: 'transparent' },
-  content: { width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: 20, paddingTop: 18, paddingBottom: 20 },
-  headingRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 14, marginBottom: 14 },
+  content: { width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 12, paddingBottom: 14 },
+  headingRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10, marginBottom: 8 },
   headingActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   headingCopy: { flex: 1 },
   heading: { color: colors.text, fontSize: 30, lineHeight: 36, fontWeight: '800', letterSpacing: -0.8 },
@@ -1472,7 +1557,7 @@ const styles = StyleSheet.create({
   acceptedMessage: { color: colors.muted, fontSize: 12 },
   acceptedAction: { color: colors.primary, fontSize: 12, fontWeight: '800' },
   avatarButton: { width: 52, height: 52, alignItems: 'center', justifyContent: 'center', borderRadius: 26, backgroundColor: colors.surfaceMuted },
-  filterGroup: { marginBottom: 12 },
+  filterGroup: { marginBottom: 8 },
   serviceOptions: { flexDirection: 'row', gap: 4, padding: 4, borderRadius: 26, backgroundColor: colors.surfaceMuted },
   serviceOption: { flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 8, borderRadius: 22, backgroundColor: 'transparent' },
   serviceOptionSelected: { backgroundColor: colors.surface, ...shadows.card },
@@ -1480,16 +1565,18 @@ const styles = StyleSheet.create({
   serviceOptionTextSelected: { color: colors.primary },
   dateOptions: { flexDirection: 'row', gap: 8 },
   dateOption: { flex: 1, paddingHorizontal: 8 },
-  distancePanel: { padding: 14, marginBottom: 13, borderRadius: 24, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, shadowColor: '#193B70', shadowOpacity: 0.05, shadowRadius: 14, shadowOffset: { width: 0, height: 5 }, elevation: 2 },
-  distancePanelHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 12 },
+  distancePanel: { padding: 10, marginBottom: 9, borderRadius: 18, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, shadowColor: '#193B70', shadowOpacity: 0.05, shadowRadius: 14, shadowOffset: { width: 0, height: 5 }, elevation: 2 },
+  distancePanelHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 8, marginBottom: 4 },
   distancePanelTitle: { color: colors.text, fontSize: 15, fontWeight: '800' },
-  originButton: { maxWidth: 260, minHeight: 34, flexDirection: 'row', alignItems: 'center', gap: 5 },
+  originButton: { flexShrink: 1, maxWidth: 260, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 4 },
   originButtonText: { flexShrink: 1, color: colors.muted, fontSize: 13, fontWeight: '600' },
-  distanceChips: { flexDirection: 'row', gap: 8 },
-  distanceChip: { flex: 1, minHeight: 60, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6, borderRadius: 17, backgroundColor: colors.surfaceMuted, borderWidth: 1, borderColor: colors.border },
+  distanceChips: { flexDirection: 'row', gap: 6 },
+  distanceChipsWrap: { flexWrap: 'wrap' },
+  distanceChip: { flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, borderRadius: 12, backgroundColor: colors.surfaceMuted, borderWidth: 1, borderColor: colors.border },
+  distanceChipWrap: { flex: 0, flexGrow: 1, flexShrink: 1, flexBasis: 76 },
   distanceChipSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
   distanceChipTitle: { color: colors.text, fontSize: 14, fontWeight: '800' },
-  distanceChipCount: { color: colors.muted, fontSize: 10, marginTop: 3 },
+  distanceChipCount: { color: colors.muted, fontSize: 11, marginTop: 1 },
   distanceChipTextSelected: { color: '#FFFFFF' },
   activeTractorFilters: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 },
   activeTractorFilter: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, borderRadius: 20, backgroundColor: colors.primarySoft },
@@ -1500,13 +1587,13 @@ const styles = StyleSheet.create({
   pillDisabled: { opacity: 0.45 },
   pillText: { color: colors.text, fontSize: 15, fontWeight: '600' },
   pillActiveText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
-  searchBox: { width: '100%', minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderColor: colors.border, borderRadius: 17, backgroundColor: colors.surface, paddingHorizontal: 15, marginBottom: 17 },
+  searchBox: { width: '100%', minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderColor: colors.border, borderRadius: 17, backgroundColor: colors.surface, paddingHorizontal: 15, marginBottom: 17 },
   searchInput: { flex: 1, minHeight: 49, color: colors.text, fontSize: 15 },
   availabilitySummary: { color: colors.muted, fontSize: 14, lineHeight: 20, marginHorizontal: 2, marginBottom: 9 },
   offlineBanner: { backgroundColor: '#FFF1D6', borderColor: '#E6C98B', borderWidth: 1, borderRadius: 12, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 },
   offlineText: { color: '#4D4434', fontSize: 12, lineHeight: 17, flex: 1 },
   summaryEmphasis: { color: colors.text, fontWeight: '800' },
-  workerList: { gap: 10 },
+  workerList: { gap: 7 },
   workerListUpdating: { opacity: 0.48 },
   loadMoreButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 2, borderWidth: 1, borderColor: colors.primary, borderRadius: 24, backgroundColor: colors.surface },
   loadMoreText: { color: colors.primary, fontSize: 14, fontWeight: '800' },
@@ -1532,20 +1619,28 @@ const styles = StyleSheet.create({
   slowNetworkActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 14, marginTop: 4 },
   updatingIndicator: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 9, marginBottom: 10 },
   updatingText: { color: colors.muted, fontSize: 13, fontWeight: '600' },
-  workerCard: { minHeight: 112, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderRadius: 24, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, shadowColor: '#193B70', shadowOpacity: 0.04, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 1 },
+  workerCard: { minHeight: 80, flexDirection: 'row', alignItems: 'center', gap: 6, padding: 10, borderRadius: 17, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, shadowColor: '#193B70', shadowOpacity: 0.04, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 1 },
+  tractorCard: { flexDirection: 'column', alignItems: 'stretch' },
+  nextFreeCard: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8, marginBottom: 5, padding: 12, borderRadius: 16, backgroundColor: colors.successSoft, borderWidth: 1, borderColor: '#A8DCC9' },
+  nextFreeIcon: { width: 36, height: 36, borderRadius: 18, backgroundColor: '#D4F0E5', alignItems: 'center', justifyContent: 'center' },
+  nextFreeCopy: { flex: 1, gap: 2 },
+  nextFreeLabel: { color: colors.success, fontSize: 12, fontWeight: '700' },
+  nextFreeTime: { color: '#116C57', fontSize: 18, fontWeight: '800' },
+  tractorTimesButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1, borderColor: colors.primary, backgroundColor: colors.primarySoft, borderRadius: 22 },
   workerCardSelected: { borderWidth: 1.5, borderColor: colors.primary },
-  workerInfo: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 12 },
-  avatar: { width: 46, height: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 28, backgroundColor: colors.surfaceMuted },
+  workerInfo: { flex: 1, minWidth: 0, minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 9 },
+  avatar: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 28, backgroundColor: colors.surfaceMuted },
   avatarText: { color: colors.text, fontSize: 19, fontWeight: '700' },
   workerCopy: { flex: 1, minWidth: 0, gap: 2 },
-  nameAndBadge: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
+  nameAndBadge: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 5 },
   workerName: { color: colors.text, fontSize: 17, fontWeight: '700' },
   availableBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, backgroundColor: colors.successSoft },
   availableBadgeText: { color: colors.success, fontSize: 10, fontWeight: '800' },
   workerMeta: { color: colors.muted, fontSize: 13, lineHeight: 19 },
   workerRate: { color: colors.text, fontSize: 14, fontWeight: '600' },
-  workerProfileHintRow: { flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 3 },
+  workerProfileHintRow: { flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 1 },
   workerProfileHint: { color: colors.primary, fontSize: 11, fontWeight: '700' },
+  selectionTarget: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   selectionBox: { width: 27, height: 27, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: '#B9C7D9', borderRadius: 7 },
   selectionBoxSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
   selectionBoxDisabled: { backgroundColor: colors.surfaceMuted, opacity: 0.6 },
@@ -1649,10 +1744,10 @@ const styles = StyleSheet.create({
   originFarmName: { color: colors.text, fontSize: 15, fontWeight: '700' },
   originFarmStatus: { color: colors.primary, fontSize: 11, fontWeight: '700', marginTop: 4 },
   resetText: { color: colors.muted, fontSize: 16, fontWeight: '600' },
-  filterSection: { marginBottom: 19 },
-  filterSectionTitle: { color: colors.muted, fontSize: 16, fontWeight: '700', marginBottom: 10 },
-  filterPills: { flexDirection: 'row', flexWrap: 'wrap', gap: 9 },
-  filterPill: { minHeight: 43, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 15, borderWidth: 1, borderColor: colors.border, borderRadius: 23, backgroundColor: colors.surface },
+  filterSection: { marginBottom: 12 },
+  filterSectionTitle: { color: colors.muted, fontSize: 14, fontWeight: '700', marginBottom: 6 },
+  filterPills: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  filterPill: { minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 15, borderWidth: 1, borderColor: colors.border, borderRadius: 23, backgroundColor: colors.surface },
   filterPillSelected: { borderColor: colors.primary, backgroundColor: colors.primary },
   filterPillDisabled: { opacity: 0.55 },
   filterPillText: { color: colors.text, fontSize: 14, fontWeight: '600' },

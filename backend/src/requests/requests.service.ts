@@ -13,10 +13,13 @@ import { RequestEntity } from './request.entity';
 import { RequestRecipient, RequestRecipientStatus } from './request-recipient.entity';
 import { RequestDeclineReason, RequestResponseAction } from './dto/respond-to-request.dto';
 import { Booking, BookingCancellationReason, BookingStatus, TractorBookingProgress } from './booking.entity';
+import { canAdvanceTractorProgress } from './tractor-progress';
+import { isValidTractorDurationHours } from '../common/tractor-duration';
 import { BookingCancellationReasonDto } from './dto/cancel-booking.dto';
 import { User } from '../users/user.entity';
 import { TRACTOR_LOCATION_FRESHNESS_MS } from '../tractor-location.constants';
 import { LabourGroup } from '../groups/labour-group.entity';
+import { activeTractorJobs, hasLaterSlotAfterActiveJob } from '../common/tractor-active-job';
 
 const DEFAULT_WORK_TYPES = [
   'Seed sowing',
@@ -48,9 +51,8 @@ const DEFAULT_CROPS = [
 import { labourAvailabilityRangeCapacity } from '../groups/group-capacity';
 import type { Coordinates } from '../common/distance';
 import { currentFarmDate, isReviewReminderDue, isSameDayAvailabilityOpen } from '../common/farm-time';
-import { isLiveTractorOffer, tractorOfferExpiresAt } from '../common/tractor-offer-expiry';
+import { canTakeScheduledTractorSlot, isLiveTractorOffer, tractorOfferExpiresAt } from '../common/tractor-offer-expiry';
 import { labourRequestExpiresAt } from '../common/labour-request-expiry';
-import { isWithinTractorOnlineHours } from '../common/tractor-availability';
 import { PlacesService } from '../places/places.service';
 import { FarmerReview } from '../workers/farmer-review.entity';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -83,6 +85,14 @@ function coordinatesFrom(latitude: number | null, longitude: number | null): Coo
 
 @Injectable()
 export class RequestsService implements OnModuleInit {
+  private async canScheduleTractor(driver: User, startAt: Date, durationHours: number, now: Date, bookings: Repository<Booking> = this.bookings): Promise<boolean> {
+    if (canTakeScheduledTractorSlot(driver, startAt, durationHours, now)) return true;
+    if (currentFarmDate(startAt) !== currentFarmDate(now)) return false;
+    const jobs = await activeTractorJobs(bookings, now, driver.id);
+    return hasLaterSlotAfterActiveJob(jobs, startAt, driver.tractorTravelBufferMinutes ?? 30)
+      && canTakeScheduledTractorSlot({ ...driver, tractorAvailableDates: [...driver.tractorAvailableDates, currentFarmDate(now)] }, startAt, durationHours, now);
+  }
+
   constructor(
     @InjectRepository(RequestEntity)
     private readonly requests: Repository<RequestEntity>,
@@ -185,7 +195,7 @@ export class RequestsService implements OnModuleInit {
     }
     const startAt = serviceType === 'tractor' && input.startAt ? new Date(input.startAt) : null;
     if (serviceType === 'tractor') {
-      if (!startAt || Number.isNaN(startAt.getTime()) || !input.durationHours) {
+      if (!startAt || Number.isNaN(startAt.getTime()) || !isValidTractorDurationHours(input.durationHours)) {
         throw new BadRequestException('Tractor offers need a valid start time and duration.');
       }
       if (startAt.getTime() < Date.now() - 15 * 60 * 1000) {
@@ -218,22 +228,16 @@ export class RequestsService implements OnModuleInit {
       const groupByLeader = new Map(groups.map((group) => [group.leaderId, group]));
       if (serviceType === 'tractor') {
         const firstDriver = selectedWorkers.find((worker) => worker.id === input.workerIds[0]);
-        const scheduledForLater = Boolean(startAt && startAt.getTime() > Date.now() + 15 * 60 * 1000);
-        const requestedDate = startAt ? currentFarmDate(startAt) : '';
+        const scheduledForLater = Boolean(startAt && !isLiveTractorOffer(startAt, createdAt));
         if (!firstDriver
           || !firstDriver.tractorServiceMode
           || (input.tractorServiceMode && firstDriver.tractorServiceMode !== input.tractorServiceMode)
           || firstDriver.tractorInRepair
           || !startAt
           || !input.durationHours
-          || (scheduledForLater && !isWithinTractorOnlineHours(
-            firstDriver.tractorOnlineStartTime,
-            firstDriver.tractorOnlineEndTime,
-            startAt,
-            input.durationHours,
-          ))
+          || (scheduledForLater && !(await this.canScheduleTractor(firstDriver, startAt, input.durationHours, createdAt)))
           || (!scheduledForLater && !firstDriver.tractorOnline)
-          || (scheduledForLater && !firstDriver.tractorAvailableDates?.includes(requestedDate))) {
+        ) {
           throw new BadRequestException('The first selected tractor driver is no longer available during these hours.');
         }
       } else {
@@ -256,6 +260,12 @@ export class RequestsService implements OnModuleInit {
     const request = await this.dataSource.transaction(async (manager) => {
       for (const workerId of [...input.workerIds].sort()) {
         await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [workerId]);
+      }
+      if (serviceType === 'tractor' && startAt && input.durationHours && input.workerIds.length) {
+        const driver = await manager.getRepository(User).findOne({ where: { id: input.workerIds[0] } });
+        if (driver && conflictsWithManualBlock(driver.tractorManualBlocks, startAt, input.durationHours, driver.tractorTravelBufferMinutes ?? 30)) {
+          throw new BadRequestException('This time overlaps a manually booked slot.');
+        }
       }
       if (input.workerIds.length) {
         const workersToCheck = serviceType === 'tractor' ? input.workerIds.slice(0, 1) : input.workerIds;
@@ -373,7 +383,7 @@ export class RequestsService implements OnModuleInit {
     const visible = recipients.filter((recipient) => {
       const booking = bookingByRequestId.get(recipient.requestId);
       const isPast = recipient.status === 'declined' || recipient.status === 'expired' || recipient.status === 'cancelled'
-        || recipient.request.endDate < today
+        || (recipient.request.endDate < today && !(recipient.request.serviceType === 'tractor' && booking?.status === 'confirmed'))
         || recipient.request.status === 'closed'
         || recipient.request.status === 'expired'
         || (recipient.status === 'pending' && recipient.request.status === 'filled')
@@ -534,21 +544,19 @@ export class RequestsService implements OnModuleInit {
           request.endDate = currentFarmDate(new Date(respondedAt.getTime() + request.durationHours * 60 * 60 * 1000));
         }
         const scheduledForLater = Boolean(request.startAt && !liveTractorOffer && request.serviceType === 'tractor');
-        const requestedDate = request.startAt ? currentFarmDate(request.startAt) : request.startDate;
+        if (request.serviceType === 'tractor' && acceptingWorker && request.startAt && request.durationHours
+          && conflictsWithManualBlock(acceptingWorker.tractorManualBlocks, request.startAt, request.durationHours, acceptingWorker.tractorTravelBufferMinutes ?? 30)) {
+          throw new BadRequestException('This time is already booked outside the app.');
+        }
         if (request.serviceType === 'tractor' && !request.tractorServiceMode) throw new BadRequestException('This older offer did not record the service. Ask the farmer to send a new request.');
         if (request.serviceType === 'tractor'
           && (!acceptingWorker?.tractorServiceMode
             || (!request.tractorServiceMode || acceptingWorker.tractorServiceMode !== request.tractorServiceMode)
             || acceptingWorker.tractorInRepair
             || !request.durationHours
-            || (scheduledForLater && !isWithinTractorOnlineHours(
-              acceptingWorker.tractorOnlineStartTime,
-              acceptingWorker.tractorOnlineEndTime,
-              request.startAt ?? respondedAt,
-              request.durationHours,
-            ))
+            || (scheduledForLater && !(await this.canScheduleTractor(acceptingWorker, request.startAt ?? respondedAt, request.durationHours, respondedAt, manager.getRepository(Booking))))
             || (!scheduledForLater && !acceptingWorker.tractorOnline)
-            || (scheduledForLater && !acceptingWorker.tractorAvailableDates?.includes(requestedDate)))) {
+          )) {
           throw new BadRequestException('You are no longer available for this tractor booking.');
         }
         const conflictQuery = manager.getRepository(Booking).createQueryBuilder('booking')
@@ -600,6 +608,7 @@ export class RequestsService implements OnModuleInit {
           status: 'confirmed',
           confirmedAt: respondedAt,
           tractorProgress: request.serviceType === 'tractor' ? 'accepted' : null,
+          tractorProgressUpdatedAt: request.serviceType === 'tractor' ? respondedAt : null,
         }));
         await manager.query(`
           UPDATE "request_recipients" AS recipient
@@ -693,20 +702,13 @@ export class RequestsService implements OnModuleInit {
 
       const driver = await manager.getRepository(User).findOne({ where: { id: nextRecipient.workerId }, lock: { mode: 'pessimistic_write' } });
       const scheduledForLater = Boolean(request.startAt && !isLiveTractorOffer(request.startAt, request.createdAt));
-      const requestedDate = request.startAt ? currentFarmDate(request.startAt) : request.startDate;
       const canAccept = Boolean(
         driver?.tractorServiceMode
         && request.tractorServiceMode && driver.tractorServiceMode === request.tractorServiceMode
         && !driver.tractorInRepair
         && request.durationHours
-        && (!scheduledForLater || isWithinTractorOnlineHours(
-          driver.tractorOnlineStartTime,
-          driver.tractorOnlineEndTime,
-          request.startAt ?? now,
-          request.durationHours,
-        ))
         && (scheduledForLater
-          ? driver.tractorAvailableDates?.includes(requestedDate)
+          ? await this.canScheduleTractor(driver, request.startAt ?? now, request.durationHours, now, manager.getRepository(Booking))
           : driver.tractorOnline),
       );
       if (!canAccept || !driver || !request.durationHours) {
@@ -717,6 +719,12 @@ export class RequestsService implements OnModuleInit {
       }
 
       const bookingStartAt = request.startAt ?? now;
+      if (conflictsWithManualBlock(driver.tractorManualBlocks, bookingStartAt, request.durationHours, driver.tractorTravelBufferMinutes ?? 30)) {
+        nextRecipient.status = 'cancelled';
+        nextRecipient.respondedAt = now;
+        await recipientRepository.save(nextRecipient);
+        continue;
+      }
       const endAt = new Date(bookingStartAt.getTime() + request.durationHours * 60 * 60 * 1000);
       const startDate = request.startAt ? request.startDate : currentFarmDate(now);
       const endDate = request.startAt ? request.endDate : currentFarmDate(endAt);
@@ -887,7 +895,8 @@ export class RequestsService implements OnModuleInit {
     });
     const today = currentFarmDate();
     const bookingItems = bookings.filter((booking) => {
-      const ended = booking.request.endDate < today || booking.status === 'completed' || booking.status === 'cancelled';
+      const ended = (booking.request.serviceType !== 'tractor' && booking.request.endDate < today)
+        || booking.status === 'completed' || booking.status === 'cancelled';
       if (bucket === 'past') return ended;
       if (bucket === 'upcoming') return booking.status === 'confirmed' && !ended;
       return false;
@@ -900,6 +909,7 @@ export class RequestsService implements OnModuleInit {
         status: booking.status,
         peopleCount: booking.peopleCount,
         tractorProgress: booking.tractorProgress,
+        tractorProgressUpdatedAt: booking.tractorProgressUpdatedAt,
         confirmedAt: booking.confirmedAt,
         cancellationReason: booking.cancellationReason,
         cancelledAt: booking.cancelledAt,
@@ -1021,6 +1031,7 @@ export class RequestsService implements OnModuleInit {
         status: booking.status,
         peopleCount: booking.peopleCount,
         tractorProgress: booking.tractorProgress,
+        tractorProgressUpdatedAt: booking.tractorProgressUpdatedAt,
         confirmedAt: booking.confirmedAt,
         cancellationReason: booking.cancellationReason,
         cancelledAt: booking.cancelledAt,
@@ -1132,13 +1143,12 @@ export class RequestsService implements OnModuleInit {
         throw new BadRequestException('You can start this tractor trip on the booking date.');
       }
 
-      const progressSteps: TractorBookingProgress[] = ['accepted', 'on_the_way', 'arrived', 'working', 'done'];
-      const currentIndex = progressSteps.indexOf(booking.tractorProgress ?? 'accepted');
-      if (progressSteps[currentIndex + 1] !== progress) {
+      if (!canAdvanceTractorProgress(booking.tractorProgress, progress)) {
         throw new BadRequestException('Move the tractor booking to the next progress step.');
       }
 
       booking.tractorProgress = progress;
+      booking.tractorProgressUpdatedAt = new Date();
       if (progress === 'done') booking.status = 'completed';
       await manager.getRepository(Booking).save(booking);
       return {
@@ -1295,21 +1305,9 @@ export class RequestsService implements OnModuleInit {
       .where(`"status" = 'confirmed'`)
       .andWhere(`"requestId" IN (
         SELECT "id" FROM "labour_requests"
-        WHERE "endDate" < :today
-          OR ("serviceType" = 'tractor'
-            AND "startAt" IS NOT NULL
-            AND "durationHours" IS NOT NULL
-            AND "startAt" + ("durationHours" * INTERVAL '1 hour') <= :now)
-      )`, { today: currentFarmDate(now), now })
+        WHERE "serviceType" <> 'tractor' AND "endDate" < :today
+      )`, { today: currentFarmDate(now) })
       .execute();
-    await this.dataSource.query(`
-      UPDATE "bookings"
-      SET "tractorProgress" = 'done'
-      WHERE "status" = 'completed'
-        AND "requestId" IN (
-          SELECT "id" FROM "labour_requests" WHERE "serviceType" = 'tractor'
-        )
-    `);
   }
 
   private requestSummary(request: RequestEntity) {
@@ -1348,3 +1346,4 @@ export class RequestsService implements OnModuleInit {
     };
   }
 }
+import { conflictsWithManualBlock } from '../common/tractor-manual-block';

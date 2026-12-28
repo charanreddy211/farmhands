@@ -342,11 +342,12 @@ export default function WorkRequestForm({
       </Pressable>
       <RequestProgress current={1} />
       <Text style={styles.title}>Work details</Text>
-      <Text style={styles.subtitle}>Tell the selected worker{selectedWorkers.length === 1 ? '' : 's'} what work you need and when.</Text>
 
       <View style={styles.sectionCard}>
-        <View style={styles.sectionTitleRow}><Text style={styles.sectionTitleCompact}>Selected workers</Text><View style={styles.countBadge}><Text style={styles.countBadgeText}>{selectedWorkers.length} {selectedWorkers.length === 1 ? 'group' : 'groups'}</Text></View></View>
-        <Text style={styles.sectionHint}>{selectedCapacity} {selectedCapacity === 1 ? 'person is' : 'people are'} available in these groups.</Text>
+        <View style={styles.sectionTitleRow}>
+          <Text style={styles.sectionTitleCompact}>Selected workers</Text>
+          <View style={styles.countBadge}><Text style={styles.countBadgeText}>{selectedWorkers.length} {selectedWorkers.length === 1 ? 'group' : 'groups'} · {selectedCapacity} {selectedCapacity === 1 ? 'person' : 'people'}</Text></View>
+        </View>
         {selectedWorkers.map((worker) => <View key={worker.id} style={styles.workerRow}>
           <View style={styles.workerAvatar}><Text style={styles.avatarText}>{worker.name.trim().charAt(0).toUpperCase() || '?'}</Text></View>
           <View style={styles.workerCopy}>
@@ -389,15 +390,14 @@ export default function WorkRequestForm({
         <Text style={styles.fieldLabel}>Number of workers</Text>
         <Text style={styles.fieldHint}>Choose how many people you need. You can invite extra groups so the first {selectedCapacity > 1 ? 'workers' : 'worker'} can reply.</Text>
         <View style={styles.choiceRow}>
-          {Array.from({ length: Math.min(selectedCapacity, 6) }, (_, index) => String(index + 1)).map((option) => <Pressable key={option} style={({ pressed }) => [styles.choice, people === option && styles.choiceSelected, pressed && styles.choicePressed]} onPress={() => { setPeople(option); clearFieldError('people'); }} accessibilityRole="radio" accessibilityState={{ selected: people === option }}>
-            <Text style={[styles.choiceText, people === option && styles.choiceTextSelected]}>{option} {option === '1' ? 'person' : 'people'}</Text>
+          {Array.from({ length: Math.min(selectedCapacity, 6) }, (_, index) => String(index + 1)).map((option) => <Pressable key={option} style={({ pressed }) => [styles.choice, people === option && styles.choiceSelected, pressed && styles.choicePressed]} onPress={() => { setPeople(option); clearFieldError('people'); }} accessibilityRole="radio" accessibilityLabel={`${option} ${option === '1' ? 'person' : 'people'}`} accessibilityState={{ selected: people === option }}>
+            <Text style={[styles.choiceText, people === option && styles.choiceTextSelected]}>{option}</Text>
           </Pressable>)}
           {selectedCapacity > 6 && <Pressable style={({ pressed }) => [styles.choice, people === String(selectedCapacity) && styles.choiceSelected, pressed && styles.choicePressed]} onPress={() => { setPeople(String(selectedCapacity)); clearFieldError('people'); }} accessibilityRole="radio" accessibilityState={{ selected: people === String(selectedCapacity) }}>
             <Text style={[styles.choiceText, people === String(selectedCapacity) && styles.choiceTextSelected]}>All {selectedCapacity}</Text>
           </Pressable>}
         </View>
         <Text style={styles.fieldLabel}>Daily pay for each worker</Text>
-        <Text style={styles.fieldHint}>Choose the amount you will pay each worker for one day.</Text>
         <View style={styles.choiceRow}>
           {PAY_OPTIONS.map((option) => <Pressable key={option} style={({ pressed }) => [styles.choice, pay === option && styles.choiceSelected, pressed && styles.choicePressed]} onPress={() => { setPay(option); clearFieldError('pay'); }} accessibilityRole="radio" accessibilityState={{ selected: pay === option }}>
             <Text style={[styles.choiceText, pay === option && styles.choiceTextSelected]}>₹{option}</Text>
@@ -455,16 +455,13 @@ function RequestProgress({ current }: { current: 1 | 2 }) {
     accessibilityRole="summary"
     accessibilityLabel={`Step ${current} of 2: ${isReview ? 'review and send' : 'add work details'}`}
   >
-    <View style={styles.progressHeader}>
-      <Text style={styles.progressEyebrow}>STEP {current} OF 2</Text>
-      <Text style={styles.progressTitle}>{isReview ? 'Review before sending' : 'Add work details'}</Text>
+    <View style={styles.progressLabels}>
+      <Text style={[styles.progressLabel, !isReview && styles.progressLabelActive]}>1 · Details</Text>
+      <Text style={[styles.progressLabel, isReview && styles.progressLabelActive]}>2 · Review & send</Text>
     </View>
     <View style={styles.progressTrack}>
-      <View style={[styles.progressFill, isReview && styles.progressFillComplete]} />
-    </View>
-    <View style={styles.progressLabels}>
-      <Text style={[styles.progressLabel, !isReview && styles.progressLabelActive]}>Details</Text>
-      <Text style={[styles.progressLabel, isReview && styles.progressLabelActive]}>Review & send</Text>
+      <View style={[styles.progressSegment, styles.progressSegmentActive]} />
+      <View style={[styles.progressSegment, isReview && styles.progressSegmentActive]} />
     </View>
   </View>;
 }
@@ -498,40 +495,36 @@ function ReviewRow({ icon, label, value }: {
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: 'transparent' },
-  content: { width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.xl },
+  content: { width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: spacing.md, paddingTop: spacing.sm, paddingBottom: spacing.lg },
   successContent: { flexGrow: 1, paddingBottom: 30 },
-  backButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 5, paddingRight: spacing.sm, marginBottom: spacing.md },
+  backButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 5, paddingRight: spacing.sm, marginBottom: spacing.xs },
   backText: { color: colors.primary, fontSize: 14, fontWeight: '800' },
-  progressCard: { padding: spacing.md, marginBottom: spacing.xl, borderWidth: 1, borderColor: colors.border, borderRadius: radii.lg, backgroundColor: colors.surface, ...shadows.card },
-  progressHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, marginBottom: spacing.md },
-  progressEyebrow: { color: colors.primary, fontSize: 10, fontWeight: '800', letterSpacing: 0.8 },
-  progressTitle: { flex: 1, color: colors.text, fontSize: 12, fontWeight: '700', textAlign: 'right' },
-  progressTrack: { height: 7, overflow: 'hidden', borderRadius: radii.pill, backgroundColor: colors.surfaceMuted },
-  progressFill: { width: '50%', height: '100%', borderRadius: radii.pill, backgroundColor: colors.primary },
-  progressFillComplete: { width: '100%' },
-  progressLabels: { flexDirection: 'row', justifyContent: 'space-between', marginTop: spacing.sm },
-  progressLabel: { color: colors.muted, fontSize: 11, fontWeight: '700' },
+  progressCard: { paddingVertical: spacing.sm, paddingHorizontal: spacing.md, marginBottom: spacing.md, borderWidth: 1, borderColor: colors.border, borderRadius: radii.lg, backgroundColor: colors.surface },
+  progressTrack: { flexDirection: 'row', gap: 4, height: 4, marginTop: spacing.xs },
+  progressSegment: { flex: 1, borderRadius: radii.pill, backgroundColor: colors.surfaceMuted },
+  progressSegmentActive: { backgroundColor: colors.primary },
+  progressLabels: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 4 },
+  progressLabel: { color: colors.muted, fontSize: 12, fontWeight: '700' },
   progressLabelActive: { color: colors.text },
-  title: { color: colors.text, fontSize: 28, lineHeight: 34, fontWeight: '800', letterSpacing: -0.6 },
-  subtitle: { color: colors.muted, fontSize: 14, lineHeight: 20, marginTop: 5, marginBottom: spacing.xl },
-  sectionCard: { padding: spacing.lg, marginBottom: spacing.lg, borderWidth: 1, borderColor: colors.border, borderRadius: radii.lg, backgroundColor: colors.surface, ...shadows.card },
-  sectionTitleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, marginBottom: 3 },
-  sectionTitle: { color: colors.text, fontSize: 17, lineHeight: 22, fontWeight: '800', marginBottom: spacing.md },
+  title: { color: colors.text, fontSize: 24, lineHeight: 30, fontWeight: '800', letterSpacing: -0.4, marginBottom: spacing.sm },
+  sectionCard: { padding: spacing.md, marginBottom: spacing.sm, borderWidth: 1, borderColor: colors.border, borderRadius: radii.lg, backgroundColor: colors.surface, ...shadows.card },
+  sectionTitleRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, marginBottom: 3 },
+  sectionTitle: { color: colors.text, fontSize: 17, lineHeight: 22, fontWeight: '800', marginBottom: spacing.sm },
   sectionTitleCompact: { flex: 1, color: colors.text, fontSize: 17, lineHeight: 22, fontWeight: '800' },
   sectionHint: { color: colors.muted, fontSize: 12, lineHeight: 18, marginBottom: 8 },
   countBadge: { paddingHorizontal: 9, paddingVertical: 5, borderRadius: radii.pill, backgroundColor: colors.primarySoft },
   countBadgeText: { color: colors.primary, fontSize: 11, fontWeight: '800' },
-  workerRow: { minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6 },
-  workerAvatar: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: colors.surfaceMuted },
+  workerRow: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 },
+  workerAvatar: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: colors.surfaceMuted },
   avatarText: { color: colors.text, fontSize: 15, fontWeight: '700' },
   workerCopy: { flex: 1, minWidth: 0 },
   workerName: { color: colors.text, fontSize: 14, fontWeight: '700' },
   workerMeta: { color: colors.muted, fontSize: 12, marginTop: 2 },
-  choiceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginBottom: 12 },
-  choice: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 18, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceMuted },
+  choiceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 8 },
+  choice: { minHeight: 44, minWidth: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceMuted },
   choiceSelected: { borderColor: colors.primary, backgroundColor: colors.primary },
   choicePressed: { transform: [{ scale: 0.98 }] },
-  choiceText: { color: colors.text, fontSize: 12, fontWeight: '600' },
+  choiceText: { color: colors.text, fontSize: 14, fontWeight: '600' },
   choiceTextSelected: { color: '#FFFFFF', fontWeight: '800' },
   selectionHeader: { minHeight: 46, flexDirection: 'row', alignItems: 'center', gap: 9, padding: 8, marginBottom: 9, borderRadius: 14, backgroundColor: colors.primarySoft },
   selectionIcon: { width: 30, height: 30, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: colors.surface },
@@ -553,7 +546,7 @@ const styles = StyleSheet.create({
   farmCopy: { flex: 1, minWidth: 0 },
   farmName: { color: colors.text, fontSize: 13, fontWeight: '700' },
   farmAddress: { color: colors.muted, fontSize: 11, marginTop: 2 },
-  dateCard: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, borderRadius: 13, backgroundColor: colors.primarySoft },
+  dateCard: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, borderRadius: 13, backgroundColor: colors.primarySoft },
   dateCopy: { flex: 1, gap: 2 },
   dateLabel: { color: colors.muted, fontSize: 10, fontWeight: '700' },
   dateText: { color: colors.text, fontSize: 13, fontWeight: '800' },
@@ -576,8 +569,8 @@ const styles = StyleSheet.create({
   totalLabel: { color: colors.muted, fontSize: 12, flex: 1 },
   totalValue: { color: colors.text, fontSize: 16, fontWeight: '800' },
   errorText: { color: colors.danger, fontSize: 13, lineHeight: 19, textAlign: 'center', marginVertical: 8 },
-  footer: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 12, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface },
-  primaryButton: { minHeight: 54, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, paddingHorizontal: 16, borderRadius: 28, backgroundColor: colors.primary },
+  footer: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 10, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface },
+  primaryButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, paddingHorizontal: 16, borderRadius: 28, backgroundColor: colors.primary },
   primaryButtonText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
   secondaryButton: { minHeight: 42, alignItems: 'center', justifyContent: 'center' },
   secondaryButtonText: { color: colors.primary, fontSize: 14, fontWeight: '700' },

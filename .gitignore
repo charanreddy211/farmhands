@@ -9,6 +9,8 @@ web-build/
 /backend/uploads/
 /backend/private-media/
 /myproj.zip
+/.tooling/
+/android/
 designs/
 ux-project-v02/
 design/

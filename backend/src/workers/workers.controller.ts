@@ -172,6 +172,7 @@ export class WorkersController {
     @Query('tractorMode') tractorMode?: 'with_tractor' | 'driver_only' | 'all',
     @Query('durationHours') durationHours?: string,
     @Query('startAt') startAt?: string,
+    @Query('date') date?: string,
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
     @Req() request?: AuthenticatedRequest,
@@ -191,6 +192,7 @@ export class WorkersController {
       tractorMode,
       durationHours,
       startAt,
+      date,
       page,
       pageSize,
     });

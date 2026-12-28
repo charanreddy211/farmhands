@@ -1,5 +1,6 @@
 import { ActivityIndicator, Animated, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useEffect, useRef } from 'react';
 import type { ComponentProps, ReactNode } from 'react';
 import type { StyleProp, ViewStyle } from 'react-native';
@@ -116,6 +117,8 @@ export function PrimaryButton({ label, icon, onPress, disabled = false, loading 
     accessibilityLabel={accessibilityLabel ?? label}
     testID={testID}
   >
+    <LinearGradient pointerEvents="none" colors={[colors.primary, '#3B82F6']}
+      start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.buttonGradient} />
     {loading ? <ActivityIndicator color="#FFFFFF" /> : <>{icon && <Ionicons name={icon} size={18} color="#FFFFFF" />}<Text style={styles.primaryButtonText}>{label}</Text></>}
   </MotionPressable>;
 }
@@ -324,6 +327,7 @@ const styles = StyleSheet.create({
   subtitle: { color: colors.muted, fontSize: 14, lineHeight: 21, marginTop: 6 },
   backButton: { ...appHeaderButton },
   primaryButton: { minHeight: controls.buttonHeight, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 20, borderRadius: radii.pill, backgroundColor: colors.primary, ...shadows.card },
+  buttonGradient: { ...StyleSheet.absoluteFillObject, borderRadius: radii.pill },
   primaryButtonText: { color: '#FFFFFF', fontSize: 15, lineHeight: 20, fontWeight: '800', textAlign: 'center' },
   secondaryButton: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 18, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   secondaryButtonText: { color: colors.text, fontSize: 15, lineHeight: 20, fontWeight: '700', textAlign: 'center' },

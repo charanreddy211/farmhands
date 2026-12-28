@@ -257,7 +257,7 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
           <Icon name="chevron-back" size={21} color={colors.primary} />
         </Pressable>
       </View>
-      <Text style={styles.heading}>My profile</Text>
+      <Text style={styles.heading} accessibilityRole="header">My profile</Text>
       <View style={styles.headerEditSlot}>
         {profile && <Pressable
           onPress={() => {
@@ -284,7 +284,7 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
     {loading && <View style={styles.loadingState}><ActivityIndicator color={colors.primary} /><Text style={styles.message}>Loading your profile…</Text></View>}
     {!loading && error && !editingProfile && !profile && <View style={styles.errorBox}>
       <Text style={styles.errorText}>{error}</Text>
-      {!profile && <Pressable onPress={() => {
+      {!profile && <Pressable accessibilityRole="button" accessibilityLabel="Try loading profile again" style={styles.retryTarget} onPress={() => {
         setLoading(true);
         fetchProfile(userId)
           .then((loaded) => { setProfile(loaded); onProfileChange(loaded); setError(''); })
@@ -296,21 +296,19 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
     {!loading && profile && <>
       <View style={styles.heroCard}>
         {editingProfile
-          ? <Pressable onPress={() => setPhotoSourceOpen(true)} accessibilityRole="button" accessibilityLabel="Choose profile photo">{avatarContent}</Pressable>
+          ? <Pressable onPress={() => setPhotoSourceOpen(true)} accessibilityRole="button" accessibilityLabel="Choose profile photo" accessibilityHint="Choose a camera or gallery photo">{avatarContent}</Pressable>
           : avatarContent}
-        <View style={styles.identityRow}>
-          <Text style={styles.personName} numberOfLines={1}>{name || 'Your name'}</Text>
-          <Icon name="checkmark-circle" size={18} />
-        </View>
-        <View style={styles.memberRow}>
-          <View style={styles.roleBadge}><Text style={styles.roleText}>{profile.roles.includes('farmer') ? 'FARMER' : 'MEMBER'}</Text></View>
-          <View style={styles.memberDot} />
+        <View style={styles.identityCopy}>
+          <Text style={styles.personName} accessibilityRole="header">{name || 'Your name'}</Text>
+          <View style={styles.memberRow}>
+            <View style={styles.roleBadge}><Text style={styles.roleText}>{profile.roles.includes('farmer') ? 'FARMER' : 'MEMBER'}</Text></View>
+          </View>
           <Text style={styles.memberSince}>Member since {formatMemberSince(profile.createdAt)}</Text>
         </View>
       </View>
 
       {editingProfile && draft ? <View style={styles.card}>
-        <Text style={styles.cardHeading}>Edit profile</Text>
+        <Text style={styles.cardHeading} accessibilityRole="header">Edit profile</Text>
         <View style={styles.formRow}>
           <Field label="First name" value={draft.firstName} onChangeText={(firstName) => { setDraft({ ...draft, firstName }); setFieldErrors((current) => ({ ...current, firstName: undefined })); }} error={fieldErrors.firstName} />
           <Field label="Last name" value={draft.lastName} onChangeText={(lastName) => { setDraft({ ...draft, lastName }); setFieldErrors((current) => ({ ...current, lastName: undefined })); }} error={fieldErrors.lastName} />
@@ -345,7 +343,7 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
         <View style={styles.roleChoices}>
           {(['farmer', 'labour'] as const).map((role) => {
             const selected = draft.roles.includes(role);
-            return <Pressable key={role} style={({ pressed }) => [styles.roleChoice, selected && styles.roleChoiceSelected, pressed && styles.pressed]} onPress={() => { setFieldErrors((current) => ({ ...current, roles: undefined })); setDraft({ ...draft, roles: selected ? draft.roles.filter((item) => item !== role) : [...draft.roles, role] }); }}>
+            return <Pressable key={role} accessibilityRole="checkbox" accessibilityState={{ checked: selected }} style={({ pressed }) => [styles.roleChoice, selected && styles.roleChoiceSelected, pressed && styles.pressed]} onPress={() => { setFieldErrors((current) => ({ ...current, roles: undefined })); setDraft({ ...draft, roles: selected ? draft.roles.filter((item) => item !== role) : [...draft.roles, role] }); }}>
               <Icon name={selected ? 'checkbox' : 'square-outline'} size={16} color={selected ? colors.primary : colors.muted} />
               <Text style={styles.roleChoiceText}>{role === 'labour' ? 'Farm Worker' : 'Farmer'}</Text>
             </Pressable>;
@@ -353,7 +351,7 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
         </View>
         <FieldError>{fieldErrors.roles}</FieldError>
         <View style={styles.formActions}>
-          <Pressable style={styles.cancelButton} onPress={() => { setEditingProfile(false); setDraft(null); setSelectedImage(null); setError(''); }}><Text style={styles.cancelText}>Cancel</Text></Pressable>
+          <Pressable style={styles.cancelButton} accessibilityRole="button" onPress={() => { setEditingProfile(false); setDraft(null); setSelectedImage(null); setError(''); }}><Text style={styles.cancelText}>Cancel</Text></Pressable>
           <Pressable style={[styles.saveButton, saving && styles.disabled]} disabled={saving} onPress={saveProfile} accessibilityRole="button" accessibilityLabel="Save profile details">
             {saving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.saveText}>Save details</Text>}
           </Pressable>
@@ -368,7 +366,7 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
 
         <View style={styles.card}>
           <View style={styles.cardHeader}>
-            <View style={styles.sectionHeading}><View style={styles.sectionMarker} /><Text style={styles.cardHeading}>Account details</Text></View>
+            <View style={styles.sectionHeading}><View style={styles.sectionMarker} /><Text style={styles.cardHeading} accessibilityRole="header">Account details</Text></View>
             <View style={styles.verifiedProfile}><View style={styles.verifiedDot} /><Text style={styles.verifiedProfileText}>Phone verified</Text></View>
           </View>
           <AccountRow icon="phone-portrait-outline" label="Mobile" value={phone || profile.phone} trailing={<View style={styles.verifiedBadge}><Icon name="checkmark-circle-outline" size={13} /><Text style={styles.verifiedBadgeText}>VERIFIED</Text></View>} />
@@ -391,8 +389,7 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
 
         <View style={styles.card}>
           <View style={styles.cardHeader}>
-            <View style={styles.sectionHeading}><View style={styles.sectionMarker} /><Text style={styles.cardHeading}>Account & support</Text></View>
-            <Text style={styles.sectionHint}>Manage</Text>
+            <View style={styles.sectionHeading}><View style={styles.sectionMarker} /><Text style={styles.cardHeading} accessibilityRole="header">Account & support</Text></View>
           </View>
           {!!onSwitchRole && <ProfileActionRow
             icon="swap-horizontal-outline"
@@ -490,6 +487,7 @@ function Field({ label, value, onChangeText, placeholder, multiline, keyboardTyp
   return <View style={styles.field}><Text style={styles.fieldLabel}>{label}</Text><AppTextInput
     style={[styles.input, multiline && styles.multiline, Boolean(error) && styles.inputError]}
     value={value}
+    accessibilityLabel={label}
     onChangeText={onChangeText}
     placeholder={placeholder}
     placeholderTextColor="#64748B"
@@ -565,7 +563,7 @@ function ProfileActionRow({ icon, title, subtitle, meta, tone = 'primary', onPre
         <Text style={styles.actionTitle}>{title}</Text>
         {!!meta && <Text style={styles.actionMeta}>{meta}</Text>}
       </View>
-      <Text style={styles.actionSubtitle} numberOfLines={1}>{subtitle}</Text>
+      <Text style={styles.actionSubtitle}>{subtitle}</Text>
     </View>
     <View style={styles.rowChevron}><Icon name="chevron-forward" size={16} color={colors.muted} /></View>
   </Pressable>;
@@ -580,20 +578,20 @@ function AccountRow({ icon, label, value, trailing, multiline = false }: {
 }) {
   return <View style={styles.accountRow}>
     <View style={styles.accountIcon}><Icon name={icon} size={19} /></View>
-    <View style={styles.accountCopy}><Text style={styles.accountLabel}>{label}</Text><Text style={styles.accountValue} numberOfLines={multiline ? undefined : 1}>{value}</Text></View>
+    <View style={styles.accountCopy}><Text style={styles.accountLabel}>{label}</Text><Text style={styles.accountValue} numberOfLines={multiline ? undefined : 2}>{value}</Text></View>
     {trailing}
   </View>;
 }
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: 'transparent' },
-  content: { width: '100%', maxWidth: 480, alignSelf: 'center', paddingHorizontal: spacing.lg, paddingTop: spacing.lg, paddingBottom: spacing.xxxl },
-  headingRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.lg },
-  headerSlot: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center' },
-  headerEditSlot: { minWidth: 84, height: 42, alignItems: 'flex-end', justifyContent: 'center' },
-  heading: { flex: 1, color: colors.text, fontSize: 30, lineHeight: 37, fontWeight: '800', textAlign: 'center', letterSpacing: -0.8 },
+  content: { width: '100%', maxWidth: 560, alignSelf: 'center', paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.xxl },
+  headingRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.md },
+  headerSlot: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  headerEditSlot: { minWidth: 84, height: 44, alignItems: 'flex-end', justifyContent: 'center' },
+  heading: { flex: 1, color: colors.text, fontSize: 26, lineHeight: 33, fontWeight: '800', letterSpacing: -0.5 },
   headerIconButton: { ...appHeaderButton },
-  headerEditButton: { ...appHeaderButton, minWidth: 84, height: 42, flexDirection: 'row', gap: 6, paddingHorizontal: 12, backgroundColor: colors.primarySoft },
+  headerEditButton: { ...appHeaderButton, minWidth: 84, flexDirection: 'row', gap: 6, paddingHorizontal: 12, backgroundColor: colors.primarySoft },
   headerEditText: { color: colors.primary, fontSize: 13, fontWeight: '800' },
   pressed: { transform: [{ scale: 0.98 }] },
   loadingState: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.xl },
@@ -601,81 +599,80 @@ const styles = StyleSheet.create({
   errorBox: { backgroundColor: colors.dangerSoft, borderColor: '#FECACA', borderWidth: 1, padding: spacing.lg, borderRadius: radii.md, marginBottom: spacing.lg },
   errorText: { color: colors.danger, fontSize: 12, lineHeight: 18, marginTop: 4 },
   retry: { color: colors.primary, fontSize: 13, fontWeight: '800', marginTop: spacing.sm },
-  heroCard: { position: 'relative', overflow: 'hidden', alignItems: 'center', backgroundColor: colors.surface, borderRadius: radii.xl, padding: spacing.xl, borderWidth: 1, borderColor: colors.border, marginBottom: spacing.lg, ...shadows.card },
-  avatarRing: { width: 96, height: 96, marginTop: 2, marginBottom: 13, position: 'relative' },
-  avatarGradient: { width: 96, height: 96, padding: 4, borderRadius: 48, alignItems: 'center', justifyContent: 'center' },
-  avatarInner: { width: 88, height: 88, borderRadius: 44, overflow: 'hidden', borderWidth: 2, borderColor: colors.surface, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' },
+  retryTarget: { minHeight: 44, alignSelf: 'flex-start', justifyContent: 'center' },
+  heroCard: { flexDirection: 'row', alignItems: 'center', gap: spacing.lg, backgroundColor: colors.surface, borderRadius: radii.lg, padding: spacing.lg, borderWidth: 1, borderColor: colors.border, marginBottom: spacing.md, ...shadows.card },
+  avatarRing: { width: 72, height: 72, position: 'relative' },
+  avatarGradient: { width: 72, height: 72, padding: 3, borderRadius: 36, alignItems: 'center', justifyContent: 'center' },
+  avatarInner: { width: 66, height: 66, borderRadius: 33, overflow: 'hidden', borderWidth: 2, borderColor: colors.surface, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' },
   avatarImage: { width: '100%', height: '100%' },
   avatarFallback: { width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primarySoft },
   avatarLetter: { color: colors.primary, fontSize: 29, fontWeight: '800' },
   photoPickerBadge: { position: 'absolute', right: 1, bottom: 1, width: 25, height: 25, borderRadius: 13, borderWidth: 2, borderColor: colors.surface, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
-  identityRow: { width: '100%', flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 6 },
-  personName: { maxWidth: '88%', color: colors.text, fontSize: 21, fontWeight: '800', letterSpacing: -0.3 },
-  memberRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 7, marginBottom: 16 },
+  identityCopy: { flex: 1, minWidth: 0, alignItems: 'flex-start', gap: 4 },
+  personName: { color: colors.text, fontSize: 21, fontWeight: '800', letterSpacing: -0.3 },
+  memberRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   roleBadge: { backgroundColor: colors.primarySoft, borderWidth: 1, borderColor: '#D6E4FF', borderRadius: radii.pill, paddingHorizontal: 10, paddingVertical: 4 },
   roleText: { color: colors.primary, fontSize: 10, fontWeight: '700', letterSpacing: 0.3 },
-  memberDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: '#CBD5E1' },
-  memberSince: { color: colors.muted, fontSize: 11 },
+  memberSince: { color: colors.muted, fontSize: 13 },
   card: { backgroundColor: colors.surface, borderRadius: radii.xl, padding: spacing.lg, borderWidth: 1, borderColor: colors.border, marginBottom: spacing.lg, ...shadows.card },
   cardHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, marginBottom: spacing.md },
-  cardHeading: { color: colors.text, fontSize: 14, fontWeight: '800' },
+  cardHeading: { color: colors.text, fontSize: 17, fontWeight: '800' },
   sectionHeading: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   sectionMarker: { width: 6, height: 16, borderRadius: 4, backgroundColor: colors.primary },
   verifiedProfile: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   verifiedDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#10B981' },
-  verifiedProfileText: { color: colors.primary, fontSize: 10, fontWeight: '600' },
-  sectionHint: { color: colors.muted, fontSize: 10, fontWeight: '700' },
+  verifiedProfileText: { color: colors.success, fontSize: 12, fontWeight: '600' },
   statsRow: { flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.lg },
-  statCard: { flex: 1, minWidth: 0, minHeight: 110, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6, paddingVertical: spacing.sm, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
+  statCard: { flex: 1, minWidth: 0, minHeight: 92, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, paddingVertical: spacing.sm, borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
   statIcon: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: colors.primarySoft, marginBottom: 5 },
   statValue: { color: colors.text, fontSize: 22, fontWeight: '800' },
-  statLabel: { color: colors.muted, fontSize: 10, textAlign: 'center', marginTop: 1 },
+  statLabel: { color: colors.muted, fontSize: 12, textAlign: 'center', marginTop: 1 },
   accountRow: { minHeight: 60, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.sm, marginTop: spacing.sm, borderRadius: radii.md, borderWidth: 1, borderColor: colors.surfaceMuted, backgroundColor: colors.surfaceMuted },
   lastAccountRow: { marginBottom: 1 },
   accountIcon: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   accountCopy: { flex: 1, minWidth: 0 },
-  accountLabel: { color: '#94A3B8', fontSize: 10, marginBottom: 2 },
-  accountValue: { flexShrink: 1, color: colors.text, fontSize: 12, fontWeight: '600' },
+  accountLabel: { color: colors.muted, fontSize: 12, marginBottom: 2 },
+  accountValue: { flexShrink: 1, color: colors.text, fontSize: 14, fontWeight: '600' },
   verifiedBadge: { flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 7, paddingVertical: 5, borderRadius: 12, borderWidth: 1, borderColor: '#BFDBFE', backgroundColor: colors.primarySoft },
   verifiedBadgeText: { color: colors.primary, fontSize: 8, fontWeight: '700' },
   rowChevron: { width: 30, height: 30, alignItems: 'center', justifyContent: 'center', borderRadius: radii.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   roleChoices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 9, marginBottom: 4 },
-  roleChoice: { borderWidth: 1, borderColor: colors.border, borderRadius: 20, paddingVertical: 10, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center', gap: 7 },
+  roleChoice: { minHeight: 44, borderWidth: 1, borderColor: colors.border, borderRadius: 20, paddingVertical: 8, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center', gap: 7 },
   roleChoiceSelected: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
   disabledLanguage: { opacity: 0.55 },
   languageStatus: { color: colors.success, fontSize: 10, fontWeight: '700' },
   languageStatusSoon: { color: colors.warning },
-  roleChoiceText: { color: colors.text, fontSize: 12, fontWeight: '600' },
+  roleChoiceText: { color: colors.text, fontSize: 14, fontWeight: '600' },
   actionRow: { minHeight: 68, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.surfaceMuted },
   actionIcon: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: radii.sm, borderWidth: 1, borderColor: '#D6E4FF', backgroundColor: colors.primarySoft },
   actionIconDanger: { borderColor: '#FECACA', backgroundColor: colors.dangerSoft },
   actionCopy: { flex: 1, minWidth: 0 },
-  actionTitleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  actionTitleRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
   actionTitle: { flexShrink: 1, color: colors.text, fontSize: 14, fontWeight: '700' },
   actionMeta: { color: colors.primary, fontSize: 10, fontWeight: '700', paddingHorizontal: 7, paddingVertical: 3, borderRadius: radii.pill, borderWidth: 1, borderColor: '#D6E4FF', backgroundColor: colors.primarySoft },
-  actionSubtitle: { color: colors.muted, fontSize: 10, lineHeight: 15, marginTop: 3 },
+  actionSubtitle: { color: colors.muted, fontSize: 12, lineHeight: 17, marginTop: 3 },
   trendHeading: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   trendIcon: { width: 29, height: 29, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: colors.primarySoft },
-  trendTitle: { color: colors.text, fontSize: 12, fontWeight: '700' },
-  count: { color: colors.muted, fontSize: 9 },
+  trendTitle: { color: colors.text, fontSize: 16, fontWeight: '700' },
+  count: { color: colors.muted, fontSize: 12 },
   chart: { height: 86, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 8, paddingTop: 6, paddingHorizontal: 2 },
   chartColumn: { flex: 1, height: '100%', alignItems: 'center', justifyContent: 'flex-end', gap: 5 },
   chartBar: { width: '100%', maxWidth: 38, borderTopLeftRadius: 8, borderTopRightRadius: 8, backgroundColor: '#E2E8F0' },
   chartBarCurrent: { backgroundColor: colors.primary },
-  chartLabel: { color: '#94A3B8', fontSize: 9 },
+  chartLabel: { color: colors.muted, fontSize: 11 },
   chartLabelCurrent: { color: colors.primary, fontWeight: '700' },
   activityErrorRow: { alignItems: 'flex-start' },
   activityLoading: { minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  activityText: { color: colors.muted, fontSize: 11, lineHeight: 17, paddingVertical: 8 },
+  activityText: { color: colors.muted, fontSize: 13, lineHeight: 19, paddingVertical: 8 },
   privacy: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.md, marginTop: 1, borderRadius: radii.md, borderWidth: 1, borderColor: '#D6E4FF', backgroundColor: colors.primarySoft },
   privacyIcon: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: radii.sm, borderWidth: 1, borderColor: '#D6E4FF', backgroundColor: colors.surface },
-  privacyText: { flex: 1, color: '#475569', fontSize: 10, lineHeight: 15 },
-  field: { flex: 1, marginBottom: 10 },
+  privacyText: { flex: 1, color: '#475569', fontSize: 12, lineHeight: 17 },
+  field: { flex: 1, minWidth: 120, marginBottom: 10 },
   fieldLabel: { color: colors.muted, fontSize: 11, lineHeight: 16, fontWeight: '800', letterSpacing: 0.4, marginBottom: 7 },
   input: { minHeight: 54, borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, paddingHorizontal: spacing.md, color: colors.text, backgroundColor: colors.surface, fontSize: 15 },
   inputError: { borderColor: colors.danger, backgroundColor: colors.dangerSoft },
   multiline: { minHeight: 64, paddingTop: 9, textAlignVertical: 'top' },
-  formRow: { flexDirection: 'row', gap: 9, marginTop: 12 },
+  formRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 9, marginTop: 12 },
   formActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: spacing.sm, marginTop: spacing.sm },
   cancelButton: { minHeight: 48, paddingHorizontal: 15, justifyContent: 'center', borderRadius: radii.pill },
   cancelText: { color: colors.muted, fontSize: 13, fontWeight: '700' },

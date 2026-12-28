@@ -55,6 +55,20 @@ async function run() {
   const competing = await call('/requests', farmer.token, 'POST', offerBody('09:00'));
   await call('/requests/' + offer.id + '/respond', driver.token, 'POST', { workerId: driver.id, status: 'accepted' });
   const calendar = await call('/workers/tractor-availability/' + driver.id + '?date=' + day + '&durationHours=2', farmer.token);
+  const discoveryParams = new URLSearchParams({ serviceType: 'tractor', date: day, durationHours: '2',
+    tractorMode: 'with_tractor', latitude: String(location.latitude), longitude: String(location.longitude), maxDistanceKm: '20' });
+  const discovery = await call('/workers?' + discoveryParams, farmer.token);
+  const discoveredDriver = discovery.workers.find((worker) => worker.id === driver.id);
+  const iso = (time) => new Date(day + 'T' + time + ':00+05:30').toISOString();
+  assert.deepEqual(discoveredDriver?.nextFreeSlot, { startAt: iso('10:30'), endAt: iso('12:30') });
+  assert.deepEqual(discoveredDriver.availableIntervals, [{ startAt: iso('10:30'), endAt: iso('18:00') }]);
+  assert.deepEqual(calendar.nextFreeSlot, discoveredDriver.nextFreeSlot);
+  assert.deepEqual(calendar.availableIntervals, discoveredDriver.availableIntervals);
+  discoveryParams.set('tractorMode', 'driver_only');
+  assert.ok(!(await call('/workers?' + discoveryParams, farmer.token)).workers.some((worker) => worker.id === driver.id));
+  discoveryParams.set('tractorMode', 'with_tractor');
+  discoveryParams.set('latitude', '18.45');
+  assert.ok(!(await call('/workers?' + discoveryParams, farmer.token)).workers.some((worker) => worker.id === driver.id));
   const slot = (time) => calendar.slots.find((item) => item.time === time)?.status;
   assert.equal(slot('08:00'), 'booked');
   assert.equal(slot('10:00'), 'travel');
@@ -73,6 +87,36 @@ async function run() {
   await call('/requests/' + later.id + '/respond', driver.token, 'POST', { workerId: driver.id, status: 'accepted' });
   assert.equal(await search('12:00'), false, 'Second booking must also be protected');
   assert.equal(await search('13:00'), true);
+  const manualBody = { farmerName: 'Phone farmer', startAt: new Date(day + 'T14:00:00+05:30').toISOString(), durationHours: 2 };
+  const manualPath = '/users/' + driver.id + '/tractor-manual-blocks';
+  await assert.rejects(() => call(manualPath, farmer.token, 'POST', manualBody), /403/);
+  await assert.rejects(() => call(manualPath, driver.token, 'POST', { ...manualBody, durationHours: 25 }), /400/);
+  const concurrentBlocks = await Promise.allSettled([
+    call(manualPath, driver.token, 'POST', manualBody),
+    call(manualPath, driver.token, 'POST', manualBody),
+  ]);
+  assert.equal(concurrentBlocks.filter((result) => result.status === 'fulfilled').length, 1);
+  const blocks = concurrentBlocks.find((result) => result.status === 'fulfilled').value;
+  const manual = blocks.find((block) => block.farmerName === 'Phone farmer');
+  assert.ok(manual);
+  const blockedCalendar = await call('/workers/tractor-availability/' + driver.id + '?date=' + day + '&durationHours=1', farmer.token);
+  assert.equal(blockedCalendar.slots.find((slot) => slot.time === '14:00')?.status, 'booked');
+  assert.equal(blockedCalendar.slots.find((slot) => slot.time === '16:00')?.status, 'travel');
+  assert.equal(await search('14:00'), false, 'Phone bookings must be hidden from farmer search');
+  await assert.rejects(() => call('/requests', farmer.token, 'POST', offerBody('14:00')), /manually booked/);
+  await assert.rejects(() => call(manualPath, driver.token, 'POST', { ...manualBody,
+    startAt: new Date(day + 'T08:00:00+05:30').toISOString() }), /confirmed booking/);
+  await call(manualPath + '/' + manual.id, driver.token, 'DELETE');
+  assert.equal(await search('14:00'), true, 'Released time should be searchable again');
+  const pendingOffer = await call('/requests', farmer.token, 'POST', offerBody('14:00'));
+  const held = await call(manualPath, driver.token, 'POST', manualBody);
+  await assert.rejects(() => call('/requests/' + pendingOffer.id + '/respond', driver.token, 'POST',
+    { workerId: driver.id, status: 'accepted' }), /already booked outside the app/);
+  await assert.rejects(() => call(manualPath + '/' + held[0].id, farmer.token, 'DELETE'), /403/);
+  const savedProfile = await call('/users/' + driver.id, driver.token);
+  assert.ok(savedProfile.tractorManualBlocks.some((block) => block.id === held[0].id));
+  await call(manualPath + '/' + held[0].id, driver.token, 'DELETE');
+  console.log('PASS phone reservations, authorization, concurrency, travel buffers and release');
   const nextDay = (value) => new Date(new Date(value + 'T00:00:00Z').getTime() + 86400000).toISOString().slice(0, 10);
   const fullDay = nextDay(day);
   await call('/users/' + driver.id, driver.token, 'PATCH', {

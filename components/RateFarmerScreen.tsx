@@ -6,6 +6,7 @@ import AppTextInput from './AppTextInput';
 import { FarmerPaymentStatus, FarmerReviewInput, FarmerReviewTag, submitFarmerReview } from '../api/workers';
 import { appHeader, appHeaderButton, colors } from '../theme';
 import { FieldError, MotionPressable } from './ui';
+import RatingStars from './RatingStars';
 
 const Pressable = MotionPressable;
 
@@ -106,18 +107,7 @@ export default function RateFarmerScreen({
         </View>
       </View>
       <Text style={styles.title}>How was the job?</Text>
-      <View style={styles.stars} accessibilityRole="radiogroup" accessibilityLabel="Farmer rating">
-        {[1, 2, 3, 4, 5].map((value) => <Pressable
-          key={value}
-          style={({ pressed }) => [styles.starButton, pressed && styles.pressed]}
-          onPress={() => { setRating(value); setFieldErrors((current) => ({ ...current, rating: undefined })); }}
-          accessibilityRole="radio"
-          accessibilityLabel={`${value} ${value === 1 ? 'star' : 'stars'}`}
-          accessibilityState={{ selected: rating === value }}
-        >
-          <Ionicons name={value <= rating ? 'star' : 'star-outline'} size={43} color={value <= rating ? '#F5A11A' : colors.border} />
-        </Pressable>)}
-      </View>
+      <RatingStars value={rating} onChange={(value) => { setRating(value); setFieldErrors((current) => ({ ...current, rating: undefined })); }} />
       <FieldError>{fieldErrors.rating}</FieldError>
       <View style={styles.formSection}>
         <Text style={styles.sectionTitle}>Did the farmer pay you?</Text>

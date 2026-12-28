@@ -3,8 +3,14 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import Text from './AppText';
 import { fetchTractorAvailability, type TractorTimeSlot } from '../api/workers';
 import { colors } from '../theme';
+import { formatTractorDuration } from '../api/tractor-duration';
 
 const labels = { available: 'Free', booked: 'Booked', travel: 'Travel buffer', unavailable: 'Unavailable' };
+
+function displayTime(time: string): string {
+  const [hours, minutes] = time.split(':').map(Number);
+  return `${hours % 12 || 12}:${String(minutes).padStart(2, '0')} ${hours < 12 ? 'am' : 'pm'}`;
+}
 
 export default function TractorTimeSlots({ driverId, date, durationHours, selectedTime, onSelect }: {
   driverId: string;
@@ -18,6 +24,10 @@ export default function TractorTimeSlots({ driverId, date, durationHours, select
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
   useEffect(() => {
+    if (durationHours < 1 / 60 || durationHours > 24) {
+      setSlots([]); setLoading(false); setError('Choose a valid work duration first.');
+      return undefined;
+    }
     const controller = new AbortController();
     setLoading(true);
     setError('');
@@ -33,7 +43,7 @@ export default function TractorTimeSlots({ driverId, date, durationHours, select
 
   return <View style={styles.card}>
     <Text style={styles.heading}>{onSelect ? 'Choose a free start time' : 'Hourly availability'}</Text>
-    <Text style={styles.help}>{onSelect ? `Each time is checked for the full ${durationHours}-hour job.` : 'Times show when a one-hour job can start.'}</Text>
+    <Text style={styles.help}>{onSelect ? `Each time is checked for the full ${formatTractorDuration(durationHours)} job.` : 'Times show when a one-hour job can start.'}</Text>
     <View style={styles.legend}>
       {(['available', 'booked', 'travel'] as const).map((status) => <View key={status} style={styles.legendItem}>
         <View style={[styles.dot, styles[status]]} /><Text style={styles.help}>{labels[status]}</Text>
@@ -48,9 +58,9 @@ export default function TractorTimeSlots({ driverId, date, durationHours, select
         style={[styles.slot, styles[slot.status], selectedTime === slot.time && selectable && styles.selected]}
         disabled={!selectable} onPress={() => onSelect?.(slot.time)}
         accessibilityRole={onSelect ? 'button' : 'text'}
-        accessibilityLabel={`${slot.time}, ${labels[slot.status]}`}
+        accessibilityLabel={`${displayTime(slot.time)}, ${labels[slot.status]}`}
         accessibilityState={{ disabled: !selectable, selected: selectedTime === slot.time }}>
-        <Text style={styles.time}>{slot.time}</Text><Text style={styles.help}>{labels[slot.status]}</Text>
+        <Text style={styles.time}>{displayTime(slot.time)}</Text><Text style={styles.help}>{labels[slot.status]}</Text>
       </Pressable>;
     })}</View>}
   </View>;

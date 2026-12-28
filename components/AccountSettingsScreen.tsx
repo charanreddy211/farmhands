@@ -90,21 +90,21 @@ export default function AccountSettingsScreen({ userId, onBack, onDeleted }: Pro
   return <ScrollView style={styles.page} contentContainerStyle={styles.content}>
     <View style={styles.header}>
       <Pressable style={styles.back} onPress={onBack} accessibilityRole="button" accessibilityLabel="Go back"><Ionicons name="chevron-back" size={21} color={colors.primary} /></Pressable>
-      <View><Text style={styles.eyebrow}>ACCOUNT</Text><Text style={styles.title}>Privacy & settings</Text></View>
+      <View style={styles.headerCopy}><Text style={styles.eyebrow}>ACCOUNT</Text><Text style={styles.title} accessibilityRole="header">Privacy & settings</Text></View>
     </View>
 
     <Text style={styles.intro}>Manage your account, notifications, and Farmhands information.</Text>
 
     <View style={styles.card}>
-      <Text style={styles.cardTitle}>Notifications</Text>
+      <Text style={styles.cardTitle} accessibilityRole="header">Notifications</Text>
       <Text style={styles.copy}>Choose which Farmhands updates should be allowed. Your phone permission still controls delivery.</Text>
       <View style={styles.preferenceRow}>
-        <View style={styles.preferenceCopy}><Text style={styles.actionText}>Requests and booking answers</Text><Text style={styles.small}>New work requests, acceptances, and cancellations</Text></View>
-        <Switch value={requestNotifications} onValueChange={(value) => saveNotificationPreferences({ requestNotifications: value })} trackColor={{ false: colors.border, true: colors.primarySoft }} thumbColor={requestNotifications ? colors.primary : colors.surfaceMuted} accessibilityLabel="Requests and booking answer notifications" />
+        <View style={styles.preferenceCopy}><Text style={styles.preferenceTitle}>Requests and booking answers</Text><Text style={styles.small}>New work requests, acceptances, and cancellations</Text></View>
+        <Switch style={styles.switchControl} value={requestNotifications} onValueChange={(value) => saveNotificationPreferences({ requestNotifications: value })} trackColor={{ false: colors.border, true: colors.primarySoft }} thumbColor={requestNotifications ? colors.primary : colors.surfaceMuted} accessibilityLabel="Requests and booking answer notifications" />
       </View>
       <View style={styles.preferenceRow}>
-        <View style={styles.preferenceCopy}><Text style={styles.actionText}>Availability updates</Text><Text style={styles.small}>Saved search and saved worker availability</Text></View>
-        <Switch value={availabilityNotifications} onValueChange={(value) => saveNotificationPreferences({ availabilityNotifications: value })} trackColor={{ false: colors.border, true: colors.primarySoft }} thumbColor={availabilityNotifications ? colors.primary : colors.surfaceMuted} accessibilityLabel="Availability notifications" />
+        <View style={styles.preferenceCopy}><Text style={styles.preferenceTitle}>Availability updates</Text><Text style={styles.small}>Saved search and saved worker availability</Text></View>
+        <Switch style={styles.switchControl} value={availabilityNotifications} onValueChange={(value) => saveNotificationPreferences({ availabilityNotifications: value })} trackColor={{ false: colors.border, true: colors.primarySoft }} thumbColor={availabilityNotifications ? colors.primary : colors.surfaceMuted} accessibilityLabel="Availability notifications" />
       </View>
       <Pressable style={({ pressed }) => [styles.action, pressed && styles.pressed]} onPress={() => { void openNotificationSettings(); }} accessibilityRole="button" accessibilityLabel="Open phone notification settings">
         <View style={styles.icon}><Icon name="notifications-outline" /></View><Text style={styles.actionText}>Open phone notification settings</Text><Ionicons name="chevron-forward" size={18} color={colors.muted} />
@@ -112,18 +112,18 @@ export default function AccountSettingsScreen({ userId, onBack, onDeleted }: Pro
     </View>
 
     <View style={styles.card}>
-      <Text style={styles.cardTitle}>Privacy Policy</Text>
+      <Text style={styles.cardTitle} accessibilityRole="header">Privacy Policy</Text>
       <Text style={styles.copy}>We use your phone number, location, and profile details only to connect farmers and workers, manage bookings, and keep the service safe.</Text>
       <Text style={styles.small}>Your phone number is shared only after a booking is accepted.</Text>
     </View>
 
     <View style={styles.card}>
-      <Text style={styles.cardTitle}>Terms of use</Text>
+      <Text style={styles.cardTitle} accessibilityRole="header">Terms of use</Text>
       <Text style={styles.copy}>Use Farmhands honestly, provide correct details, respect other users, and confirm work, pay, and location before starting.</Text>
     </View>
 
     <View style={styles.dangerCard}>
-      <Text style={styles.cardTitle}>Delete account</Text>
+      <Text style={styles.cardTitle} accessibilityRole="header">Delete account</Text>
       <Text style={styles.copy}>This permanently removes your profile and sign-in account. Active booking records may be retained where required for safety and legal records.</Text>
       {!!deleteError && <Text style={styles.deleteError} accessibilityRole="alert">{deleteError}</Text>}
       <Pressable style={({ pressed }) => [styles.deleteButton, deleting && styles.disabled, pressed && !deleting && styles.pressed]} onPress={removeAccount} disabled={deleting} accessibilityRole="button">
@@ -155,22 +155,25 @@ export default function AccountSettingsScreen({ userId, onBack, onDeleted }: Pro
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.background },
-  content: { padding: 22, paddingBottom: 40, maxWidth: 760, width: '100%', alignSelf: 'center' },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 13, marginBottom: 18 },
+  content: { padding: 16, paddingBottom: 36, maxWidth: 560, width: '100%', alignSelf: 'center' },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 8 },
+  headerCopy: { flex: 1, minWidth: 0 },
   back: { ...appHeaderButton },
   eyebrow: { color: colors.primary, fontSize: 11, fontWeight: '800', letterSpacing: 1.2 },
-  title: { color: colors.text, fontSize: 27, fontWeight: '800', marginTop: 3 },
-  intro: { color: colors.muted, fontSize: 15, lineHeight: 22, marginBottom: 18 },
-  card: { backgroundColor: colors.surface, borderRadius: radii.lg, padding: 18, marginBottom: 14, ...shadows.card },
-  dangerCard: { backgroundColor: colors.surface, borderColor: colors.dangerSoft, borderWidth: 1, borderRadius: radii.lg, padding: 18, marginTop: 4, ...shadows.card },
-  cardTitle: { color: colors.text, fontSize: 17, fontWeight: '800', marginBottom: 8 },
+  title: { color: colors.text, fontSize: 25, fontWeight: '800', marginTop: 2 },
+  intro: { color: colors.muted, fontSize: 14, lineHeight: 21, marginBottom: 14 },
+  card: { backgroundColor: colors.surface, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, padding: 16, marginBottom: 12, ...shadows.card },
+  dangerCard: { backgroundColor: colors.surface, borderColor: '#F2C7C4', borderWidth: 1, borderRadius: radii.lg, padding: 16, marginTop: 4, ...shadows.card },
+  cardTitle: { color: colors.text, fontSize: 17, fontWeight: '800', marginBottom: 6 },
   copy: { color: colors.muted, fontSize: 14, lineHeight: 21 },
-  small: { color: colors.muted, fontSize: 12, lineHeight: 18, marginTop: 10 },
-  action: { minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 14, padding: 10, borderRadius: 14, backgroundColor: colors.primarySoft },
-  preferenceRow: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.border },
+  small: { color: colors.muted, fontSize: 13, lineHeight: 18, marginTop: 4 },
+  action: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 12, padding: 8, borderRadius: radii.md, backgroundColor: colors.primarySoft },
+  preferenceRow: { minHeight: 60, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.border },
   preferenceCopy: { flex: 1, gap: 2 },
+  switchControl: { minHeight: 44 },
+  preferenceTitle: { color: colors.text, fontSize: 14, fontWeight: '700' },
   icon: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface },
-  actionText: { flex: 1, color: colors.primary, fontSize: 13, fontWeight: '800' },
+  actionText: { flex: 1, color: colors.primaryDark, fontSize: 14, fontWeight: '700' },
   deleteButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', borderRadius: radii.pill, borderWidth: 1, borderColor: colors.danger, marginTop: 15 },
   deleteText: { color: colors.danger, fontSize: 14, fontWeight: '800' },
   deleteError: { color: colors.danger, fontSize: 13, lineHeight: 18, marginTop: 12 },

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { formatTractorDuration } from '../api/tractor-duration';
 import { ActivityIndicator, AppState, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import { Ionicons } from '@expo/vector-icons';
@@ -94,7 +95,7 @@ export default function TractorOfferPrompt({ workerId, onResponded }: { workerId
           <Text style={styles.title}>{declining ? 'Why decline?' : 'New tractor offer'}</Text>
           {offer && <>
             <Text style={styles.name}>{offer.farmer?.name ?? 'Farmer'} · {offer.request.workType}</Text>
-            <Text style={styles.copy}>{offer.request.startAt ? new Date(offer.request.startAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }) : offer.request.startDate} · {offer.request.durationHours ?? '—'} h</Text>
+            <Text style={styles.copy}>{offer.request.startAt ? new Date(offer.request.startAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }) : offer.request.startDate} · {formatTractorDuration(offer.request.durationHours)}</Text>
             <Text style={styles.copy}>{typeof offer.distanceKm === 'number' ? `${offer.distanceKm.toFixed(1)} km${offer.distanceIsApproximate ? ' approx.' : ' driving'}` : offer.request.area}</Text>
             <Text style={styles.name}>₹{offer.request.payPerDay.toLocaleString('en-IN')} total</Text>
             {declining ? declineReasons.filter((reason) => offer.request.tractorServiceMode !== 'driver_only' || reason.value !== 'tractor_needs_repair').map((reason) => <Pressable key={reason.value} style={styles.reason} disabled={saving} onPress={() => { void respond('declined', reason.value); }} accessibilityRole="button"><Text style={styles.name}>{reason.label}</Text></Pressable>) : <>

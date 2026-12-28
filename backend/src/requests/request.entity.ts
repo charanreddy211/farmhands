@@ -42,7 +42,7 @@ export class RequestEntity {
   @Column({ type: 'timestamptz', nullable: true })
   startAt!: Date | null;
 
-  @Column({ type: 'integer', nullable: true })
+  @Column({ type: 'double precision', nullable: true })
   durationHours!: number | null;
 
   @Column({ type: 'integer' })

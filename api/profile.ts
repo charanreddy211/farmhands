@@ -25,6 +25,7 @@ export function hasFarmPin(farm: FarmLocation): boolean {
 
 export type TractorModelOption = { name: string; horsepower: string };
 export type TractorBrandOption = { name: string };
+export type TractorManualBlock = { id: string; startAt: string; durationHours: number; farmerName: string };
 
 export type UserProfile = {
   id: string;
@@ -58,6 +59,7 @@ export type UserProfile = {
   tractorOnlineStartTime: string;
   tractorOnlineEndTime: string;
   tractorAvailableDates: string[];
+  tractorManualBlocks?: TractorManualBlock[];
   tractorTravelBufferMinutes: number;
   tractorInRepair: boolean;
   tractorBrand: string;
@@ -121,6 +123,21 @@ export async function updateTractorLocation(userId: string, latitude: number, lo
     body: JSON.stringify({ latitude, longitude }),
   });
   await readApiResponse<{ updated: true }>(response, 'Could not update your live location.');
+}
+
+export async function addTractorManualBlock(userId: string, input: Omit<TractorManualBlock, 'id'>): Promise<TractorManualBlock[]> {
+  const response = await fetchWithTimeout(`${API_URL}/users/${encodeURIComponent(userId)}/tractor-manual-blocks`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': createIdempotencyKey('tractor.manual.add') },
+    body: JSON.stringify(input),
+  });
+  return readApiResponse<TractorManualBlock[]>(response, 'Could not reserve this time. Please try again.');
+}
+
+export async function removeTractorManualBlock(userId: string, blockId: string): Promise<TractorManualBlock[]> {
+  const response = await fetchWithTimeout(`${API_URL}/users/${encodeURIComponent(userId)}/tractor-manual-blocks/${encodeURIComponent(blockId)}`, {
+    method: 'DELETE', headers: { 'Idempotency-Key': createIdempotencyKey('tractor.manual.remove') },
+  });
+  return readApiResponse<TractorManualBlock[]>(response, 'Could not remove this reservation. Please try again.');
 }
 
 export async function uploadProfileImage(userId: string, asset: ImagePickerAsset): Promise<string> {
