@@ -15,6 +15,11 @@ export type WorkerProfile = {
   distanceIsApproximate?: boolean;
   available: boolean;
   availableDates: string[];
+  nextAvailableDate?: string | null;
+  nextAvailableTime?: string | null;
+  currentJobInProgress?: boolean;
+  nextFreeSlot?: { startAt: string; endAt: string } | null;
+  availableIntervals?: Array<{ startAt: string; endAt: string }>;
   labourWorkPreferencesByDate?: Record<string, { workTypes: string[]; expectedPay: number | null }>;
   labourShift: 'morning' | 'full_day';
   rating: number | null;

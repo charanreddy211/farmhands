@@ -11,6 +11,7 @@ import { allowedFarmWorkSkills } from '../workers/farm-work-skills';
 import { TRACTOR_BRANDS, TRACTOR_MODELS_BY_BRAND } from './tractor-models';
 import { getIdempotencyKey, IdempotencyService } from '../requests/idempotency.service';
 import { MediaService } from '../media/media.service';
+import { CreateTractorManualBlockDto } from './dto/create-tractor-manual-block.dto';
 
 @Controller('users')
 export class UsersController {
@@ -52,6 +53,24 @@ export class UsersController {
       key: getIdempotencyKey(request),
       payload: { id, input },
       action: async () => this.toProfileResponse(await this.usersService.updateProfile(id, input)),
+    });
+  }
+
+  @Post(':id/tractor-manual-blocks')
+  async addTractorManualBlock(@Param('id') id: string, @Body() input: CreateTractorManualBlockDto, @Req() request: AuthenticatedRequest) {
+    assertSelf(request.user.id, id);
+    return this.idempotency.execute({
+      userId: id, scope: 'tractor.manual.add', key: getIdempotencyKey(request), payload: input,
+      action: () => this.usersService.addTractorManualBlock(id, input),
+    });
+  }
+
+  @Delete(':id/tractor-manual-blocks/:blockId')
+  async removeTractorManualBlock(@Param('id') id: string, @Param('blockId') blockId: string, @Req() request: AuthenticatedRequest) {
+    assertSelf(request.user.id, id);
+    return this.idempotency.execute({
+      userId: id, scope: 'tractor.manual.remove', key: getIdempotencyKey(request), payload: { blockId },
+      action: () => this.usersService.removeTractorManualBlock(id, blockId),
     });
   }
 

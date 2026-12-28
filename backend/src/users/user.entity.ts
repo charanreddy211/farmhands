@@ -125,6 +125,9 @@ export class User {
   @Column({ type: 'date', array: true, default: () => "'{}'", transformer: dateArrayTransformer })
   tractorAvailableDates!: string[];
 
+  @Column({ type: 'jsonb', default: () => "'[]'::jsonb" })
+  tractorManualBlocks!: TractorManualBlock[];
+
   @Column({ type: 'integer', default: 30 })
   tractorTravelBufferMinutes!: number;
 
@@ -176,3 +179,4 @@ export class User {
   @Column({ type: 'integer', default: 0 })
   sessionVersion!: number;
 }
+import type { TractorManualBlock } from '../common/tractor-manual-block';

@@ -150,7 +150,6 @@ export default function AlertsScreen({ farmerId, onAlertsViewed, onBack, onFindW
               </View>
             </View>
             <View style={styles.cardFooter}>
-              <Text style={styles.footerHint}>Farmhands update</Text>
               <Pressable style={({ pressed }) => [styles.action, pressed && styles.pressed]} onPress={() => openAlert(alert)} accessibilityRole="button">
                 <Text style={styles.actionText}>{actionLabel}</Text>
                 <Ionicons name="arrow-forward" size={16} color={colors.primary} />
@@ -189,17 +188,17 @@ const styles = StyleSheet.create({
   summaryCopy: { flex: 1, gap: 2 },
   summaryTitle: { color: colors.text, fontSize: 15, fontWeight: '800' },
   summaryText: { color: colors.muted, fontSize: 12, lineHeight: 17 },
-  card: { padding: 16, borderWidth: 1, borderLeftWidth: 4, borderColor: colors.border, borderRadius: radii.xl, backgroundColor: colors.surface, ...shadows.card },
+  card: { padding: 14, borderWidth: 1, borderLeftWidth: 3, borderColor: colors.border, borderRadius: radii.lg, backgroundColor: colors.surface, ...shadows.card },
   cardTopRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 13 },
-  icon: { width: 50, height: 50, alignItems: 'center', justifyContent: 'center', borderRadius: 25 },
+  icon: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 14 },
   copy: { flex: 1, minWidth: 0, gap: 5 },
   titleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
   title: { flex: 1, color: colors.text, fontSize: 17, lineHeight: 22, fontWeight: '800' },
   message: { color: colors.muted, fontSize: 15, lineHeight: 21 },
-  action: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 14, borderRadius: 20, backgroundColor: colors.primarySoft },
+  action: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 14, borderRadius: 22, backgroundColor: colors.primarySoft },
   actionText: { color: colors.primary, fontSize: 13, fontWeight: '800' },
   time: { color: colors.muted, fontSize: 11, fontWeight: '600', paddingTop: 3 },
-  cardFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginTop: 14, paddingTop: 12, borderTopWidth: 1, borderTopColor: colors.border },
+  cardFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.border },
   footerHint: { color: colors.muted, fontSize: 11, fontWeight: '600' },
   bottomBar: { minHeight: 68, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface },
   bottomTab: { minWidth: 68, alignItems: 'center', justifyContent: 'center', gap: 3, paddingVertical: 8 },

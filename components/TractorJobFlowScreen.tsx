@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { BackHandler, Platform, StyleSheet, View } from 'react-native';
+import { BackHandler, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Text from './AppText';
 import {
@@ -18,6 +18,7 @@ import BookingLocationField, { type BookingLocation } from './BookingLocationFie
 import { hasFarmPin } from '../api/profile';
 import { colors, radii, shadows, spacing } from '../theme';
 import { tractorBookingConfig } from '../api/tractor-booking-config';
+import { formatTractorDuration } from '../api/tractor-duration';
 import { tractorReplyDeadline } from '../api/offer-time';
 import { ChoiceCard as SharedChoiceCard, FieldError, MotionPressable, PrimaryButton as SharedPrimaryButton, SecondaryButton, ScreenContainer, ScreenHeader, TextField } from './ui';
 
@@ -31,6 +32,7 @@ type Props = {
   initialWorkerId?: string | null;
   initialWorkerName?: string;
   initialScheduledDate?: string | null;
+  initialScheduledTime?: string;
   initialTractorMode?: 'with_tractor' | 'driver_only';
   initialDurationHours?: number;
   initialFarmId?: string | null;
@@ -39,7 +41,8 @@ type Props = {
   onOpenBookings: () => void;
 };
 
-type Step = 'details' | 'list' | 'profile' | 'sent';
+type Step = 'details' | 'list' | 'profile' | 'review' | 'sent';
+type ReviewOrigin = 'details' | 'list' | 'profile';
 type TractorMode = 'with_tractor' | 'driver_only' | 'all';
 type BookingTiming = 'now' | 'later';
 type SentRequestStatus = 'waiting' | 'booked' | 'expired' | 'cancelled';
@@ -74,6 +77,7 @@ export default function TractorJobFlowScreen({
   initialWorkerId = null,
   initialWorkerName,
   initialScheduledDate = null,
+  initialScheduledTime,
   initialTractorMode = 'with_tractor',
   initialDurationHours,
   initialFarmId,
@@ -82,9 +86,11 @@ export default function TractorJobFlowScreen({
   onOpenBookings,
 }: Props) {
   const today = dateKey(new Date());
+  const validInitialTime = initialScheduledTime && /^([01]\d|2[0-3]):[0-5]\d$/.test(initialScheduledTime)
+    ? initialScheduledTime : undefined;
   const firstScheduledDate = initialScheduledDate && initialScheduledDate >= today
     ? initialScheduledDate
-    : addFarmDays(today, 1);
+    : validInitialTime ? today : addFarmDays(today, 1);
   const startsLater = firstScheduledDate > today;
   const initialFarm = farms.find((farm) => farm.id === initialFarmId && hasFarmPin(farm));
   const [bookingLocation, setBookingLocation] = useState<BookingLocation | null>(() =>
@@ -95,12 +101,11 @@ export default function TractorJobFlowScreen({
   const [step, setStep] = useState<Step>('details');
   const [workType, setWorkType] = useState(WORK_OPTIONS[0]);
   const [customWork, setCustomWork] = useState('');
-  const [acres, setAcres] = useState(1);
-  const [unknownAcres, setUnknownAcres] = useState(false);
   const [durationHours, setDurationHours] = useState<number>(initialDurationHours ?? tractorBookingConfig.durationHours[0]);
-  const [bookingTiming, setBookingTiming] = useState<BookingTiming>(startsLater ? 'later' : 'now');
+  const [customDuration, setCustomDuration] = useState(() => initialDurationHours !== undefined && !tractorBookingConfig.durationHours.some((value) => value === initialDurationHours));
+  const [bookingTiming, setBookingTiming] = useState<BookingTiming>(startsLater || validInitialTime ? 'later' : 'now');
   const [scheduledDate, setScheduledDate] = useState(firstScheduledDate);
-  const [scheduledTime, setScheduledTime] = useState<string>(tractorBookingConfig.startTimes[1]);
+  const [scheduledTime, setScheduledTime] = useState<string>(validInitialTime ?? tractorBookingConfig.startTimes[1]);
   const [offerChoice, setOfferChoice] = useState(String(tractorBookingConfig.offerAmountsInr[2]));
   const [customOfferAmount, setCustomOfferAmount] = useState('');
   const [openDropdown, setOpenDropdown] = useState<string | null>(null);
@@ -113,6 +118,10 @@ export default function TractorJobFlowScreen({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string | undefined>>({});
   const [selectedDriverId, setSelectedDriverId] = useState<string | null>(initialWorkerId);
   const [reviewWorkerIds, setReviewWorkerIds] = useState<string[]>([]);
+  const [reviewTargets, setReviewTargets] = useState<string[]>([]);
+  const [reviewOrigin, setReviewOrigin] = useState<ReviewOrigin>('list');
+  const submitting = useRef(false);
+  const searching = useRef(false);
   const [sentRequest, setSentRequest] = useState<LabourRequest | null>(null);
   const [sentBooking, setSentBooking] = useState<BookingListItem | null>(null);
   const [sentStatus, setSentStatus] = useState<SentRequestStatus>('waiting');
@@ -131,11 +140,11 @@ export default function TractorJobFlowScreen({
   }
   const jobName = workType === 'Other' ? customWork.trim() || 'Tractor work' : workType;
   const offerAmount = offerChoice === 'custom' ? Number(customOfferAmount) : Number(offerChoice);
-  const startAt = bookingTiming === 'now' ? new Date() : farmDateTime(scheduledDate, scheduledTime);
+  const startAt = bookingTiming === 'now' || !scheduledTime ? new Date() : farmDateTime(scheduledDate, scheduledTime);
   const requestDate = dateKey(startAt);
   const startLabel = bookingTiming === 'now'
     ? 'As soon as a driver accepts'
-    : `${scheduleDateLabel(scheduledDate)} at ${scheduledTime}`;
+    : scheduledTime ? `${scheduleDateLabel(scheduledDate)} at ${scheduledTime}` : 'Choose a start time';
   const availabilityLabel = bookingTiming === 'now' ? 'AVAILABLE NOW' : 'AVAILABLE AT SELECTED TIME';
   const matchingDrivers = (result?.workers ?? []).filter((worker) => worker.available);
   const selectedDriver = matchingDrivers.find((worker) => worker.id === selectedDriverId) ?? null;
@@ -155,37 +164,32 @@ export default function TractorJobFlowScreen({
     }
     if (!jobName) nextErrors.work = 'Choose the tractor work.';
     if (workType === 'Other' && !customWork.trim()) nextErrors.work = 'Tell us what tractor work is needed.';
-    if (!unknownAcres && (!Number.isInteger(acres) || acres < 1)) nextErrors.acres = 'Enter the field size or choose “I do not know the acres”.';
+    if (durationHours < 1 / 60 || durationHours > 24) nextErrors.duration = 'Choose a duration between 1 minute and 24 hours.';
     if (!Number.isInteger(offerAmount) || offerAmount < 1) nextErrors.offer = 'Enter a whole-number offer in rupees.';
-    if (bookingTiming === 'later' && startAt.getTime() < Date.now() + 10 * 60 * 1000) {
+    if (bookingTiming === 'later' && !scheduledTime) nextErrors.time = 'Choose a start time for this date.';
+    if (bookingTiming === 'later' && scheduledTime && startAt.getTime() < Date.now() + 10 * 60 * 1000) {
       setError('Choose a future start time at least 10 minutes from now.');
       setFieldErrors(nextErrors);
       return;
-    }
-    const calendarDriverId = initialWorkerId ?? selectedDriverId;
-    if (bookingTiming === 'later' && calendarDriverId) {
-      try {
-        const calendar = await fetchTractorAvailability(calendarDriverId, scheduledDate, durationHours);
-        if (!calendar.slots.some((slot) => slot.time === scheduledTime && slot.status === 'available')) {
-          setError('That time is unavailable. Choose a free time for the selected driver.');
-          return;
-        }
-      } catch (failure) {
-        setError(failure instanceof Error ? failure.message : 'Could not check the selected time.');
-        return;
-      }
     }
     setFieldErrors(nextErrors);
     if (Object.keys(nextErrors).length) {
       setError('Fix the highlighted fields to continue.');
       return;
     }
+    if (searching.current) return;
+    searching.current = true;
     setLoading(true);
     setError('');
     try {
-      const idempotencyKey = submitIdempotencyKey.current
-        ?? (submitIdempotencyKey.current = createIdempotencyKey('request-create'));
-      const next = await fetchWorkers({
+      const calendarDriverId = sendSelectedId ?? (step === 'details' ? initialWorkerId : null);
+      if (bookingTiming === 'later' && calendarDriverId) {
+        const calendar = await fetchTractorAvailability(calendarDriverId, scheduledDate, durationHours);
+        if (!calendar.slots.some((slot) => slot.time === scheduledTime && slot.status === 'available')) {
+          throw new Error('That time is unavailable. Choose a free time for the selected driver.');
+        }
+      }
+      const searchParams = {
         from: requestDate,
         to: requestDate,
         ...(searchCoordinates ? {
@@ -194,14 +198,32 @@ export default function TractorJobFlowScreen({
           maxDistanceKm: searchRadiusKm,
         } : {}),
         farmerId,
-        serviceType: 'tractor',
+        serviceType: 'tractor' as const,
         tractorMode: searchMode,
         durationHours,
-          startAt: startAt.toISOString(),
-      });
+        startAt: startAt.toISOString(),
+      };
+      const nameQuery = sendSelectedId && sendSelectedId === initialWorkerId ? initialWorkerName?.trim() : undefined;
+      let next = await fetchWorkers({ ...searchParams, ...(nameQuery ? { query: nameQuery } : {}) });
+      if (sendSelectedId && !next.workers.some((worker) => worker.id === sendSelectedId && worker.available)) {
+        // Names can change or match several drivers. Search the unfiltered pages by ID.
+        if (nameQuery) next = await fetchWorkers(searchParams);
+        let page = next;
+        while (!next.workers.some((worker) => worker.id === sendSelectedId && worker.available)
+          && page.hasMore && page.nextPage !== null && page.nextPage > page.page && page.nextPage <= 10000) {
+          page = await fetchWorkers({ ...searchParams, page: page.nextPage });
+          if (page.workers.some((worker) => worker.id === sendSelectedId && worker.available)) next = page;
+        }
+        if (!next.workers.some((worker) => worker.id === sendSelectedId && worker.available) && page.searchTruncated) {
+          throw new Error('Search results were limited, so this driver could not be confirmed. Please try again later.');
+        }
+      }
       setResult(next);
       if (sendSelectedId && next.workers.some((worker) => worker.id === sendSelectedId && worker.available)) {
-        await submitRequest([sendSelectedId]);
+        setSelectedDriverId(sendSelectedId);
+        setReviewTargets([sendSelectedId]);
+        setReviewOrigin('details');
+        setStep('review');
         return;
       }
       if (initialWorkerId && next.workers.some((worker) => worker.id === initialWorkerId && worker.available)) {
@@ -214,20 +236,36 @@ export default function TractorJobFlowScreen({
     } catch (searchError) {
       setError(searchError instanceof Error ? searchError.message : 'Could not find tractor drivers. Please try again.');
     } finally {
+      searching.current = false;
       setLoading(false);
     }
   }
 
   async function submitRequest(targetIds: string[]) {
+    if (submitting.current) return;
+    if (bookingTiming === 'later' && !scheduledTime) { setError('Choose a start time for this date.'); return; }
+    if (durationHours < 1 / 60 || durationHours > 24) { setError('Choose a duration between 1 minute and 24 hours.'); return; }
     if (tractorMode === 'all') { setError('Choose With tractor or Driver only first.'); return; }
     const requestServiceMode = tractorMode === 'driver_only' ? 'driver_only' : 'tractor_driver';
     if (!targetIds.length) {
       setError('Choose at least one driver before sending the request.');
       return;
     }
+    submitting.current = true;
     setLoading(true);
     setError('');
     try {
+      if (bookingTiming === 'later') {
+        if (startAt.getTime() < Date.now() + 10 * 60 * 1000) {
+          throw new Error('Choose a future start time at least 10 minutes from now.');
+        }
+        if (targetIds.length === 1) {
+          const calendar = await fetchTractorAvailability(targetIds[0], scheduledDate, durationHours);
+          if (!calendar.slots.some((slot) => slot.time === scheduledTime && slot.status === 'available')) {
+            throw new Error('That time is no longer available. Go back and choose another time.');
+          }
+        }
+      }
       const idempotencyKey = submitIdempotencyKey.current
         ?? (submitIdempotencyKey.current = createIdempotencyKey('request-create'));
       const requestStartAt = startAt;
@@ -260,8 +298,17 @@ export default function TractorJobFlowScreen({
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Could not send the request. Please try again.');
     } finally {
+      submitting.current = false;
       setLoading(false);
     }
+  }
+
+  function reviewRequest(targetIds: string[], origin: ReviewOrigin) {
+    if (loading || !targetIds.length) return;
+    setError('');
+    setReviewTargets(targetIds);
+    setReviewOrigin(origin);
+    setStep('review');
   }
 
   async function cancelPendingRequest() {
@@ -346,12 +393,16 @@ export default function TractorJobFlowScreen({
   useEffect(() => {
     if (Platform.OS !== 'android') return undefined;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (openDropdown) {
+      if (submitting.current) {
+        return true;
+      } else if (openDropdown) {
         setOpenDropdown(null);
       } else if (step === 'details') {
         handleDetailsBack();
       } else if (step === 'profile') {
         setStep('list');
+      } else if (step === 'review') {
+        setStep(reviewOrigin);
       } else if (step === 'sent') {
         onBack();
       } else {
@@ -360,11 +411,11 @@ export default function TractorJobFlowScreen({
       return true;
     });
     return () => subscription.remove();
-  }, [onBack, openDropdown, selectedDriverId, step]);
+  }, [onBack, openDropdown, reviewOrigin, step]);
 
   if (step === 'details') return <Screen onBack={handleDetailsBack} title="Tractor job" subtitle={initialWorkerId ? `Request ${initialWorkerName || 'the selected driver'}` : 'Enter the job details to find drivers.'} footer={
     <PrimaryButton
-      label={initialWorkerId ? `Request ${initialWorkerName || 'selected driver'}` : 'Find available services'}
+      label={initialWorkerId ? 'Review request' : 'Find available services'}
       onPress={() => {
         setError('');
         if (!searchCoordinates) { setFieldErrors({ farm: 'Select a farm location from the suggestions.' }); return; }
@@ -385,11 +436,23 @@ export default function TractorJobFlowScreen({
         <ChoiceCard icon="calendar-outline" title="Schedule later" description="Choose a future date and time" selected={bookingTiming === 'later'} onPress={() => setBookingTiming('later')} />
       </View>
       {bookingTiming === 'later' && <View style={styles.scheduleFields}>
-        <DropdownField label="DATE" value={scheduleDateLabel(scheduledDate)} options={scheduledDateOptions} onSelect={(value) => { setScheduledDate(value); setOpenDropdown(null); }} open={openDropdown === 'schedule-date'} onToggle={() => setOpenDropdown(openDropdown === 'schedule-date' ? null : 'schedule-date')} />
+        <DropdownField label="DATE" value={scheduleDateLabel(scheduledDate)} options={scheduledDateOptions} onSelect={(value) => {
+          if (value !== scheduledDate) {
+            setScheduledDate(value); setScheduledTime(''); setError('');
+            setFieldErrors((current) => ({ ...current, time: undefined }));
+          }
+          setOpenDropdown(null);
+        }} open={openDropdown === 'schedule-date'} onToggle={() => setOpenDropdown(openDropdown === 'schedule-date' ? null : 'schedule-date')} />
         {initialWorkerId || selectedDriverId
           ? <TractorTimeSlots driverId={(initialWorkerId ?? selectedDriverId)!} date={scheduledDate} durationHours={durationHours}
-              selectedTime={scheduledTime} onSelect={setScheduledTime} />
-          : <DropdownField label="START TIME" value={scheduledTime} options={tractorBookingConfig.startTimes.map((value) => ({ label: value, value }))} onSelect={(value) => { setScheduledTime(value); setOpenDropdown(null); }} open={openDropdown === 'schedule-time'} onToggle={() => setOpenDropdown(openDropdown === 'schedule-time' ? null : 'schedule-time')} />}
+              selectedTime={scheduledTime || undefined} onSelect={(value) => {
+                setScheduledTime(value); setError(''); setFieldErrors((current) => ({ ...current, time: undefined }));
+              }} />
+          : <DropdownField label="START TIME" value={scheduledTime || 'Select start time'} options={tractorBookingConfig.startTimes.map((value) => ({ label: value, value }))} onSelect={(value) => {
+              setScheduledTime(value); setOpenDropdown(null); setError('');
+              setFieldErrors((current) => ({ ...current, time: undefined }));
+            }} open={openDropdown === 'schedule-time'} onToggle={() => setOpenDropdown(openDropdown === 'schedule-time' ? null : 'schedule-time')} />}
+        <FieldError>{fieldErrors.time}</FieldError>
         <View style={styles.infoRow}><Ionicons name="calendar-outline" size={18} color={colors.primary} /><Text style={styles.cardText}>Drivers can accept this future job now.</Text></View>
       </View>}
       <View style={styles.radiusPanel}>
@@ -420,24 +483,58 @@ export default function TractorJobFlowScreen({
       <Text style={styles.question}>What work should the tractor do?</Text>
       <DropdownField label="TYPE OF WORK" value={workType} options={WORK_OPTIONS.map((value) => ({ label: value, value }))} onSelect={(value) => { setWorkType(value); setFieldErrors((current) => ({ ...current, work: undefined })); setOpenDropdown(null); }} open={openDropdown === 'work'} onToggle={() => setOpenDropdown(openDropdown === 'work' ? null : 'work')} error={fieldErrors.work} />
       {workType === 'Other' && <TextInput value={customWork} onChange={(value) => { setCustomWork(value); setFieldErrors((current) => ({ ...current, work: undefined })); }} placeholder="Tell us the tractor work" error={fieldErrors.work} />}
-      <Text style={styles.label}>FIELD SIZE</Text>
-      <View style={styles.acresRow}><Pressable style={styles.roundButton} onPress={() => { setAcres((value) => Math.max(1, value - 1)); setFieldErrors((current) => ({ ...current, acres: undefined })); }} accessibilityLabel="Reduce acres"><Text style={styles.roundButtonText}>−</Text></Pressable><Text style={styles.acresValue}>{unknownAcres ? '—' : acres} {unknownAcres ? '' : 'acres'}</Text><Pressable style={styles.roundButton} onPress={() => { setAcres((value) => value + 1); setFieldErrors((current) => ({ ...current, acres: undefined })); }} accessibilityLabel="Increase acres"><Text style={styles.roundButtonText}>+</Text></Pressable></View>
-      <Pressable style={styles.switchRow} onPress={() => setUnknownAcres((value) => !value)} accessibilityRole="switch" accessibilityState={{ checked: unknownAcres }}><Text style={styles.cardText}>I do not know the acres</Text><View style={[styles.switch, unknownAcres && styles.switchOn]}><View style={[styles.switchThumb, unknownAcres && styles.switchThumbOn]} /></View></Pressable>
-      <FieldError>{fieldErrors.acres}</FieldError>
       <Text style={styles.label}>HOW LONG?</Text>
-      <DropdownField label="WORK DURATION" value={`${durationHours} ${durationHours === 1 ? 'hour' : 'hours'}`} options={tractorBookingConfig.durationHours.map((value) => ({ label: `${value} ${value === 1 ? 'hour' : 'hours'}`, value: String(value) }))} onSelect={(value) => { setDurationHours(Number(value)); setOpenDropdown(null); }} open={openDropdown === 'duration'} onToggle={() => setOpenDropdown(openDropdown === 'duration' ? null : 'duration')} />
+      <DropdownField label="WORK DURATION" value={customDuration ? `Custom · ${formatTractorDuration(durationHours)}` : formatTractorDuration(durationHours)}
+        options={[...tractorBookingConfig.durationHours.map((value) => ({ label: formatTractorDuration(value), value: String(value) })), { label: 'Custom hours and minutes', value: 'custom' }]}
+        onSelect={(value) => { setCustomDuration(value === 'custom'); if (value !== 'custom') setDurationHours(Number(value)); setOpenDropdown(null); }}
+        open={openDropdown === 'duration'} onToggle={() => setOpenDropdown(openDropdown === 'duration' ? null : 'duration')} />
+      {customDuration && <>
+        <DropdownField label="HOURS" value={String(Math.floor(Math.round(durationHours * 60) / 60))}
+          options={Array.from({ length: 25 }, (_, value) => ({ label: String(value), value: String(value) }))}
+          onSelect={(value) => { const hours = Number(value); const minutes = hours === 24 ? 0 : Math.round(durationHours * 60) % 60; setDurationHours((hours * 60 + minutes) / 60); setOpenDropdown(null); }}
+          open={openDropdown === 'custom-hours'} onToggle={() => setOpenDropdown(openDropdown === 'custom-hours' ? null : 'custom-hours')} />
+        <DropdownField label="MINUTES" value={String(Math.round(durationHours * 60) % 60).padStart(2, '0')}
+          options={Array.from({ length: Math.floor(Math.round(durationHours * 60) / 60) === 24 ? 1 : 60 }, (_, value) => ({ label: String(value).padStart(2, '0'), value: String(value) }))}
+          onSelect={(value) => { setDurationHours((Math.floor(Math.round(durationHours * 60) / 60) * 60 + Number(value)) / 60); setOpenDropdown(null); }}
+          open={openDropdown === 'custom-minutes'} onToggle={() => setOpenDropdown(openDropdown === 'custom-minutes' ? null : 'custom-minutes')} />
+      </>}
+      <FieldError>{fieldErrors.duration}</FieldError>
+      {durationHours >= 1 / 60 && durationHours <= 24 && (bookingTiming === 'now' || scheduledTime) && <View style={styles.infoRow}>
+        <Ionicons name="time-outline" size={18} color={colors.primary} />
+        <Text style={styles.cardText}>{bookingTiming === 'now' ? 'Estimated finish if started now' : 'Expected finish'} · {new Date(startAt.getTime() + Math.round(durationHours * 60) * 60000).toLocaleString('en-IN', {
+          timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit',
+        })}</Text>
+      </View>}
     </>
     <>
       <Text style={styles.question}>What is your total offer for this job?</Text>
       <View style={styles.summaryCard}>
         <View style={styles.summaryRow}><Ionicons name="location-outline" size={18} color={colors.primary} /><Text style={styles.cardText}>{searchLocationLabel}</Text></View>
-        <View style={styles.summaryRow}><Ionicons name="construct-outline" size={18} color={colors.primary} /><Text style={styles.cardText}>{jobName} · {durationHours} {durationHours === 1 ? 'hour' : 'hours'}</Text></View>
+        <View style={styles.summaryRow}><Ionicons name="construct-outline" size={18} color={colors.primary} /><Text style={styles.cardText}>{jobName} · {formatTractorDuration(durationHours)}</Text></View>
         <View style={styles.summaryRow}><Ionicons name={bookingTiming === 'now' ? 'flash-outline' : 'calendar-outline'} size={18} color={colors.primary} /><Text style={styles.cardText}>{startLabel}</Text></View>
       </View>
       <DropdownField label="TOTAL OFFER FOR THE WHOLE JOB" value={offerChoice === 'custom' ? 'Custom amount' : `₹${Number(offerChoice).toLocaleString('en-IN')}`} options={[...tractorBookingConfig.offerAmountsInr.map((value) => ({ label: `₹${value.toLocaleString('en-IN')}`, value: String(value) })), { label: 'Enter a different amount', value: 'custom' }]} onSelect={(value) => { setOfferChoice(value); setFieldErrors((current) => ({ ...current, offer: undefined })); setOpenDropdown(null); }} open={openDropdown === 'offer'} onToggle={() => setOpenDropdown(openDropdown === 'offer' ? null : 'offer')} error={fieldErrors.offer} />
       {offerChoice === 'custom' && <TextInput value={customOfferAmount} onChange={(value) => { setCustomOfferAmount(value); setFieldErrors((current) => ({ ...current, offer: undefined })); }} placeholder="Enter total offer in rupees" keyboardType="number-pad" error={fieldErrors.offer} />}
       <Text style={styles.hintText}>Only nearby drivers who are free for these hours will receive your offer. Your exact farm location is shared only after a driver accepts.</Text>
     </>
+    {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
+  </Screen>;
+
+  if (step === 'review') return <Screen onBack={() => { if (!submitting.current) setStep(reviewOrigin); }} title="Review tractor request"
+    subtitle="Check the job details before sending your offer." footer={
+      <PrimaryButton label="Confirm and send request" loading={loading} disabled={loading}
+        onPress={() => { void submitRequest(reviewTargets); }} />
+    }>
+    <View style={styles.summaryCard}>
+      <View style={styles.summaryRow}><Ionicons name="person-outline" size={18} color={colors.primary} />
+        <Text style={styles.cardText}>{reviewTargets.map((id) => matchingDrivers.find((driver) => driver.id === id)?.name
+          || (id === initialWorkerId ? initialWorkerName : null) || 'Selected driver').join(', ')}</Text></View>
+      <View style={styles.summaryRow}><Ionicons name="location-outline" size={18} color={colors.primary} /><Text style={styles.cardText}>{searchLocationLabel}</Text></View>
+      <View style={styles.summaryRow}><Ionicons name="construct-outline" size={18} color={colors.primary} /><Text style={styles.cardText}>{jobName} · {formatTractorDuration(durationHours)} · {tractorMode === 'driver_only' ? 'Driver only' : 'Tractor + driver'}</Text></View>
+      <View style={styles.summaryRow}><Ionicons name="calendar-outline" size={18} color={colors.primary} /><Text style={styles.cardText}>{startLabel}</Text></View>
+      <Text style={styles.price}>₹{offerAmount.toLocaleString('en-IN')} total</Text>
+    </View>
+    <Text style={styles.hintText}>Your exact farm location is shared after a driver accepts.</Text>
     {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
   </Screen>;
 
@@ -450,7 +547,7 @@ export default function TractorJobFlowScreen({
       <View style={styles.closedOfferIcon}><Ionicons name="time-outline" size={26} color={colors.warning} /></View>
       <Text style={styles.closedOfferLabel}>OFFER CLOSED</Text>
       <Text style={styles.closedOfferTitle}>{jobName}</Text>
-      <Text style={styles.closedOfferMeta}>{durationHours} {durationHours === 1 ? 'hour' : 'hours'} · {startLabel}</Text>
+      <Text style={styles.closedOfferMeta}>{formatTractorDuration(durationHours)} · {startLabel}</Text>
       <View style={styles.closedOfferDivider} />
       <View style={styles.closedOfferPriceRow}>
         <Text style={styles.closedOfferMeta}>Your total offer</Text>
@@ -472,7 +569,7 @@ export default function TractorJobFlowScreen({
         : sentStatus === 'cancelled'
           ? 'The tractor request was cancelled'
           : `Waiting for ${sentBooking?.worker?.name || firstReviewDriver?.name || 'a driver'}`}</Text>
-      <Text style={styles.cardText}>{jobName} · {durationHours}h · {startLabel}</Text>
+      <Text style={styles.cardText}>{jobName} · {formatTractorDuration(durationHours)} · {startLabel}</Text>
       <Text style={styles.price}>₹{offerAmount.toLocaleString('en-IN')} total</Text>
       {sentStatus === 'waiting' && <Text style={styles.cardText}>{tractorReplyDeadline(sentExpiresAt)}.{reviewWorkerIds.length > 1 ? ' The next driver is asked if this driver declines.' : ''}</Text>}
       {sentStatus === 'booked' && <Text style={styles.cardText}>Your farm location is shared with the driver for this booking.</Text>}
@@ -503,13 +600,13 @@ export default function TractorJobFlowScreen({
       <Text style={styles.linkText}>Check this driver’s calendar</Text>
     </Pressable>
     {!!error && <Text style={styles.errorText}>{error}</Text>}
-    <PrimaryButton label={`Request ${selectedDriver.name}`} loading={loading} onPress={() => { void submitRequest([selectedDriver.id]); }} />
+    <PrimaryButton label="Review request" loading={loading} onPress={() => reviewRequest([selectedDriver.id], 'profile')} />
   </Screen>;
 
-  return <Screen onBack={openDetails} title={tractorMode === 'with_tractor' ? 'Tractors near you' : 'Drivers near you'} subtitle={`${jobName} · ${durationHours} ${durationHours === 1 ? 'hour' : 'hours'} · ${startLabel}`}>
+  return <Screen onBack={openDetails} title={tractorMode === 'with_tractor' ? 'Tractors near you' : 'Drivers near you'} subtitle={`${jobName} · ${formatTractorDuration(durationHours)} · ${startLabel}`}>
     <View style={styles.modeTabs}><ModeButton label="With tractor" selected={tractorMode === 'with_tractor'} onPress={() => { setTractorMode('with_tractor'); void findDrivers('with_tractor'); }} /><ModeButton label="Driver only" selected={tractorMode === 'driver_only'} onPress={() => { setTractorMode('driver_only'); void findDrivers('driver_only'); }} /></View>
     <View style={styles.jobSummary}>
-      <View style={styles.summaryCopy}><Text style={styles.label}>YOUR OFFER</Text><Text style={styles.cardTitle}>{unknownAcres ? 'Field size unknown' : `${acres} acres`} · {durationHours}h</Text><Text style={styles.cardText}>₹{offerAmount.toLocaleString('en-IN')} total</Text></View>
+      <View style={styles.summaryCopy}><Text style={styles.label}>YOUR OFFER</Text><Text style={styles.cardTitle}>{formatTractorDuration(durationHours)}</Text><Text style={styles.cardText}>₹{offerAmount.toLocaleString('en-IN')} total</Text></View>
       <Pressable onPress={openDetails} accessibilityRole="button"><Text style={styles.linkText}>Edit details</Text></Pressable>
     </View>
     <Text style={styles.cardText}>Search radius · {searchRadiusKm} km · Available providers only</Text>
@@ -543,7 +640,7 @@ export default function TractorJobFlowScreen({
     {!!matchingDrivers.length && <PrimaryButton
       label={`Request ${Math.min(matchingDrivers.length, tractorBookingConfig.maxBroadcastDrivers)} nearby ${matchingDrivers.length === 1 ? 'driver' : 'drivers'}`}
       loading={loading}
-      onPress={() => { void submitRequest(matchingDrivers.slice(0, tractorBookingConfig.maxBroadcastDrivers).map((worker) => worker.id)); }}
+      onPress={() => reviewRequest(matchingDrivers.slice(0, tractorBookingConfig.maxBroadcastDrivers).map((worker) => worker.id), 'list')}
     />}
   </Screen>;
 }
@@ -570,7 +667,9 @@ function DropdownField({ label, value, options, onSelect, open, onToggle, error 
     <Pressable style={[styles.dropdownButton, Boolean(error) && styles.dropdownError]} onPress={onToggle} accessibilityRole="button" accessibilityState={{ expanded: open }}>
       <Text style={styles.dropdownValue}>{value}</Text><Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={18} color={colors.primary} />
     </Pressable>
-    {open && <View style={styles.dropdownOptions}>{options.map((option) => <Pressable key={option.value} style={styles.dropdownOption} onPress={() => onSelect(option.value)} accessibilityRole="button"><Text style={styles.dropdownOptionText}>{option.label}</Text></Pressable>)}</View>}
+    {open && <View style={styles.dropdownOptions}>{options.length > 12
+      ? <ScrollView nestedScrollEnabled style={{ maxHeight: 240 }}>{options.map((option) => <Pressable key={option.value} style={styles.dropdownOption} onPress={() => onSelect(option.value)} accessibilityRole="button"><Text style={styles.dropdownOptionText}>{option.label}</Text></Pressable>)}</ScrollView>
+      : options.map((option) => <Pressable key={option.value} style={styles.dropdownOption} onPress={() => onSelect(option.value)} accessibilityRole="button"><Text style={styles.dropdownOptionText}>{option.label}</Text></Pressable>)}</View>}
     <FieldError>{error}</FieldError>
   </View>;
 }

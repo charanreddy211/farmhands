@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Text from './AppText';
 import { ChoiceCard, PrimaryButton, SecondaryButton, ScreenContainer } from './ui';
-import { colors, radii, shadows, spacing } from '../theme';
+import { colors, radii, spacing } from '../theme';
 
 export type ActiveRole = 'farmer' | 'labour';
 
@@ -17,21 +17,18 @@ const ROLE_OPTIONS: Array<{
   role: ActiveRole;
   title: string;
   subtitle: string;
-  detail: string;
   icon: keyof typeof Ionicons.glyphMap;
 }> = [
   {
     role: 'farmer',
     title: 'Farmer',
     subtitle: 'Find people for your farm',
-    detail: 'Search nearby farm workers and tractor services, then send a work request.',
     icon: 'leaf-outline',
   },
   {
     role: 'labour',
     title: 'Farm worker',
     subtitle: 'Find work near you',
-    detail: 'Set your availability, receive requests, and manage your confirmed work.',
     icon: 'people-outline',
   },
 ];
@@ -46,8 +43,8 @@ export default function RoleChooserScreen({ roles, onChoose, onSignOut }: Props)
         <Ionicons name="swap-horizontal-outline" size={25} color={colors.primary} />
       </View>
       <Text style={styles.eyebrow}>WELCOME BACK</Text>
-      <Text style={styles.title}>How will you use Farmhands?</Text>
-      <Text style={styles.subtitle}>Choose the profile you want to use today. Your other profile and its data stay safe.</Text>
+      <Text style={styles.title} accessibilityRole="header">Choose a profile</Text>
+      <Text style={styles.subtitle}>Select the profile you want to use today. Your other profile and its data stay safe.</Text>
     </View>
 
     <View style={styles.options}>
@@ -79,24 +76,12 @@ export default function RoleChooserScreen({ roles, onChoose, onSignOut }: Props)
 }
 
 const styles = StyleSheet.create({
-  hero: { alignItems: 'center', paddingTop: spacing.xxxl, paddingBottom: spacing.xxl },
-  heroIcon: { width: 58, height: 58, alignItems: 'center', justifyContent: 'center', marginBottom: spacing.lg, borderRadius: radii.pill, backgroundColor: colors.primarySoft },
+  hero: { alignItems: 'flex-start', paddingTop: spacing.lg, paddingBottom: spacing.xl },
+  heroIcon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginBottom: spacing.md, borderRadius: radii.md, backgroundColor: colors.primarySoft },
   eyebrow: { color: colors.primary, fontSize: 11, fontWeight: '800', letterSpacing: 1.2 },
-  title: { maxWidth: 320, marginTop: spacing.sm, color: colors.text, fontSize: 27, lineHeight: 34, fontWeight: '800', textAlign: 'center', letterSpacing: -0.5 },
-  subtitle: { maxWidth: 340, marginTop: spacing.sm, color: colors.muted, fontSize: 14, lineHeight: 21, textAlign: 'center' },
+  title: { marginTop: 4, color: colors.text, fontSize: 27, lineHeight: 34, fontWeight: '800', letterSpacing: -0.5 },
+  subtitle: { marginTop: spacing.sm, color: colors.muted, fontSize: 15, lineHeight: 22 },
   options: { gap: spacing.md },
-  option: { minHeight: 132, flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md, padding: spacing.lg, borderWidth: 1, borderColor: colors.border, borderRadius: radii.xl, backgroundColor: colors.surface, ...shadows.card },
-  optionSelected: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
-  optionIcon: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', flexShrink: 0, borderRadius: radii.md, backgroundColor: colors.primarySoft },
-  optionIconSelected: { backgroundColor: colors.primary },
-  optionCopy: { flex: 1, minWidth: 0 },
-  optionTitle: { color: colors.text, fontSize: 18, fontWeight: '800' },
-  optionSubtitle: { marginTop: 2, color: colors.text, fontSize: 13, fontWeight: '600' },
-  optionDetail: { marginTop: 6, color: colors.muted, fontSize: 12, lineHeight: 17 },
-  radio: { width: 22, height: 22, alignItems: 'center', justifyContent: 'center', marginTop: 2, borderWidth: 2, borderColor: '#B8C5D8', borderRadius: radii.pill },
-  radioSelected: { borderColor: colors.primary },
-  radioDot: { width: 10, height: 10, borderRadius: radii.pill, backgroundColor: colors.primary },
-  footer: { gap: spacing.md, paddingTop: spacing.xxxl, paddingBottom: spacing.xxl },
+  footer: { gap: spacing.sm, paddingTop: spacing.xl, paddingBottom: spacing.lg },
   footerHint: { color: colors.muted, fontSize: 12, lineHeight: 18, textAlign: 'center' },
-  pressed: { opacity: 0.94 },
 });

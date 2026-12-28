@@ -18,9 +18,12 @@ import RateWorkerScreen from './RateWorkerScreen';
 import { appHeader, appHeaderButton, colors, radii, shadows, spacing } from '../theme';
 import BookingChat from './BookingChat';
 import TractorLiveLocationCard from './TractorLiveLocationCard';
+import TractorJourneyCard, { tractorJourneyLabel } from './TractorJourneyCard';
+import { formatTractorDuration } from '../api/tractor-duration';
 import type { ReportTarget } from './supportTypes';
 import { MotionPressable, PrimaryButton as SharedPrimaryButton, SecondaryButton as SharedSecondaryButton, StatusBadge, statusToneFor } from './ui';
 import { RequestErrorState, RequestLoadingState } from './RequestState';
+import BookingDetailsDisclosure from './BookingDetailsDisclosure';
 
 const Pressable = MotionPressable;
 
@@ -78,7 +81,7 @@ function formatDateRange(start: string, end: string): string {
 
 function formatTractorStart(value: string | null | undefined): string {
   return value
-    ? new Date(value).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })
+    ? new Date(value).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })
     : 'Start time unavailable';
 }
 
@@ -106,6 +109,9 @@ function humanStatus(value: string): string {
 
 function bookingItemStatus(item: BookingListItem, bucket: BookingBucket): string {
   if (item.type === 'expired') return 'Expired';
+  if (item.request.serviceType === 'tractor' && item.booking?.status === 'confirmed') {
+    return tractorJourneyLabel(item.booking.tractorProgress);
+  }
   if (item.booking?.status) return humanStatus(item.booking.status);
   if (bucket === 'pending') return 'Waiting for reply';
   return humanStatus(item.responseStatus);
@@ -434,7 +440,7 @@ export default function BookingsScreen({
           ? <Image source={{ uri: selectedItem.worker.profileImageUrl }} style={styles.avatarImage} />
           : <View style={styles.avatar}><Text style={styles.avatarText}>{selectedName.charAt(0).toUpperCase() || '?'}</Text></View>}
         <View style={styles.personCopy}>
-          {selectedIsTractor && <Text style={styles.personRole}>TRACTOR OWNER</Text>}
+          {selectedIsTractor && <Text style={styles.personRole}>TRACTOR DRIVER</Text>}
           <Text style={styles.personName}>{selectedName}</Text>
           {(() => {
             const status = selectedType === 'booking'
@@ -447,14 +453,42 @@ export default function BookingsScreen({
 
       {selectedItem && selectedRequest?.serviceType === 'labour' && selectedRequest.confirmedPeople !== undefined
         && <WorkerRequestProgress request={selectedRequest} onFindMore={onFindWorkers} />}
+      {selectedType === 'booking' && detail && selectedRequest?.serviceType === 'tractor' && detail.booking.status !== 'cancelled'
+        && <TractorJourneyCard viewer="farmer" progress={detail.booking.status === 'completed' ? 'done' : detail.booking.tractorProgress}
+          updatedAt={detail.booking.tractorProgressUpdatedAt} />}
       {selectedType === 'booking' && detail && selectedRequest?.serviceType === 'tractor' && <TractorLiveLocationCard requestId={selectedRequest.id} workerId={detail.booking.workerId} userId={farmerId} />}
 
+      {selectedType === 'booking' && selectedRequest && <View style={styles.bookingOverview}>
+        <View style={styles.overviewHeading}>
+          <View style={styles.overviewIcon}><Icon name="briefcase-outline" color={colors.primary} /></View>
+          <View style={styles.personCopy}>
+            <Text style={styles.personRole}>BOOKED WORK</Text>
+            <Text style={styles.overviewTitle}>{selectedRequest.workType || 'Farm work'}</Text>
+          </View>
+        </View>
+        <View style={styles.overviewLine}>
+          <Icon name="calendar-outline" size={17} color={colors.primary} />
+          <Text style={styles.overviewMeta}>{selectedIsTractor ? formatTractorStart(selectedRequest.startAt) : formatDateRange(selectedRequest.startDate, selectedRequest.endDate)}</Text>
+        </View>
+        <View style={styles.overviewLine}>
+          <Icon name="cash-outline" size={17} color={colors.primary} />
+          <Text style={styles.overviewMeta}>₹{totalCost.toLocaleString('en-IN')}{selectedIsTractor ? ' total' : ' estimated total'}</Text>
+        </View>
+      </View>}
+
       {detailLoading ? <View style={styles.loadingState}><ActivityIndicator color={colors.primary} /><Text style={styles.emptyText}>Loading contact and farm details…</Text></View>
-        : <View style={styles.detailsCard}>
+        : selectedType === 'booking' ? <BookingDetailsDisclosure><View>
+          <DetailRow icon="calendar-outline" label={selectedIsTractor ? 'Start time' : 'Dates'} value={selectedRequest ? selectedIsTractor ? formatTractorStart(selectedRequest.startAt) : formatDateRange(selectedRequest.startDate, selectedRequest.endDate) : ''} />
+          {selectedIsTractor && <DetailRow icon="construct-outline" label="Service" value={selectedRequest?.tractorServiceMode === 'driver_only' ? 'Driver only' : 'Tractor + driver'} />}
+          {selectedIsTractor && !!selectedRequest?.durationHours && <DetailRow icon="time-outline" label="Duration" value={formatTractorDuration(selectedRequest.durationHours)} />}
+          {!!selectedRequest?.crop && selectedRequest.crop !== 'Tractor work' && <DetailRow icon="leaf-outline" label="Crop" value={selectedRequest.crop} />}
+          <DetailRow icon="location-outline" label="Farm" value={selectedRequest?.area ?? ''} />
+          {detail?.worker.phone && detail.booking.status !== 'cancelled' && <DetailRow icon="call-outline" label="Worker mobile" value={detail.worker.phone} last />}
+        </View></BookingDetailsDisclosure> : <View style={styles.detailsCard}>
           <DetailRow icon="calendar-outline" label={selectedRequest?.serviceType === 'tractor' ? 'Start time' : 'Dates'} value={selectedRequest ? selectedRequest.serviceType === 'tractor' ? formatTractorStart(selectedRequest.startAt) : formatDateRange(selectedRequest.startDate, selectedRequest.endDate) : ''} />
           {selectedRequest?.serviceType === 'tractor' && <DetailRow icon="construct-outline" label="Service" value={selectedRequest.tractorServiceMode === 'driver_only' ? 'Driver only' : 'Tractor + driver'} />}
           <DetailRow icon="reader-outline" label="Work" value={selectedRequest?.workType ?? ''} />
-          {selectedRequest?.serviceType === 'tractor' && selectedRequest.durationHours && <DetailRow icon="time-outline" label="Duration" value={`${selectedRequest.durationHours} hours`} />}
+          {selectedRequest?.serviceType === 'tractor' && selectedRequest.durationHours && <DetailRow icon="time-outline" label="Duration" value={formatTractorDuration(selectedRequest.durationHours)} />}
           <DetailRow icon="leaf-outline" label="Crop" value={selectedRequest?.crop ?? ''} />
           <DetailRow icon="location-outline" label="Farm" value={selectedRequest?.area ?? ''} />
           {selectedRequest?.serviceType !== 'tractor' && <DetailRow
@@ -471,7 +505,7 @@ export default function BookingsScreen({
       {selectedType === 'request' && selectedItem.responseStatus === 'pending' && selectedItem.expiresAt && <Text style={styles.helperText}>{countdown(selectedItem.expiresAt)} · Phone numbers are shared after a worker accepts.</Text>}
       {selectedType === 'request' && selectedItem.declineReason === 'already_booked'
         && <Text style={styles.helperText}>Worker unavailable — they accepted another booking for overlapping dates.</Text>}
-      {selectedType === 'booking' && detail && <View style={styles.costCard}>
+      {selectedType === 'booking' && detail && !selectedIsTractor && <View style={styles.costCard}>
         <Text style={styles.costFormula}>{selectedRequest?.serviceType === 'tractor'
           ? 'Agreed total offer'
           : `${confirmedPeopleCount} people × ${durationDays} days × ₹${selectedRequest?.payPerDay}`}</Text>
@@ -596,7 +630,7 @@ function BookingCard({ item, bucket, onOpen, onCall, onCancel, responding, showP
     || (item.request.serviceType === 'tractor' ? 'Tractor owner' : 'Farm worker request');
   const badge = bookingItemStatus(item, bucket);
   const dateAndPeople = item.request.serviceType === 'tractor'
-    ? `${formatTractorStart(item.request.startAt)} · ${item.request.durationHours ?? 0} hours`
+    ? `${formatTractorStart(item.request.startAt)} · ${formatTractorDuration(item.request.durationHours)}`
     : `${formatDateRange(item.request.startDate, item.request.endDate)} · ${item.booking
       ? `${item.booking.peopleCount ?? 1} ${item.booking.peopleCount === 1 ? 'person' : 'people'} in this booking`
       : `${item.request.peopleNeeded} people requested`}`;
@@ -606,11 +640,15 @@ function BookingCard({ item, bucket, onOpen, onCall, onCancel, responding, showP
         ? <Image source={{ uri: item.worker.profileImageUrl }} style={styles.avatarImage} />
         : <View style={styles.avatar}><Text style={styles.avatarText}>{name.charAt(0).toUpperCase() || '?'}</Text></View>}
       <View style={styles.cardCopy}>
-        <View style={styles.nameAndBadge}><Text style={styles.personName}>{name}</Text><StatusBadge label={badge} tone={statusToneFor(badge)} /></View>
+        <View style={styles.nameAndBadge}><Text style={styles.personName}>{name}</Text>
+          {!(item.request.serviceType === 'tractor' && item.booking?.status === 'confirmed') && <StatusBadge label={badge} tone={statusToneFor(badge)} />}
+        </View>
         <Text style={styles.cardMeta}>{item.request.workType} · {item.request.crop}</Text>
         <Text style={styles.cardMeta}>{dateAndPeople}</Text>
       </View>
     </Pressable>
+    {item.request.serviceType === 'tractor' && item.booking && item.booking.status !== 'cancelled'
+      && <TractorJourneyCard viewer="farmer" compact progress={item.booking.status === 'completed' ? 'done' : item.booking.tractorProgress} />}
     {showProgress && item.request.serviceType === 'labour' && item.request.confirmedPeople !== undefined && bucket !== 'past'
       && <WorkerRequestProgress request={item.request} />}
     <Text style={styles.payLine}>₹{item.request.payPerDay.toLocaleString('en-IN')}{item.request.serviceType === 'tractor' ? ' total offer' : ' / day'}</Text>
@@ -722,6 +760,12 @@ const styles = StyleSheet.create({
   personCard: { minHeight: 88, flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderWidth: 1, borderColor: colors.border, borderRadius: radii.xl, backgroundColor: colors.surface, ...shadows.card },
   personCopy: { flex: 1, gap: 5 },
   personRole: { color: colors.primary, fontSize: 10, fontWeight: '800', letterSpacing: 0.8, marginBottom: 1 },
+  bookingOverview: { gap: 9, padding: 15, borderRadius: radii.lg, backgroundColor: colors.primarySoft, borderWidth: 1, borderColor: '#D4E2FF' },
+  overviewHeading: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  overviewIcon: { width: 42, height: 42, borderRadius: 14, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+  overviewTitle: { color: colors.text, fontSize: 20, fontWeight: '800' },
+  overviewLine: { flexDirection: 'row', alignItems: 'center', gap: 9 },
+  overviewMeta: { flex: 1, color: colors.text, fontSize: 14, lineHeight: 20, fontWeight: '600' },
   detailsCard: { paddingHorizontal: 16, borderWidth: 1, borderColor: colors.border, borderRadius: radii.xl, backgroundColor: colors.surface, ...shadows.card },
   detailRow: { minHeight: 62, flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomWidth: 1, borderBottomColor: colors.border },
   detailRowLast: { borderBottomWidth: 0 },

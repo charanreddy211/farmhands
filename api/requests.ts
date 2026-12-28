@@ -146,6 +146,7 @@ export type BookingListItem = {
     status: 'confirmed' | 'cancelled' | 'completed';
     peopleCount?: number;
     tractorProgress: TractorBookingProgress | null;
+    tractorProgressUpdatedAt?: string | null;
     confirmedAt: string;
     cancellationReason: BookingCancellationReason | null;
     cancelledAt: string | null;

@@ -1,6 +1,9 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
+import { Booking } from '../requests/booking.entity';
+import { conflictsWithManualBlock, makeTractorManualBlock } from '../common/tractor-manual-block';
+import { CreateTractorManualBlockDto } from './dto/create-tractor-manual-block.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { UpdateTractorLocationDto } from './dto/update-tractor-location.dto';
 import { User } from './user.entity';
@@ -15,7 +18,48 @@ export class UsersService {
     @InjectRepository(User) private readonly users: Repository<User>,
     @InjectRepository(LabourGroup) private readonly labourGroups: Repository<LabourGroup>,
     private readonly media: MediaService,
+    private readonly dataSource: DataSource,
   ) {}
+
+  async addTractorManualBlock(id: string, input: CreateTractorManualBlockDto) {
+    const block = makeTractorManualBlock(input.startAt, input.durationHours, input.farmerName);
+    return this.dataSource.transaction(async (manager) => {
+      await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [id]);
+      const users = manager.getRepository(User);
+      const user = await users.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
+      if (!user?.roles.includes('labour') || !user.tractorServiceMode) throw new BadRequestException('Set up a tractor service profile first.');
+      const start = new Date(block.startAt);
+      const end = new Date(start.getTime() + block.durationHours * 3600000);
+      const buffer = user.tractorTravelBufferMinutes ?? 30;
+      if (conflictsWithManualBlock(user.tractorManualBlocks, start, block.durationHours, buffer)) {
+        throw new BadRequestException('This time overlaps another blocked slot or its travel buffer.');
+      }
+      const conflict = await manager.getRepository(Booking).createQueryBuilder('booking')
+        .innerJoin('booking.request', 'request')
+        .where('booking.workerId = :id AND booking.status = :status', { id, status: 'confirmed' })
+        .andWhere(`((request."serviceType" = 'tractor' AND request."startAt" - (:buffer * INTERVAL '1 minute') < :end
+          AND request."startAt" + request."durationHours" * INTERVAL '1 hour' + (:buffer * INTERVAL '1 minute') > :start)
+          OR (request."serviceType" <> 'tractor' AND request."startDate" <= :endDate AND request."endDate" >= :startDate))`,
+          { buffer, start, end, startDate: currentFarmDate(start), endDate: currentFarmDate(end) })
+        .getCount();
+      if (conflict) throw new BadRequestException('This time overlaps a confirmed booking.');
+      user.tractorManualBlocks = [...(user.tractorManualBlocks ?? []), block];
+      await users.save(user);
+      return user.tractorManualBlocks;
+    });
+  }
+
+  async removeTractorManualBlock(id: string, blockId: string) {
+    return this.dataSource.transaction(async (manager) => {
+      await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [id]);
+      const users = manager.getRepository(User);
+      const user = await users.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
+      if (!user) throw new NotFoundException('User profile not found');
+      user.tractorManualBlocks = (user.tractorManualBlocks ?? []).filter((block) => block.id !== blockId);
+      await users.save(user);
+      return user.tractorManualBlocks;
+    });
+  }
 
   async findProfile(id: string): Promise<User> {
     const user = await this.users.findOne({ where: { id } });

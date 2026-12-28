@@ -1,20 +1,23 @@
-import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, BackHandler, Modal, Platform, Pressable as NativePressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, AppState, BackHandler, Linking, Modal, Platform, Pressable as NativePressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import Text from './AppText';
 import AppTextInput from './AppTextInput';
 import PlaceAutocompleteField from './PlaceAutocompleteField';
 import { updateProfile, updateTractorLocation, type UpdateProfileInput, type UserProfile } from '../api/profile';
-import { createIdempotencyKey, fetchBookings, fetchWorkerRequests, respondToRequest, type BookingListItem, type RequestDeclineReason, type WorkerRequest } from '../api/requests';
+import { createIdempotencyKey, fetchBookingDetails, fetchBookings, fetchWorkerRequests, respondToRequest, type BookingListItem, type RequestDeclineReason, type WorkerRequest } from '../api/requests';
 import { appHeaderButton, colors, radii, shadows, spacing } from '../theme';
 import LogoutConfirmModal from './LogoutConfirmModal';
 import { MotionPressable, StatusBadge } from './ui';
 import TractorTimeSlots from './TractorTimeSlots';
+import TractorManualSchedule from './TractorManualSchedule';
+import type { TractorManualBlock } from '../api/profile';
+import { formatTractorDuration } from '../api/tractor-duration';
 
 const Pressable = MotionPressable;
 
-type DriverScreen = 'home' | 'schedule' | 'profile' | 'earnings' | 'edit';
+type DriverScreen = 'home' | 'schedule' | 'phone-booking' | 'profile' | 'earnings' | 'edit';
 type TractorServiceMode = 'tractor_driver' | 'driver_only';
 
 const tractorDeclineReasons: Array<{ value: RequestDeclineReason; label: string }> = [
@@ -47,7 +50,18 @@ function tractorTimeLabel(startAt: string, durationHours: number): string {
 }
 
 function farmDateKey(date: Date): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(date);
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(date);
+  const part = (type: string) => parts.find((item) => item.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
+
+function overlapsFarmDay(startAt: string, durationHours: number, dateKey: string): boolean {
+  const dayStart = new Date(`${dateKey}T00:00:00+05:30`).getTime();
+  const start = Date.parse(startAt);
+  return Number.isFinite(start) && durationHours > 0
+    && start < dayStart + 86400000 && start + durationHours * 3600000 > dayStart;
 }
 
 function addDaysToFarmDate(dateKey: string, days: number): string {
@@ -63,7 +77,11 @@ function scheduleDayLabel(dateKey: string): string {
 
 export default function TractorDriverHomeScreen({ profile, initialScreen = 'home', onProfileChange, onOpenBookings, onOpenRequests, onOpenHelpSupport, onSwitchRole, onSignOut }: Props) {
   const [screen, setScreen] = useState<DriverScreen>(initialScreen);
+  const [scheduleDirty, setScheduleDirty] = useState(false);
+  const [discardScheduleVisible, setDiscardScheduleVisible] = useState(false);
+  const pendingNavigation = useRef<(() => void) | null>(null);
   const [tractorBookings, setTractorBookings] = useState<BookingListItem[]>([]);
+  const [completedTractorBookings, setCompletedTractorBookings] = useState<BookingListItem[]>([]);
   const [bookingsError, setBookingsError] = useState('');
   const [earningsBookings, setEarningsBookings] = useState<BookingListItem[]>([]);
   const [earningsLoading, setEarningsLoading] = useState(false);
@@ -84,6 +102,26 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
   const rateLabel = profile.tractorRate && profile.tractorRateType
     ? `₹${profile.tractorRate.toLocaleString('en-IN')} per ${profile.tractorRateType}`
     : 'Rate not set';
+
+  const requestNavigation = useCallback((navigate: () => void) => {
+    if (screen === 'schedule' && saving) return;
+    if (screen === 'schedule' && scheduleDirty) {
+      pendingNavigation.current = navigate;
+      setDiscardScheduleVisible(true);
+      return;
+    }
+    navigate();
+  }, [screen, saving, scheduleDirty]);
+
+  function closeDiscardPrompt(discard: boolean) {
+    const navigate = pendingNavigation.current;
+    pendingNavigation.current = null;
+    setDiscardScheduleVisible(false);
+    if (discard && navigate) {
+      setScheduleDirty(false);
+      navigate();
+    }
+  }
 
   function openQuickAction(request: WorkerRequest, action: 'accept' | 'decline') {
     setResponseError('');
@@ -160,6 +198,7 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
         ...(input.tractorInRepair ? { tractorOnline: false } : {}),
       });
       onProfileChange(saved);
+      setScheduleDirty(false);
       setScreen('home');
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : 'Could not save your schedule. Please try again.');
@@ -175,7 +214,10 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
       if (loadingBookings) return;
       loadingBookings = true;
       try {
-        const bookings = await fetchBookings(profile.id, 'labour', 'upcoming');
+        const [bookings, pastBookings] = await Promise.all([
+          fetchBookings(profile.id, 'labour', 'upcoming'),
+          fetchBookings(profile.id, 'labour', 'past'),
+        ]);
         const upcomingTractorBookings = bookings.filter((item) =>
           item.type === 'booking'
           && item.booking?.status === 'confirmed'
@@ -186,6 +228,8 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
           && item.request.durationHours !== undefined);
         if (active) {
           setTractorBookings(upcomingTractorBookings);
+          setCompletedTractorBookings(pastBookings.filter((item) => item.type === 'booking'
+            && item.booking?.status === 'completed' && item.request.serviceType === 'tractor'));
           setBookingsError('');
         }
       } catch (loadError) {
@@ -258,28 +302,36 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
   useEffect(() => {
     if (Platform.OS !== 'android' || screen === 'home') return undefined;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      setScreen(screen === 'edit' && !editFromHome ? 'profile' : 'home');
-      setEditFromHome(false);
-      setError('');
+      requestNavigation(() => {
+        setScreen((screen === 'edit' && !editFromHome) || screen === 'earnings' ? 'profile' : 'home');
+        setEditFromHome(false);
+        setError('');
+      });
       return true;
     });
     return () => subscription.remove();
-  }, [editFromHome, screen]);
+  }, [editFromHome, screen, requestNavigation]);
 
   const todayKey = farmDateKey(new Date());
-  const todayBookings = tractorBookings.filter((item) =>
-    item.request.startAt && farmDateKey(new Date(item.request.startAt)) === todayKey);
+  const todayBookings = [...tractorBookings, ...completedTractorBookings].filter((item) =>
+    item.request.startAt && item.request.durationHours && overlapsFarmDay(item.request.startAt, item.request.durationHours, todayKey));
+  const todayPhoneBookings = (profile.tractorManualBlocks ?? []).filter((block) =>
+    overlapsFarmDay(block.startAt, block.durationHours, todayKey));
   const screenTitle = screen === 'profile'
     ? 'My profile'
+    : screen === 'phone-booking'
+      ? 'Add phone booking'
     : screen === 'schedule'
       ? 'My schedule'
       : screen === 'earnings'
-        ? 'Earnings'
+        ? 'Completed work'
         : screen === 'edit'
           ? (editFromHome ? 'Change service' : 'Edit profile')
           : null;
   const subtitle = screen === 'home'
-    ? 'Manage your availability and jobs.'
+    ? 'Tractor driver'
+    : screen === 'phone-booking'
+      ? 'Reserve time for a farmer who called you.'
     : screen === 'schedule'
       ? 'Your bookings and availability.'
       : screen === 'earnings'
@@ -288,10 +340,14 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
           ? (editFromHome ? 'Choose how to work and set your rate.' : 'Keep your service details up to date.')
           : '';
 
-  return <View style={styles.page}>
+  return <View style={[styles.page, screen === 'earnings' && styles.earningsPage]}>
     <ScrollView contentContainerStyle={[styles.content, styles.centeredContent]} showsVerticalScrollIndicator={false}>
       <View style={styles.header}>
-        {screen !== 'home' && <Pressable style={styles.headerBack} onPress={() => setScreen('home')} accessibilityRole="button" accessibilityLabel="Back to tractor home"><Ionicons name="chevron-back" size={22} color={colors.primary} /></Pressable>}
+        {screen !== 'home' && <Pressable style={styles.headerBack} onPress={() => requestNavigation(() => {
+          setScreen((screen === 'edit' && !editFromHome) || screen === 'earnings' ? 'profile' : 'home');
+          setEditFromHome(false);
+          setError('');
+        })} accessibilityRole="button" accessibilityLabel={(screen === 'edit' && !editFromHome) || screen === 'earnings' ? 'Back to profile' : 'Back to tractor home'}><Ionicons name="chevron-back" size={22} color={colors.primary} /></Pressable>}
         <View style={[styles.headerCopy, screen === 'profile' && styles.profileHeaderCopy]}>
           <Text style={[styles.title, screen === 'profile' && styles.profileTitle]}>{screenTitle ?? <>Ready to <Text style={styles.titleAccent}>work?</Text></>}</Text>
           {!!subtitle && <Text style={styles.subtitle}>{subtitle}</Text>}
@@ -305,26 +361,36 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
       {screen === 'home' && <HomeContent
         profile={profile}
         todayBookings={todayBookings}
+        todayPhoneBookings={todayPhoneBookings}
+        upcomingBookings={tractorBookings}
         newRequest={newRequestPreview}
         newRequestCount={newRequestCount}
         bookingsError={bookingsError}
         onOpenSchedule={() => setScreen('schedule')}
+        onAddPhoneBooking={() => setScreen('phone-booking')}
         saving={saving}
         error={error}
         onToggleOnline={() => { void toggleOnline(); }}
-        onChangeService={() => { setEditFromHome(true); setScreen('edit'); }}
         onOpenRequests={onOpenRequests}
         onReviewRequest={openQuickAction}
       />}
+      {screen === 'phone-booking' && <TractorManualSchedule
+        profile={profile}
+        openOnMount
+        onChange={(blocks) => onProfileChange({ ...profile, tractorManualBlocks: blocks })}
+        onClose={() => setScreen('home')}
+      />}
       {screen === 'schedule' && <ScheduleContent
         profile={profile}
-        bookings={tractorBookings}
+        bookings={[...tractorBookings, ...completedTractorBookings]}
         saving={saving}
         error={error}
-        onCancel={() => { setError(''); setScreen('home'); }}
+        onDirtyChange={setScheduleDirty}
+        onCancel={() => requestNavigation(() => { setError(''); setScreen('home'); })}
         onSave={(settings) => { void saveSchedule(settings); }}
+        onManualBlocksChange={(blocks) => onProfileChange({ ...profile, tractorManualBlocks: blocks })}
       />}
-      {screen === 'profile' && <ProfileContent profile={profile} rateLabel={rateLabel} onOpenSchedule={() => setScreen('schedule')} onOpenEarnings={() => setScreen('earnings')} onOpenHelpSupport={onOpenHelpSupport} onSwitchRole={onSwitchRole} onOpenLogout={() => setLogoutVisible(true)} />}
+      {screen === 'profile' && <ProfileContent profile={profile} rateLabel={rateLabel}  onOpenEarnings={() => setScreen('earnings')} onOpenHelpSupport={onOpenHelpSupport} onSwitchRole={onSwitchRole} onOpenLogout={() => setLogoutVisible(true)} />}
       {screen === 'earnings' && <EarningsContent bookings={earningsBookings} loading={earningsLoading} error={earningsError} onOpenBookings={onOpenBookings} />}
       {screen === 'edit' && <EditProfileContent profile={profile} serviceOnly={editFromHome} onCancel={() => { setScreen(editFromHome ? 'home' : 'profile'); setEditFromHome(false); }} onSaved={(saved) => { onProfileChange(saved); setScreen(editFromHome ? 'home' : 'profile'); setEditFromHome(false); }} />}
             </ScrollView>
@@ -336,7 +402,7 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
             <Text style={styles.cardText}>{quickAction.request.farmer?.name ?? 'Farmer'} · {quickAction.request.request.workType}</Text>
             <Text style={styles.cardText}>{quickAction.request.request.startAt
               ? new Date(quickAction.request.request.startAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })
-              : quickAction.request.request.startDate} · {quickAction.request.request.durationHours ?? '—'} hours</Text>
+              : quickAction.request.request.startDate} · {formatTractorDuration(quickAction.request.request.durationHours)}</Text>
             <Text style={styles.cardText}>{quickAction.request.request.area}</Text>
             <Text style={styles.cardTitle}>₹{quickAction.request.request.payPerDay.toLocaleString('en-IN')} total</Text>
             <NativePressable style={styles.primaryButton} disabled={responseSaving} onPress={() => { void submitQuickResponse(); }} accessibilityRole="button">
@@ -354,43 +420,115 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
       </View>
     </Modal>
     <View style={styles.tabBar} accessibilityRole="tablist">
-      <TabButton label="Home" icon="home-outline" selected={screen === 'home'} onPress={() => setScreen('home')} />
-      <TabButton label="Requests" icon="notifications-outline" selected={false} badgeCount={newRequestCount} onPress={onOpenRequests} />
-      <TabButton label="Bookings" icon="reader-outline" selected={false} onPress={() => onOpenBookings()} />
-      <TabButton label="Profile" icon="person-outline" selected={screen === 'profile'} onPress={() => setScreen('profile')} />
+      <TabButton label="Home" icon="home-outline" selected={screen === 'home'} onPress={() => requestNavigation(() => setScreen('home'))} />
+      <TabButton label="Requests" icon="notifications-outline" selected={false} badgeCount={newRequestCount} onPress={() => requestNavigation(onOpenRequests)} />
+      <TabButton label="Bookings" icon="reader-outline" selected={false} onPress={() => requestNavigation(() => onOpenBookings())} />
+      <TabButton label="Profile" icon="person-outline" selected={screen === 'profile'} onPress={() => requestNavigation(() => setScreen('profile'))} />
     </View>
+    <Modal transparent animationType="fade" visible={discardScheduleVisible} onRequestClose={() => closeDiscardPrompt(false)}>
+      <View style={styles.quickBackdrop}>
+        <View style={styles.quickSheet} accessibilityViewIsModal>
+          <Text style={styles.cardTitle} accessibilityRole="header">Discard schedule changes?</Text>
+          <Text style={styles.cardText}>Your schedule edits haven’t been saved.</Text>
+          <NativePressable style={styles.primaryButton} onPress={() => closeDiscardPrompt(false)} accessibilityRole="button">
+            <Text style={styles.primaryButtonText}>Keep editing</Text>
+          </NativePressable>
+          <NativePressable style={styles.quickCancel} onPress={() => closeDiscardPrompt(true)} accessibilityRole="button">
+            <Text style={styles.profileLinkText}>Discard changes</Text>
+          </NativePressable>
+        </View>
+      </View>
+    </Modal>
     <LogoutConfirmModal visible={logoutVisible} onCancel={() => setLogoutVisible(false)} onConfirm={() => { setLogoutVisible(false); onSignOut(); }} />
   </View>;
 }
 
-function HomeContent({ profile, todayBookings, newRequest, newRequestCount, bookingsError, onOpenSchedule, saving, error, onToggleOnline, onChangeService, onOpenRequests, onReviewRequest }: {
+function HomeContent({ profile, todayBookings, todayPhoneBookings, upcomingBookings, newRequest, newRequestCount, bookingsError, onOpenSchedule, onAddPhoneBooking, saving, error, onToggleOnline, onOpenRequests, onReviewRequest }: {
   profile: UserProfile;
   todayBookings: BookingListItem[];
+  todayPhoneBookings: TractorManualBlock[];
+  upcomingBookings: BookingListItem[];
   newRequest: WorkerRequest | null;
   newRequestCount: number;
   bookingsError: string;
   onOpenSchedule: () => void;
+  onAddPhoneBooking: () => void;
   saving: boolean;
   error: string;
   onToggleOnline: () => void;
-  onChangeService: () => void;
   onOpenRequests: () => void;
   onReviewRequest: (request: WorkerRequest, action: 'accept' | 'decline') => void;
 }) {
   const bringsTractor = profile.tractorServiceMode === 'tractor_driver';
-  const bookedToday = todayBookings.reduce((total, item) => total + item.request.payPerDay, 0);
-  const nextBooking = todayBookings
-    .filter((item) => item.request.startAt && Date.parse(item.request.startAt) > Date.now())
-    .sort((left, right) => Date.parse(left.request.startAt ?? '') - Date.parse(right.request.startAt ?? ''))[0];
-  const nextJobTime = nextBooking?.request.startAt
-    ? new Date(nextBooking.request.startAt).toLocaleTimeString('en-IN', {
-      timeZone: 'Asia/Kolkata',
-      hour: 'numeric',
-      minute: '2-digit',
-    })
-    : '—';
+  const [openingDirections, setOpeningDirections] = useState(false);
+  const [directionsError, setDirectionsError] = useState('');
+  const now = Date.now();
+  const jobs = [
+    ...upcomingBookings.filter((item) => item.request.startAt).map((item) => ({
+      startAt: item.request.startAt!, app: item, phone: null as TractorManualBlock | null,
+    })),
+    ...(profile.tractorManualBlocks ?? []).map((block) => ({
+      startAt: block.startAt, app: null as BookingListItem | null, phone: block,
+    })),
+  ].map((item) => ({ ...item, duration: item.app?.request.durationHours ?? item.phone?.durationHours ?? 0 }))
+    // Confirmed app bookings remain actionable until the server marks them done.
+    // Phone reservations have no completion state and expire at their end time.
+    .filter((item) => item.app
+      ? item.app.booking?.status === 'confirmed' && item.app.booking.tractorProgress !== 'done'
+      : Date.parse(item.startAt) + item.duration * 3600000 > now)
+    .sort((left, right) => Date.parse(left.startAt) - Date.parse(right.startAt));
+  const nextJob = jobs[0];
+  const currentJob = !!nextJob && Date.parse(nextJob.startAt) <= now;
+  const otherBookings = todayBookings.filter((item) => item.request.id !== nextJob?.app?.request.id);
+  const otherPhoneBookings = todayPhoneBookings.filter((item) => item.id !== nextJob?.phone?.id);
 
+  async function openDirections(item: BookingListItem) {
+    if (openingDirections) return;
+    setOpeningDirections(true);
+    setDirectionsError('');
+    try {
+      const details = await fetchBookingDetails(item.request.id, profile.id, profile.id);
+      const pin = details.tractorLiveLocation?.farmLocation;
+      const url = pin
+        ? `https://www.google.com/maps/dir/?api=1&destination=${pin.latitude},${pin.longitude}&travelmode=driving`
+        : details.farmer.farmMapLink;
+      if (!url) throw new Error('This booking has no saved farm pin. Open the booking for details.');
+      await Linking.openURL(url);
+    } catch (failure) {
+      setDirectionsError(failure instanceof Error ? failure.message : 'Could not open directions. Please try again.');
+    } finally {
+      setOpeningDirections(false);
+    }
+  }
+  const bookedToday = todayBookings.reduce((total, item) => total + item.request.payPerDay, 0);
   return <>
+    <View style={[styles.nextJobCard, !nextJob && styles.nextJobEmpty]}>
+      <View style={styles.heroHeading}>
+        <View style={styles.heroIcon}><Ionicons name={currentJob ? 'time-outline' : 'calendar-outline'} size={23} color={colors.primary} /></View>
+        <View style={styles.serviceCopy}>
+          <Text style={styles.heroEyebrow}>{currentJob ? 'CURRENT BOOKING' : nextJob ? 'UP NEXT' : 'BOOKINGS'}</Text>
+          <Text style={[styles.heroTitle, !nextJob && styles.heroEmptyTitle]}>{nextJob ? (nextJob.app?.request.workType ?? nextJob.phone?.farmerName ?? 'Phone booking') : 'No upcoming jobs'}</Text>
+        </View>
+      </View>
+      {nextJob ? <>
+        <View style={styles.heroDetails}>
+          <Text style={styles.heroDetail}><Ionicons name="time-outline" size={16} color={colors.primary} />{'  '}{new Date(nextJob.startAt).toLocaleString('en-IN', {
+            timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit',
+          })}</Text>
+          <Text style={styles.heroDetail}><Ionicons name={nextJob.phone ? 'call-outline' : 'checkmark-circle-outline'} size={16} color={colors.primary} />{'  '}{nextJob.phone ? 'Phone booking' : 'Confirmed in app'} · {nextJob.duration} {nextJob.duration === 1 ? 'hour' : 'hours'}</Text>
+          {nextJob.app && currentJob && Date.parse(nextJob.startAt) + nextJob.duration * 3600000 <= now
+            && <Text style={styles.cardText}>Estimated end passed · Booking still open</Text>}
+          {nextJob.app && <Text style={styles.heroPay}>₹{nextJob.app.request.payPerDay.toLocaleString('en-IN')} total</Text>}
+        </View>
+        {nextJob.app && <Pressable style={styles.heroAction} disabled={openingDirections} onPress={() => { void openDirections(nextJob.app!); }} accessibilityRole="button" accessibilityLabel="Get directions to farm">
+          {openingDirections ? <ActivityIndicator color="#FFFFFF" /> : <><Ionicons name="navigate-outline" size={20} color="#FFFFFF" /><Text style={styles.primaryButtonText}>Get directions</Text></>}
+        </Pressable>}
+      </> : <>
+        <Text style={styles.cardText}>Accepted jobs and phone bookings will appear here.</Text>
+        <Pressable style={styles.heroSecondary} onPress={onOpenSchedule} accessibilityRole="button"><Text style={styles.profileLinkText}>Open schedule</Text><Ionicons name="chevron-forward" size={17} color={colors.primary} /></Pressable>
+      </>}
+      {!!directionsError && <Text style={styles.errorText} accessibilityRole="alert">{directionsError}</Text>}
+    </View>
     {newRequest && <View style={styles.newRequestCard}>
       <NativePressable style={styles.newRequestHeading} onPress={onOpenRequests} accessibilityRole="button" accessibilityLabel="View all farmer requests">
         <View style={styles.newRequestIcon}><Ionicons name="notifications" size={21} color={colors.primary} /></View>
@@ -400,9 +538,10 @@ function HomeContent({ profile, todayBookings, newRequest, newRequestCount, book
         </View>
         <Ionicons name="chevron-forward" size={20} color={colors.primary} />
       </NativePressable>
-      <Text style={styles.cardText}>{newRequest.request.startAt
+      <Text style={styles.requestDetail}>{newRequest.request.startAt
         ? new Date(newRequest.request.startAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })
-        : newRequest.request.startDate} · {newRequest.request.durationHours ?? '—'} h · ₹{newRequest.request.payPerDay.toLocaleString('en-IN')} total</Text>
+        : newRequest.request.startDate} · {formatTractorDuration(newRequest.request.durationHours)}</Text>
+      <Text style={styles.requestPay}>₹{newRequest.request.payPerDay.toLocaleString('en-IN')} total</Text>
       <Text style={styles.cardText}>{typeof newRequest.distanceKm === 'number'
         ? `${newRequest.distanceKm.toFixed(1)} km${newRequest.distanceIsApproximate ? ' approx.' : ' driving'}` : newRequest.request.area}</Text>
       <View style={styles.quickActions}>
@@ -410,38 +549,44 @@ function HomeContent({ profile, todayBookings, newRequest, newRequestCount, book
         <NativePressable style={styles.quickDecline} onPress={() => onReviewRequest(newRequest, 'decline')} accessibilityRole="button"><Text style={styles.profileLinkText}>Decline</Text></NativePressable>
       </View>
     </View>}
-    <NativePressable style={[styles.availabilityCard, styles.serviceModeCard]} onPress={onChangeService} disabled={profile.tractorOnline || saving} accessibilityRole="button" accessibilityState={{ disabled: profile.tractorOnline || saving }}><View style={styles.serviceCopy}><Text style={styles.sectionTitle}>{bringsTractor ? 'Tractor + driver' : 'Driver only'}</Text><Text style={styles.cardText}>Change service while offline</Text></View><Ionicons name="chevron-forward" size={21} color={colors.muted} /></NativePressable>
     <NativePressable testID="tractor-online-toggle" style={[styles.availabilityCard, styles.onlineToggleCard, profile.tractorOnline && styles.onlineCard, profile.tractorInRepair && styles.repairAvailabilityCard]} onPress={onToggleOnline} disabled={saving || profile.tractorInRepair} accessibilityRole="switch" accessibilityLabel="Online for offers" accessibilityState={{ checked: profile.tractorOnline, disabled: saving || profile.tractorInRepair, busy: saving }}>
-      <View style={styles.serviceCopy}><Text style={styles.sectionTitle}>{profile.tractorInRepair ? bringsTractor ? 'Tractor in repair' : 'Temporarily unavailable' : profile.tractorOnline ? 'You are online' : 'You are offline'}</Text><Text style={styles.cardText}>{profile.tractorInRepair ? 'Hidden from farmer search until ready.' : `Receive nearby ${bringsTractor ? 'tractor' : 'driver'} offers.`}</Text></View>
+      <View style={styles.serviceCopy}><Text style={styles.sectionTitle}>{saving ? 'Updating availability...' : profile.tractorInRepair ? bringsTractor ? 'Tractor in repair' : 'Temporarily unavailable' : profile.tractorOnline ? 'You are online' : 'You are offline'}</Text><Text style={styles.cardText}>{profile.tractorInRepair ? 'Hidden from farmer search until ready.' : profile.tractorOnline ? [bringsTractor ? 'Available for nearby tractor offers.' : 'Available for nearby driver offers.', profile.tractorOnlineStartTime && profile.tractorOnlineEndTime ? 'Hours: ' + profile.tractorOnlineStartTime + ' to ' + profile.tractorOnlineEndTime : ''].filter(Boolean).join(' ') : bringsTractor ? 'Go online to receive nearby tractor offers.' : 'Go online to receive nearby driver offers.'}</Text></View>
       <View style={[styles.switch, profile.tractorOnline && styles.switchOn, profile.tractorInRepair && styles.switchDisabled]}><View style={[styles.switchThumb, profile.tractorOnline && styles.switchThumbOn]} /></View>
     </NativePressable>
     {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
-    <View style={styles.statsCard}>
-      <View style={styles.statItem}><Text style={styles.statValue}>{todayBookings.length}</Text><Text style={styles.statLabel}>jobs today</Text></View>
-      <View style={styles.statItem}><Text style={styles.statValue}>₹{bookedToday.toLocaleString('en-IN')}</Text><Text style={styles.statLabel}>booked today</Text></View>
-      <View style={styles.statItem}><Text style={styles.statValue}>{nextJobTime}</Text><Text style={styles.statLabel}>next job</Text></View>
-      <Pressable style={styles.scheduleShortcut} onPress={onOpenSchedule} accessibilityRole="button">
-        <Text style={styles.profileLinkText}>Open schedule</Text><Ionicons name="chevron-forward" size={17} color={colors.primary} />
-      </Pressable>
+    <Pressable style={styles.phoneBookingShortcut} onPress={onAddPhoneBooking} accessibilityRole="button" accessibilityLabel="Add phone booking">
+      <Ionicons name="add-circle-outline" size={20} color={colors.primary} />
+      <Text style={styles.profileLinkText}>Add phone booking</Text>
+    </Pressable>
+    <View style={styles.sectionHeader}>
+      <View style={styles.serviceCopy}><Text style={styles.homeSectionTitle}>Today’s work</Text><Text style={styles.cardText}>{todayBookings.length + todayPhoneBookings.length} jobs{todayBookings.length ? ` · ₹${bookedToday.toLocaleString('en-IN')} app offers` : ''}</Text></View>
+      <Pressable style={styles.schedulePill} onPress={onOpenSchedule} accessibilityRole="button"><Ionicons name="calendar-outline" size={17} color={colors.primary} /><Text style={styles.profileLinkText}>Schedule</Text></Pressable>
     </View>
-    <View style={styles.sectionHeader}><Text style={styles.sectionTitle}>Today’s booked hours</Text><Text style={styles.sectionMeta}>Only these hours are blocked</Text></View>
-    {todayBookings.map((item) => item.request.startAt && <View key={item.request.id} style={styles.scheduleCard}>
+    {otherBookings.map((item) => item.request.startAt && <View key={item.request.id} style={styles.scheduleCard}>
       <View style={styles.scheduleIcon}><Ionicons name="time-outline" size={19} color={colors.primary} /></View>
-      <View style={styles.scheduleCopy}><Text style={styles.cardTitle}>{item.request.workType}</Text><Text style={styles.cardText}>{tractorTimeLabel(item.request.startAt, item.request.durationHours ?? 0)} · {item.request.durationHours} hours</Text></View>
-      <View style={styles.scheduleMeta}><StatusBadge label="Confirmed" icon="checkmark-circle-outline" /><Text style={styles.scheduleOffer}>₹{item.request.payPerDay.toLocaleString('en-IN')}</Text></View>
+      <View style={styles.scheduleCopy}><Text style={styles.cardTitle}>{item.request.workType}</Text><Text style={styles.cardText}>{tractorTimeLabel(item.request.startAt, item.request.durationHours ?? 0)} · {formatTractorDuration(item.request.durationHours)}</Text></View>
+      <View style={styles.scheduleMeta}><StatusBadge label={item.booking?.status === 'completed' ? 'Completed' : 'Confirmed'} icon="checkmark-circle-outline" /><Text style={styles.scheduleOffer}>₹{item.request.payPerDay.toLocaleString('en-IN')}</Text></View>
     </View>)}
-    {!todayBookings.length && <View style={styles.scheduleEmpty}>
+    {otherPhoneBookings.map((block) => <View key={block.id} style={styles.scheduleCard}>
+      <View style={styles.scheduleIcon}><Ionicons name="call-outline" size={19} color={colors.primary} /></View>
+      <View style={styles.scheduleCopy}><Text style={styles.cardTitle}>{block.farmerName}</Text><Text style={styles.cardText}>{tractorTimeLabel(block.startAt, block.durationHours)} · {block.durationHours} hours</Text></View>
+      <StatusBadge label="Phone booking" icon="call-outline" />
+    </View>)}
+    {!!(todayBookings.length + todayPhoneBookings.length) && !otherBookings.length && !otherPhoneBookings.length && <Text style={styles.cardText}>Today’s booking is shown above.</Text>}
+    {!todayBookings.length && !todayPhoneBookings.length && <View style={styles.scheduleEmpty}>
       <Text style={styles.cardText}>{bookingsError || `No ${bringsTractor ? 'tractor' : 'driver'} hours booked today. Future bookings are shown in Schedule.`}</Text>
     </View>}
   </>;
 }
 
-function ScheduleContent({ profile, bookings, saving, error, onCancel, onSave }: {
+function ScheduleContent({ profile, bookings, saving, error, onCancel, onSave, onManualBlocksChange, onDirtyChange }: {
   profile: UserProfile;
   bookings: BookingListItem[];
   saving: boolean;
   error: string;
   onCancel: () => void;
+  onDirtyChange: (dirty: boolean) => void;
+  onManualBlocksChange: (blocks: TractorManualBlock[]) => void;
   onSave: (settings: Pick<UpdateProfileInput, 'tractorOnlineStartTime' | 'tractorOnlineEndTime' | 'tractorAvailableDates' | 'tractorTravelBufferMinutes' | 'tractorInRepair'>) => void;
 }) {
   const bringsTractor = profile.tractorServiceMode === 'tractor_driver';
@@ -451,12 +596,29 @@ function ScheduleContent({ profile, bookings, saving, error, onCancel, onSave }:
   const [travelBufferMinutes, setTravelBufferMinutes] = useState(profile.tractorTravelBufferMinutes);
   const [inRepair, setInRepair] = useState(profile.tractorInRepair);
   const [validationError, setValidationError] = useState('');
+  const [phonePanel, setPhonePanel] = useState<'closed' | 'add' | 'manage'>('closed');
+  const [showHours, setShowHours] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const [availableDates, setAvailableDates] = useState<string[]>(profile.tractorAvailableDates ?? []);
   const today = farmDateKey(new Date());
   const dates = Array.from({ length: 7 }, (_, index) => addDaysToFarmDate(today, index));
+  const selectedDateChanged = selectedDate > today
+    && availableDates.includes(selectedDate) !== (profile.tractorAvailableDates ?? []).includes(selectedDate);
+  const hasChanges = startTime !== profile.tractorOnlineStartTime || endTime !== profile.tractorOnlineEndTime
+    || travelBufferMinutes !== profile.tractorTravelBufferMinutes || inRepair !== profile.tractorInRepair
+    || JSON.stringify(availableDates.filter((date) => date > today).sort()) !== JSON.stringify([...(profile.tractorAvailableDates ?? [])].filter((date) => date > today).sort());
+  useEffect(() => {
+    onDirtyChange(hasChanges);
+  }, [hasChanges, onDirtyChange]);
   const dayBookings = bookings
-    .filter((item) => item.request.startAt && farmDateKey(new Date(item.request.startAt)) === selectedDate)
+    .filter((item) => item.request.startAt && item.request.durationHours && overlapsFarmDay(item.request.startAt, item.request.durationHours, selectedDate))
     .sort((left, right) => Date.parse(left.request.startAt ?? '') - Date.parse(right.request.startAt ?? ''));
+  const dayPhoneBookings = (profile.tractorManualBlocks ?? []).filter((block) => overlapsFarmDay(block.startAt, block.durationHours, selectedDate))
+    .sort((left, right) => Date.parse(left.startAt) - Date.parse(right.startAt));
+  const dayJobs = [
+    ...dayBookings.map((item) => ({ startAt: item.request.startAt!, duration: item.request.durationHours ?? 0, app: item, phone: null as TractorManualBlock | null })),
+    ...dayPhoneBookings.map((block) => ({ startAt: block.startAt, duration: block.durationHours, app: null as BookingListItem | null, phone: block })),
+  ].sort((left, right) => Date.parse(left.startAt) - Date.parse(right.startAt));
 
   function save() {
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(startTime)
@@ -475,20 +637,25 @@ function ScheduleContent({ profile, bookings, saving, error, onCancel, onSave }:
     });
   }
 
+  const saveActions = <View style={styles.editActions}>
+    <Pressable style={styles.cancelButton} onPress={onCancel} disabled={saving} accessibilityRole="button" accessibilityLabel="Discard schedule changes"><Text style={styles.cancelButtonText}>Cancel</Text></Pressable>
+    <Pressable style={[styles.saveScheduleButton, saving && styles.disabled]} onPress={save} disabled={saving} accessibilityRole="button" accessibilityLabel="Save schedule" accessibilityState={{ disabled: saving, busy: saving }}>
+      {saving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Save schedule</Text>}
+    </Pressable>
+  </View>;
+
   return <>
+  <View style={styles.timelineCard}>
+    <Text style={styles.sectionTitle}>Next 7 days</Text>
+    <Text style={styles.cardText}>Select a date to see its jobs and availability.</Text>
     <View style={styles.dayTabs}>
       {dates.map((date, index) => <Pressable
         key={date}
         style={[styles.dayTab, availableDates.includes(date) && styles.dayTabAvailable, selectedDate === date && styles.dayTabSelected]}
-        onPress={() => {
-          setSelectedDate(date);
-          if (date > today) {
-            setAvailableDates((current) => current.includes(date) ? current.filter((value) => value !== date) : [...current, date].sort());
-          }
-        }}
-        accessibilityRole="checkbox"
+        onPress={() => setSelectedDate(date)}
+        accessibilityRole="button"
         accessibilityLabel={`${scheduleDayLabel(date)}, ${date === today ? 'today' : availableDates.includes(date) ? 'available' : 'off'}`}
-        accessibilityState={{ checked: availableDates.includes(date) }}
+        accessibilityState={{ selected: selectedDate === date }}
       >
         <Text style={[styles.dayTabText, selectedDate === date && styles.dayTabTextSelected]}>
           {index === 0 ? 'Today' : new Date(`${date}T00:00:00.000Z`).toLocaleDateString('en-IN', { timeZone: 'UTC', weekday: 'short' })}
@@ -497,36 +664,46 @@ function ScheduleContent({ profile, bookings, saving, error, onCancel, onSave }:
         <Text style={[styles.dayTabStatus, availableDates.includes(date) && styles.dayTabStatusAvailable, selectedDate === date && styles.dayTabTextSelected]}>{date === today ? (profile.tractorOnline ? 'Live' : 'Off') : availableDates.includes(date) ? 'Free' : 'Off'}</Text>
       </Pressable>)}
     </View>
-    <View style={styles.futureAvailabilityHint}>
-      <Ionicons name="calendar-outline" size={18} color={colors.primary} />
-      <Text style={[styles.cardText, styles.futureAvailabilityHintText]}>Tap a future date to mark yourself available. Farmers can send requests for that date even when you are offline now.</Text>
-    </View>
+  </View>
     <View style={styles.timelineCard}>
       <View style={styles.timelineHeading}>
-        <Text style={styles.sectionTitle}>{selectedDate === today ? 'Today’s jobs' : scheduleDayLabel(selectedDate)}</Text>
-        <Text style={styles.sectionMeta}>{dayBookings.length} booked</Text>
+        <Text style={styles.homeSectionTitle} accessibilityRole="header">{selectedDate === today ? 'Today’s jobs' : scheduleDayLabel(selectedDate)}</Text>
+        <Text style={styles.countPill}>{dayJobs.length} {dayJobs.length === 1 ? 'job' : 'jobs'}</Text>
       </View>
-      {dayBookings.map((item, index) => <View key={item.request.id}>
-        <View style={styles.timelineRow}>
-          <View style={styles.timelineRail}><View style={styles.timelineDot} /><View style={styles.timelineLine} /></View>
-          <View style={[styles.timelineBooking, { backgroundColor: '#FCE8E5', borderRadius: 12, padding: 10 }]}>
-            <Text style={styles.timelineTime}>{tractorTimeLabel(item.request.startAt ?? '', item.request.durationHours ?? 0)}</Text>
-            <Text style={styles.cardText}>{item.farmer?.name || 'Farmer'} · {item.request.workType}</Text>
-            <Text style={styles.timelinePay}>₹{item.request.payPerDay.toLocaleString('en-IN')}</Text>
-          </View>
+      {dayJobs.map((job) => <View key={job.app?.request.id ?? job.phone?.id} style={styles.scheduleJobRow}>
+        <View style={styles.scheduleIcon}><Ionicons name={job.phone ? 'call-outline' : 'time-outline'} size={19} color={colors.primary} /></View>
+        <View style={styles.scheduleCopy}>
+          <Text style={styles.cardTitle}>{job.app?.request.workType ?? job.phone?.farmerName ?? 'Phone booking'}</Text>
+          <Text style={styles.timelineTime}>{tractorTimeLabel(job.startAt, job.duration)}</Text>
+          <Text style={styles.cardText}>{job.phone ? 'Phone booking' : `${job.app?.farmer?.name || 'Farmer'} · ${job.app?.booking?.status === 'completed' ? 'Completed' : 'Confirmed'}`}</Text>
         </View>
-        {index < dayBookings.length - 1 && travelBufferMinutes > 0 && <View style={styles.travelGap}>
-          <Ionicons name="navigate-outline" size={14} color={colors.muted} />
-          <Text style={styles.sectionMeta}>Travel · {travelBufferMinutes} min</Text>
-        </View>}
+        {job.app && <Text style={styles.scheduleOffer}>₹{job.app.request.payPerDay.toLocaleString('en-IN')}</Text>}
       </View>)}
-      {!dayBookings.length && <View style={styles.freeSlot}>
+      {!dayJobs.length && <View style={styles.freeSlot}>
         <Text style={styles.freeSlotTitle}>No bookings yet</Text>
-        <Text style={styles.cardText}>You are free during your online hours.</Text>
+        <Text style={styles.cardText}>No jobs are scheduled for this date.</Text>
       </View>}
     </View>
-    <TractorTimeSlots driverId={profile.id} date={selectedDate} durationHours={1} />
-    <View style={styles.settingsCard}>
+    {selectedDate > today && <Pressable style={styles.repairCard} onPress={() => setAvailableDates((current) => current.includes(selectedDate) ? current.filter((date) => date !== selectedDate) : [...current, selectedDate].sort())} accessibilityRole="switch" accessibilityLabel="Available on selected date" accessibilityState={{ checked: availableDates.includes(selectedDate) }}>
+      <View style={styles.serviceCopy}><Text style={styles.cardTitle}>Available on {scheduleDayLabel(selectedDate)}?</Text><Text style={styles.cardText}>Allow farmers to request free hours on this date.</Text></View>
+      <View style={[styles.switch, availableDates.includes(selectedDate) && styles.switchOn]}><View style={[styles.switchThumb, availableDates.includes(selectedDate) && styles.switchThumbOn]} /></View>
+    </Pressable>}
+    {!showSettings && hasChanges && <View><Text style={styles.cardText}>You have unsaved schedule changes.</Text>{!!validationError && <Text style={styles.errorText} accessibilityRole="alert">{validationError}</Text>}{!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}{saveActions}</View>}
+    <Pressable style={styles.heroAction} onPress={() => setPhonePanel('add')} accessibilityRole="button"><Ionicons name="add-circle-outline" size={20} color="#FFFFFF" /><Text style={styles.primaryButtonText}>Add phone booking</Text></Pressable>
+    <Pressable style={styles.disclosureRow} onPress={() => setPhonePanel(phonePanel === 'closed' ? 'manage' : 'closed')} accessibilityRole="button" accessibilityState={{ expanded: phonePanel !== 'closed' }}>
+      <Text style={styles.profileLinkText}>Manage phone bookings</Text><Ionicons name={phonePanel === 'closed' ? 'chevron-down' : 'chevron-up'} size={19} color={colors.primary} />
+    </Pressable>
+    {phonePanel !== 'closed' && <TractorManualSchedule key={phonePanel} profile={profile} onChange={onManualBlocksChange} openOnMount={phonePanel === 'add'} onClose={() => setPhonePanel('manage')} />}
+    <Pressable style={styles.disclosureRow} onPress={() => setShowHours(!showHours)} accessibilityRole="button" accessibilityState={{ expanded: showHours }}>
+      <Text style={styles.profileLinkText}>Hourly availability</Text><Ionicons name={showHours ? 'chevron-up' : 'chevron-down'} size={19} color={colors.primary} />
+    </Pressable>
+    {showHours && (selectedDateChanged
+      ? <View style={styles.futureAvailabilityHint}><Text style={[styles.cardText, styles.futureAvailabilityHintText]}>Save your schedule to see the updated hourly availability.</Text></View>
+      : <TractorTimeSlots key={`${selectedDate}:${JSON.stringify(profile.tractorManualBlocks ?? [])}`} driverId={profile.id} date={selectedDate} durationHours={1} />)}
+    <Pressable style={styles.disclosureRow} onPress={() => setShowSettings(!showSettings)} accessibilityRole="button" accessibilityState={{ expanded: showSettings }}>
+      <Text style={styles.profileLinkText}>Schedule settings</Text><Ionicons name={showSettings ? 'chevron-up' : 'chevron-down'} size={19} color={colors.primary} />
+    </Pressable>
+    {showSettings && <><View style={styles.settingsCard}>
       <Text style={styles.sectionTitle}>Online hours</Text>
       <Text style={styles.cardText}>When online, you can receive live offers any time. These hours apply to scheduled jobs. Use 00:00 to 24:00 for the full day.</Text>
       <View style={styles.timeInputs}>
@@ -548,7 +725,7 @@ function ScheduleContent({ profile, bookings, saving, error, onCancel, onSave }:
           accessibilityRole="radio"
           accessibilityState={{ checked: travelBufferMinutes === minutes }}
         >
-          <Text style={[styles.bufferText, travelBufferMinutes === minutes && styles.bufferTextSelected]}>{minutes === 0 ? 'None' : `${minutes} min`}</Text>
+          <Text style={[styles.bufferText, travelBufferMinutes === minutes && styles.bufferTextSelected]}>{minutes === 0 ? '0 min' : `${minutes} min`}</Text>
         </Pressable>)}
       </View>
     </View>
@@ -558,29 +735,8 @@ function ScheduleContent({ profile, bookings, saving, error, onCancel, onSave }:
         <Text style={styles.cardText}>Hide me from farmer search until I am ready.</Text>
       </View>
       <View style={[styles.switch, inRepair && styles.switchOn]}><View style={[styles.switchThumb, inRepair && styles.switchThumbOn]} /></View>
-    </Pressable>
-    {!!validationError && <Text style={styles.errorText} accessibilityRole="alert">{validationError}</Text>}
-    {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
-    <View style={styles.editActions}>
-      <Pressable
-        style={styles.cancelButton}
-        onPress={onCancel}
-        disabled={saving}
-        accessibilityRole="button"
-        accessibilityLabel="Cancel schedule changes"
-        accessibilityState={{ disabled: saving }}
-      ><Text style={styles.cancelButtonText}>Cancel</Text></Pressable>
-      <Pressable
-        style={[styles.saveScheduleButton, saving && styles.disabled]}
-        onPress={save}
-        disabled={saving}
-        accessibilityRole="button"
-        accessibilityLabel="Save schedule"
-        accessibilityState={{ disabled: saving, busy: saving }}
-      >
-        {saving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Save schedule</Text>}
-      </Pressable>
-    </View>
+    </Pressable></>}
+    {showSettings && <>{!!validationError && <Text style={styles.errorText} accessibilityRole="alert">{validationError}</Text>}{!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}{hasChanges && saveActions}</>}
   </>;
 }
 
@@ -623,25 +779,16 @@ function formatOfferDate(startAt: string | null): string {
     : 'Start time unavailable';
 }
 
-function ProfileContent({ profile, rateLabel, onOpenSchedule, onOpenEarnings, onOpenHelpSupport, onSwitchRole, onOpenLogout }: { profile: UserProfile; rateLabel: string; onOpenSchedule: () => void; onOpenEarnings: () => void; onOpenHelpSupport?: () => void; onSwitchRole?: () => void; onOpenLogout: () => void }) {
+function ProfileContent({ profile, rateLabel, onOpenEarnings, onOpenHelpSupport, onSwitchRole, onOpenLogout }: { profile: UserProfile; rateLabel: string; onOpenEarnings: () => void; onOpenHelpSupport?: () => void; onSwitchRole?: () => void; onOpenLogout: () => void }) {
   const bringsTractor = profile.tractorServiceMode === 'tractor_driver';
-  const today = farmDateKey(new Date());
-  const [calendarDate, setCalendarDate] = useState(today);
+  const [showFullDetails, setShowFullDetails] = useState(false);
+  const address = profile.homeAddress || '';
+  const canExpandDetails = (bringsTractor && profile.tractorAttachments.length > 2) || address.length > 36;
+  const attachmentSummary = showFullDetails || profile.tractorAttachments.length <= 2 ? profile.tractorAttachments.join(', ') : profile.tractorAttachments.slice(0, 2).join(', ') + ' +' + (profile.tractorAttachments.length - 2);
+  const locationSummary = showFullDetails || address.length <= 36 ? address : address.slice(0, 36).trimEnd() + '…';
   return <>
     <View style={styles.profileHero}><View style={styles.avatar}><Text style={styles.avatarText}>{profile.firstName.charAt(0).toUpperCase() || 'D'}</Text></View><Text style={styles.profileName}>{`${profile.firstName} ${profile.lastName}`.trim() || 'Driver'}</Text></View>
-    <View style={styles.detailCard}><DetailRow icon="account-outline" label="Service mode" value={bringsTractor ? 'Tractor + driver' : 'Driver only'} />{bringsTractor && <><DetailRow icon="tractor-variant" label="Tractor" value={`${profile.tractorBrand || 'Not set'}${profile.tractorModel ? ` ${profile.tractorModel}` : ''}${profile.tractorHorsepower ? ` · ${profile.tractorHorsepower}` : ''}`} /><DetailRow icon="tools" label="Attachments" value={profile.tractorAttachments.join(', ') || 'None added'} /></>}<DetailRow icon="wallet-outline" label="Rate" value={rateLabel} /><DetailRow icon="map-marker-outline" label="Work location" value={profile.homeAddress || 'Not set'} /><DetailRow icon="map-marker-outline" label="Travel up to" value={`${profile.tractorTravelRadius ?? '—'} km`} /></View>
-    <View style={styles.timelineCard}>
-      <View style={styles.timelineHeading}><Text style={styles.sectionTitle}>My calendar</Text>
-        <Pressable onPress={onOpenSchedule} accessibilityRole="button"><Text style={styles.profileLinkText}>Manage dates</Text></Pressable>
-      </View>
-      <View style={styles.dayTabs}>{Array.from({ length: 7 }, (_, index) => addDaysToFarmDate(today, index)).map((date, index) =>
-        <Pressable key={date} style={[styles.dayTab, calendarDate === date && styles.dayTabSelected]}
-          onPress={() => setCalendarDate(date)} accessibilityRole="button" accessibilityState={{ selected: calendarDate === date }}>
-          <Text style={[styles.dayTabText, calendarDate === date && styles.dayTabTextSelected]}>{index === 0 ? 'Today' : new Date(`${date}T00:00:00Z`).toLocaleDateString('en-IN', { timeZone: 'UTC', weekday: 'short' })}</Text>
-          <Text style={[styles.dayTabNumber, calendarDate === date && styles.dayTabTextSelected]}>{Number(date.slice(-2))}</Text>
-        </Pressable>)}</View>
-      <TractorTimeSlots driverId={profile.id} date={calendarDate} durationHours={1} />
-    </View>
+    <View style={styles.detailCard}><DetailRow icon="account-outline" label="Service mode" value={bringsTractor ? 'Tractor + driver' : 'Driver only'} />{bringsTractor && <><DetailRow icon="tractor-variant" label="Tractor" value={`${profile.tractorBrand || 'Not set'}${profile.tractorModel ? ` ${profile.tractorModel}` : ''}${profile.tractorHorsepower ? ` · ${profile.tractorHorsepower}` : ''}`} /><DetailRow icon="tools" label="Attachments" value={attachmentSummary || 'None added'} /></>}<DetailRow icon="wallet-outline" label="Rate" value={rateLabel} /><DetailRow icon="map-marker-outline" label="Work location" value={locationSummary || 'Not set'} /><DetailRow icon="map-marker-outline" label="Travel up to" value={`${profile.tractorTravelRadius ?? '—'} km`} />{canExpandDetails && <Pressable onPress={() => setShowFullDetails(!showFullDetails)} accessibilityRole="button" accessibilityState={{ expanded: showFullDetails }}><Text style={styles.profileLinkText}>{showFullDetails ? 'Show less' : 'Show full details'}</Text></Pressable>}</View>
     <Pressable style={styles.availabilityCard} onPress={onOpenEarnings} accessibilityRole="button"><Text style={styles.sectionTitle}>Earnings</Text><Ionicons name="chevron-forward" size={21} color={colors.muted} /></Pressable>
     {!!onSwitchRole && <Pressable style={styles.availabilityCard} onPress={onSwitchRole} accessibilityRole="button"><View style={styles.serviceCopy}><Text style={styles.sectionTitle}>{profile.roles.length > 1 ? 'Switch profile' : 'Add another profile'}</Text><Text style={styles.cardText}>{profile.roles.length > 1 ? 'Choose farmer or farm worker' : 'Add a farmer or farm worker profile'}</Text></View><Ionicons name="chevron-forward" size={21} color={colors.muted} /></Pressable>}
     {onOpenHelpSupport && <Pressable style={styles.availabilityCard} onPress={onOpenHelpSupport} accessibilityRole="button"><Text style={styles.sectionTitle}>Help and support</Text><Ionicons name="chevron-forward" size={21} color={colors.muted} /></Pressable>}
@@ -844,6 +991,7 @@ function TabButton({ label, icon, selected, onPress, badgeCount = 0 }: { label: 
 const styles = StyleSheet.create({
   centeredContent: { width: '100%', maxWidth: 480, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 8, paddingBottom: 28 },
   page: { flex: 1, backgroundColor: 'transparent' },
+  earningsPage: { backgroundColor: '#F5F8FE' },
   content: { padding: spacing.xl, paddingBottom: 28 },
   header: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: 20 },
   headerBack: { ...appHeaderButton },
@@ -858,6 +1006,9 @@ const styles = StyleSheet.create({
   subtitle: { color: colors.muted, fontSize: 15, lineHeight: 22, marginTop: 4 },
   newRequestCard: { gap: 5, padding: 14, marginBottom: 14, borderRadius: radii.xl, borderWidth: 1, borderColor: '#BFD5FF', backgroundColor: colors.primarySoft, ...shadows.card },
   newRequestHeading: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+  requestDetail: { color: colors.text, fontSize: 14, fontWeight: '600', marginTop: 3 },
+  requestPay: { color: colors.primaryDark, fontSize: 16, fontWeight: '800' },
+  homeSectionTitle: { color: colors.text, fontSize: 20, fontWeight: '800' },
   quickActions: { flexDirection: 'row', gap: 10, marginTop: 8 },
   quickAccept: { flex: 1, minHeight: 46, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primary, borderRadius: 24 },
   quickDecline: { flex: 1, minHeight: 46, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface, borderRadius: 24, borderWidth: 1, borderColor: colors.border },
@@ -873,8 +1024,21 @@ const styles = StyleSheet.create({
   cardTitle: { color: colors.text, fontSize: 17, fontWeight: '800' },
   cardText: { color: colors.muted, fontSize: 13, lineHeight: 19, marginTop: 3 },
   availabilityCard: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: 17, marginBottom: 14, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
-  serviceModeCard: { minHeight: 82 },
-  onlineToggleCard: { minHeight: 100 },
+  onlineToggleCard: { minHeight: 64, paddingVertical: 10, paddingHorizontal: 14, marginBottom: 10 },
+  phoneBookingShortcut: { minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1, borderColor: colors.primary, borderRadius: 23, backgroundColor: colors.surface, marginBottom: 14 },
+  nextJobCard: { padding: 16, gap: 9, marginBottom: 12, borderRadius: radii.xl, borderWidth: 1, borderColor: '#C6D8FF', backgroundColor: colors.primarySoft, ...shadows.card },
+  nextJobEmpty: { gap: 4 },
+  heroEmptyTitle: { fontSize: 19, lineHeight: 25 },
+  heroHeading: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  heroIcon: { width: 40, height: 40, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface },
+  heroEyebrow: { color: colors.primaryDark, fontSize: 11, fontWeight: '800', letterSpacing: 1 },
+  heroTitle: { color: colors.text, fontSize: 24, lineHeight: 30, fontWeight: '800', marginTop: 2 },
+  heroDetails: { gap: 4 },
+  heroDetail: { color: colors.text, fontSize: 14, lineHeight: 20, fontWeight: '600' },
+  heroPay: { color: colors.text, fontSize: 17, fontWeight: '800' },
+  heroAction: { minHeight: 50, borderRadius: radii.pill, backgroundColor: colors.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  heroSecondary: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  schedulePill: { minHeight: 44, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: radii.pill, backgroundColor: colors.primarySoft },
   onlineCard: { borderColor: colors.success, backgroundColor: colors.successSoft },
   repairAvailabilityCard: { borderColor: colors.warning, backgroundColor: colors.warningSoft },
   switch: { width: 46, height: 26, flexShrink: 0, justifyContent: 'center', padding: 3, borderRadius: 14, backgroundColor: colors.border },
@@ -890,29 +1054,32 @@ const styles = StyleSheet.create({
   sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 8, marginBottom: 10 },
   sectionTitle: { color: colors.text, fontSize: 17, fontWeight: '800' },
   sectionMeta: { color: colors.muted, fontSize: 11 },
-  scheduleCard: { flexDirection: 'row', alignItems: 'center', gap: 11, padding: 13, marginBottom: 8, borderRadius: 18, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  scheduleIcon: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 13, backgroundColor: colors.primarySoft },
+  scheduleCard: { flexDirection: 'row', alignItems: 'center', gap: 9, padding: 10, marginBottom: 6, borderRadius: 15, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  scheduleIcon: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 11, backgroundColor: colors.primarySoft },
   scheduleCopy: { flex: 1, minWidth: 0 },
   scheduleMeta: { alignItems: 'flex-end', gap: 6 },
   scheduleOffer: { color: colors.text, fontSize: 13, fontWeight: '800' },
+  scheduleJobRow: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingVertical: 9, borderTopWidth: 1, borderTopColor: colors.border },
+  countPill: { color: colors.primaryDark, backgroundColor: colors.primarySoft, paddingHorizontal: 10, paddingVertical: 5, borderRadius: radii.pill, fontSize: 12, fontWeight: '800' },
+  disclosureRow: { minHeight: 48, marginVertical: 3, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderWidth: 1, borderColor: colors.border, borderRadius: radii.lg, backgroundColor: colors.surface },
   scheduleEmpty: { padding: 13, marginBottom: 12, borderRadius: 18, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
-  dayTabs: { flexDirection: 'row', gap: 4, marginBottom: 12 },
-  dayTab: { flex: 1, minWidth: 0, minHeight: 72, alignItems: 'center', justifyContent: 'center', paddingVertical: 7, borderRadius: 16, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  dayTabs: { flexDirection: 'row', gap: 3, marginTop: 10 },
+  dayTab: { flex: 1, minWidth: 0, minHeight: 62, alignItems: 'center', justifyContent: 'center', paddingVertical: 5, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   dayTabAvailable: { borderColor: colors.success, backgroundColor: colors.successSoft },
   dayTabSelected: { borderColor: colors.primary, backgroundColor: colors.primary },
-  dayTabText: { color: colors.text, fontSize: 12, fontWeight: '700' },
+  dayTabText: { color: colors.text, fontSize: 10, fontWeight: '700' },
   dayTabNumber: { color: colors.text, fontSize: 18, lineHeight: 23, fontWeight: '800' },
-  dayTabStatus: { color: colors.muted, fontSize: 9, marginTop: 2 },
+  dayTabStatus: { color: colors.muted, fontSize: 10, marginTop: 2 },
   dayTabStatusAvailable: { color: colors.success, fontWeight: '800' },
   dayTabTextSelected: { color: '#FFFFFF' },
-  timelineCard: { padding: 15, marginBottom: 14, borderRadius: 22, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  timelineHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
+  timelineCard: { padding: 13, marginBottom: 10, borderRadius: 20, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  timelineHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
   timelineRow: { flexDirection: 'row', gap: 10, minHeight: 62 },
   timelineRail: { width: 12, alignItems: 'center' },
   timelineDot: { width: 9, height: 9, borderRadius: 5, backgroundColor: colors.primary, marginTop: 5 },
   timelineLine: { width: 2, flex: 1, marginTop: 3, backgroundColor: colors.border },
   timelineBooking: { flex: 1, minHeight: 60, padding: 11, marginBottom: 7, borderRadius: 14, borderWidth: 1, borderColor: colors.primary, backgroundColor: colors.primarySoft },
-  timelineTime: { color: colors.primary, fontSize: 11, fontWeight: '800' },
+  timelineTime: { color: colors.primary, fontSize: 13, fontWeight: '700', marginTop: 2 },
   timelinePay: { color: colors.text, fontSize: 12, fontWeight: '800', marginTop: 4 },
   travelGap: { flexDirection: 'row', alignItems: 'center', gap: 6, marginLeft: 21, marginBottom: 9 },
   freeSlot: { padding: 13, marginTop: 5, borderRadius: 14, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.success, backgroundColor: colors.successSoft },
@@ -920,8 +1087,8 @@ const styles = StyleSheet.create({
   settingsCard: { padding: 16, marginBottom: 12, borderRadius: 22, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   futureAvailabilityHint: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, marginBottom: 12, borderRadius: 16, backgroundColor: colors.primarySoft },
   futureAvailabilityHintText: { flex: 1, minWidth: 0 },
-  timeInputs: { flexDirection: 'row', gap: 12, marginTop: 12, marginBottom: 14 },
-  timeInput: { flex: 1 },
+  timeInputs: { flexDirection: 'column', gap: 12, marginTop: 12, marginBottom: 14 },
+  timeInput: { width: '100%' },
   timeField: { minHeight: 44, paddingHorizontal: 12, borderRadius: 13, borderWidth: 1, borderColor: colors.border, color: colors.text, backgroundColor: colors.surface, fontSize: 14 },
   bufferOptions: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 8 },
   rateTabs: { flexDirection: 'row', backgroundColor: colors.primarySoft, borderRadius: 12, padding: 4, gap: 4, marginTop: 8 },
@@ -929,8 +1096,8 @@ const styles = StyleSheet.create({
   rateTabSelected: { backgroundColor: colors.primary },
   rateTabText: { color: colors.muted, fontSize: 12, fontWeight: '700' },
   rateTabTextSelected: { color: '#FFFFFF' },
-  bufferOption: { minHeight: 34, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10, borderRadius: 17, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  bufferOptionSelected: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
+  bufferOption: { minHeight: 34, width: '31%', minWidth: 80, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10, borderRadius: 17, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  bufferOptionSelected: { borderColor: colors.primary, backgroundColor: colors.primary },
   serviceModeOptions: { gap: 8, marginBottom: 8 },
   serviceModeOption: { minHeight: 68, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: 17, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   serviceModeOptionSelected: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
@@ -944,11 +1111,11 @@ const styles = StyleSheet.create({
   serviceModeRadioDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.primary },
   modeWarning: { color: colors.warning, fontSize: 12, lineHeight: 17, marginBottom: 8 },
   bufferText: { color: colors.muted, fontSize: 11, fontWeight: '700' },
-  bufferTextSelected: { color: colors.primary },
+  bufferTextSelected: { color: colors.surface },
   repairCard: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: 16, marginBottom: 12, borderRadius: 18, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   repairCardSelected: { borderColor: colors.warning, backgroundColor: colors.warningSoft },
   saveScheduleButton: { flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 24, backgroundColor: colors.primary },
-  earningsCard: { alignItems: 'center', padding: 22, marginBottom: 16, borderRadius: 22, backgroundColor: colors.primarySoft },
+  earningsCard: { alignItems: 'center', padding: 22, marginBottom: 16, borderRadius: 22, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, ...shadows.card },
   earningsValue: { color: colors.text, fontSize: 32, fontWeight: '800', marginTop: 6 },
   emptyCard: { alignItems: 'center', padding: 25, marginBottom: 14, borderRadius: 22, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   profileLink: { minHeight: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },

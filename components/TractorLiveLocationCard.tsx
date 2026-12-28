@@ -1,11 +1,11 @@
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import NativeRouteMap from './NativeRouteMap';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import Text from './AppText';
-import { fetchBookingDetails, type TractorBookingProgress } from '../api/requests';
+import { fetchBookingDetails } from '../api/requests';
 import { colors } from '../theme';
 import { MotionPressable } from './ui';
 
@@ -24,14 +24,6 @@ function locationTime(value: string): string {
     minute: '2-digit',
   });
 }
-
-const progressSteps: Array<{ value: TractorBookingProgress; label: string }> = [
-  { value: 'accepted', label: 'Accepted' },
-  { value: 'on_the_way', label: 'On the way' },
-  { value: 'arrived', label: 'Arrived' },
-  { value: 'working', label: 'Working' },
-  { value: 'done', label: 'Done' },
-];
 
 function mapPoint(latitude: number, longitude: number, bounds: {
   minLatitude: number;
@@ -123,7 +115,7 @@ function RoutePreview({ driver, farm, routePolyline }: {
 export default function TractorLiveLocationCard({ requestId, workerId, userId }: Props) {
   const [liveLocation, setLiveLocation] = useState<Awaited<ReturnType<typeof fetchBookingDetails>>['tractorLiveLocation']>(null);
   const [progress, setProgress] = useState<Awaited<ReturnType<typeof fetchBookingDetails>>['booking']['tractorProgress']>('accepted');
-  const [bookingStatus, setBookingStatus] = useState<Awaited<ReturnType<typeof fetchBookingDetails>>['booking']['status']>('confirmed');
+  const [bookingStatus, setBookingStatus] = useState<Awaited<ReturnType<typeof fetchBookingDetails>>['booking']['status'] | null>(null);
   const [driverName, setDriverName] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -133,30 +125,47 @@ export default function TractorLiveLocationCard({ requestId, workerId, userId }:
   useEffect(() => {
     let active = true;
     let refreshing = false;
+    let foreground = AppState.currentState !== 'background' && AppState.currentState !== 'inactive';
+    let finished = false;
+    setLoading(true);
+    setLiveLocation(null);
+    setBookingStatus(null);
+    setError('');
+    setMapError('');
     const refresh = async () => {
-      if (refreshing) return;
+      if (refreshing || !active || !foreground || finished) return;
       refreshing = true;
       try {
         const details = await fetchBookingDetails(requestId, workerId, userId);
-        if (active) {
+        if (active && foreground) {
           setLiveLocation(details.tractorLiveLocation);
           setProgress(details.booking.tractorProgress);
           setBookingStatus(details.booking.status);
           setDriverName(details.worker.name);
           setError('');
+          finished = details.booking.status !== 'confirmed';
         }
       } catch (refreshError) {
-        if (active) setError(refreshError instanceof Error ? refreshError.message : 'Could not refresh the live location.');
+        if (active && foreground) {
+          setLiveLocation(null);
+          setError(refreshError instanceof Error ? refreshError.message : 'Could not refresh the live location.');
+        }
       } finally {
         refreshing = false;
-        if (active) setLoading(false);
+        if (active && foreground) setLoading(false);
       }
     };
     void refresh();
     const interval = setInterval(() => { void refresh(); }, 10000);
+    const subscription = AppState.addEventListener('change', (state) => {
+      foreground = state === 'active';
+      if (foreground) void refresh();
+      else setLiveLocation(null);
+    });
     return () => {
       active = false;
       clearInterval(interval);
+      subscription.remove();
     };
   }, [requestId, userId, workerId, retry]);
 
@@ -173,12 +182,11 @@ export default function TractorLiveLocationCard({ requestId, workerId, userId }:
     }
   }
 
-  const driverLocation = liveLocation?.driverLocation;
+  const driverLocation = liveLocation?.trackingActive ? liveLocation.driverLocation : null;
   const farmLocation = liveLocation?.farmLocation;
   const canOpenMap = liveLocation?.trackingActive && driverLocation && farmLocation;
   const currentProgress = progress ?? 'accepted';
   const completed = bookingStatus === 'completed';
-  const activeProgressIndex = progressSteps.findIndex((step) => step.value === currentProgress);
   const progressTitle = completed ? 'Job completed'
     : currentProgress === 'on_the_way' ? `${driverName || 'Your driver'} is on the way`
       : currentProgress === 'arrived' ? `${driverName || 'Your driver'} has arrived`
@@ -188,28 +196,37 @@ export default function TractorLiveLocationCard({ requestId, workerId, userId }:
   const routeSeconds = liveLocation?.routeDurationSeconds;
   const routeMinutes = typeof routeSeconds === 'number' && Number.isFinite(routeSeconds) && routeSeconds >= 0 ? Math.max(1, Math.ceil(routeSeconds / 60)) : null;
   if (bookingStatus === 'cancelled') return null;
+  if (!bookingStatus && loading) return <View style={styles.card}><View style={styles.loading}>
+    <ActivityIndicator size="small" color={colors.primary} /><Text style={styles.info}>Getting the latest location…</Text>
+  </View></View>;
+  if (!bookingStatus && error) return <View style={styles.card}><View style={styles.errorRow}>
+    <Text style={styles.error} accessibilityRole="alert">{error}</Text>
+    <Pressable style={styles.retryButton} onPress={() => setRetry((value) => value + 1)} accessibilityRole="button">
+      <Text style={styles.retryText}>Retry</Text>
+    </Pressable>
+  </View></View>;
 
   return <View style={styles.card}>
     <View style={styles.heading}>
       <View style={styles.icon}><Ionicons name="navigate-outline" size={18} color={colors.primary} /></View>
       <View style={styles.headingCopy}>
         <Text style={styles.title}>{progressTitle}</Text>
-        <Text style={styles.subtitle}>{isFarmer
-          ? `You are sharing your farm location with ${driverName || 'your driver'}`
+        <Text style={styles.subtitle}>{completed ? 'This booking is complete.' : isFarmer
+          ? `Your farm location is shared with ${driverName || 'your driver'}`
           : 'Keep Farmhands open while travelling to share your location'}</Text>
       </View>
       {liveLocation?.trackingActive && driverLocation && !completed && <View style={styles.liveBadge}><View style={styles.liveDot} /><Text style={styles.liveText}>LIVE</Text></View>}
     </View>
-    {driverLocation && farmLocation && <View style={styles.mapTapArea}><RoutePreview driver={driverLocation} farm={farmLocation} routePolyline={liveLocation?.routePolyline} /></View>}
-    {Platform.OS !== 'web' && driverLocation && farmLocation && <Text style={styles.mapCaption}>Red pin: tractor   Green pin: farmland</Text>}
-    {!driverLocation && farmLocation && !completed && <View style={styles.waitingMap} accessibilityLabel="Waiting for the driver's live location">
+    {!completed && driverLocation && farmLocation && <View style={styles.mapTapArea}><RoutePreview driver={driverLocation} farm={farmLocation} routePolyline={liveLocation?.routePolyline} /></View>}
+    {!completed && Platform.OS !== 'web' && driverLocation && farmLocation && <Text style={styles.mapCaption}>Red pin: tractor   Green pin: farmland</Text>}
+    {liveLocation?.trackingActive && !driverLocation && farmLocation && !completed && <View style={styles.waitingMap} accessibilityLabel="Waiting for the driver's live location">
       <Ionicons name="map-outline" size={28} color={colors.primary} />
       <Text style={styles.waitingMapTitle}>Live map is ready</Text>
       <Text style={styles.waitingMapText}>The driver’s location is not available yet.</Text>
     </View>}
     {loading && !driverLocation
       ? <View style={styles.loading}><ActivityIndicator size="small" color={colors.primary} /><Text style={styles.info}>Getting the latest location…</Text></View>
-      : liveLocation?.trackingActive
+      : completed ? <Text style={styles.info}>Live tracking has ended.</Text> : liveLocation?.trackingActive
         ? <>
           <View style={styles.locationRow}>
             <Ionicons name="car-outline" size={18} color={colors.primary} />
@@ -231,15 +248,6 @@ export default function TractorLiveLocationCard({ requestId, workerId, userId }:
           </Pressable>
         </>
         : <Text style={styles.info}>Live location is available after the driver accepts and while the booked hours are active.</Text>}
-    {!!liveLocation && <View style={styles.progressSteps} accessibilityLabel={`Tractor booking status: ${currentProgress.replace('_', ' ')}`}>
-      {progressSteps.map((step, index) => {
-        const reached = index <= activeProgressIndex || completed;
-        return <View key={step.value} style={styles.progressStep}>
-          <View style={[styles.progressRail, reached && styles.progressRailActive]} />
-          <Text style={[styles.progressLabel, reached && styles.progressLabelActive]}>{step.label}</Text>
-        </View>;
-      })}
-    </View>}
     {!!error && <View style={styles.errorRow}>
       <Text style={styles.error} accessibilityRole="alert">{error}</Text>
       <Pressable style={styles.retryButton} onPress={() => setRetry((value) => value + 1)} disabled={loading} accessibilityRole="button">

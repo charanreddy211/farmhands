@@ -33,6 +33,9 @@ export class Booking {
   @Column({ type: 'varchar', length: 20, nullable: true })
   tractorProgress!: TractorBookingProgress | null;
 
+  @Column({ type: 'timestamptz', nullable: true })
+  tractorProgressUpdatedAt!: Date | null;
+
   @Column({ type: 'integer', default: 1 })
   peopleCount!: number;
 
