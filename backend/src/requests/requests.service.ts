@@ -59,6 +59,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { BookingMessage } from './booking-message.entity';
 import { AsyncJobsService } from '../jobs/async-jobs.service';
 import { MediaService } from '../media/media.service';
+import { hasSprayConflict, requestTimeRange } from '../spray/spray-conflicts';
 
 export type RequestStatus = RequestEntity['status'];
 export type WorkerRequestBucket = 'new' | 'accepted' | 'past';
@@ -260,6 +261,14 @@ export class RequestsService implements OnModuleInit {
     const request = await this.dataSource.transaction(async (manager) => {
       for (const workerId of [...input.workerIds].sort()) {
         await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [workerId]);
+      }
+      for (const workerId of serviceType === 'tractor' ? input.workerIds.slice(0, 1) : input.workerIds) {
+        const worker = serviceType === 'tractor' ? await manager.getRepository(User).findOneBy({ id: workerId }) : null;
+        const range = requestTimeRange(input.startDate, input.endDate, startAt,
+          serviceType === 'tractor' ? input.durationHours : null, worker?.tractorTravelBufferMinutes ?? 0);
+        if (await hasSprayConflict(manager, workerId, range.start, range.end)) {
+          throw new BadRequestException('A selected worker has a confirmed spray booking during this time.');
+        }
       }
       if (serviceType === 'tractor' && startAt && input.durationHours && input.workerIds.length) {
         const driver = await manager.getRepository(User).findOne({ where: { id: input.workerIds[0] } });
@@ -535,6 +544,9 @@ export class RequestsService implements OnModuleInit {
 
       if (status === RequestResponseAction.ACCEPT) {
         const acceptingWorker = await manager.getRepository(User).findOne({ where: { id: workerId }, lock: { mode: 'pessimistic_write' } });
+        if (!acceptingWorker?.roles.includes('labour')) {
+          throw new ForbiddenException('A worker profile is required to accept this request.');
+        }
         const liveTractorOffer = request.serviceType === 'tractor' && request.startAt
           && isLiveTractorOffer(request.startAt, request.createdAt);
         // A live job starts when accepted, even if the driver replies hours later.
@@ -544,6 +556,13 @@ export class RequestsService implements OnModuleInit {
           request.endDate = currentFarmDate(new Date(respondedAt.getTime() + request.durationHours * 60 * 60 * 1000));
         }
         const scheduledForLater = Boolean(request.startAt && !liveTractorOffer && request.serviceType === 'tractor');
+        const range = requestTimeRange(request.startDate, request.endDate,
+          request.serviceType === 'tractor' ? request.startAt : null,
+          request.serviceType === 'tractor' ? request.durationHours : null,
+          request.serviceType === 'tractor' ? acceptingWorker?.tractorTravelBufferMinutes ?? 30 : 0);
+        if (await hasSprayConflict(manager, workerId, range.start, range.end)) {
+          throw new BadRequestException('You have a confirmed spray booking during this time.');
+        }
         if (request.serviceType === 'tractor' && acceptingWorker && request.startAt && request.durationHours
           && conflictsWithManualBlock(acceptingWorker.tractorManualBlocks, request.startAt, request.durationHours, acceptingWorker.tractorTravelBufferMinutes ?? 30)) {
           throw new BadRequestException('This time is already booked outside the app.');
@@ -719,7 +738,9 @@ export class RequestsService implements OnModuleInit {
       }
 
       const bookingStartAt = request.startAt ?? now;
-      if (conflictsWithManualBlock(driver.tractorManualBlocks, bookingStartAt, request.durationHours, driver.tractorTravelBufferMinutes ?? 30)) {
+      const range = requestTimeRange(request.startDate, request.endDate, bookingStartAt, request.durationHours, driver.tractorTravelBufferMinutes ?? 30);
+      if (conflictsWithManualBlock(driver.tractorManualBlocks, bookingStartAt, request.durationHours, driver.tractorTravelBufferMinutes ?? 30)
+        || await hasSprayConflict(manager, driver.id, range.start, range.end)) {
         nextRecipient.status = 'cancelled';
         nextRecipient.respondedAt = now;
         await recipientRepository.save(nextRecipient);

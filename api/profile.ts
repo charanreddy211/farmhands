@@ -38,7 +38,7 @@ export type UserProfile = {
   homeLatitude: number | null;
   homeLongitude: number | null;
   profileImageUrl: string | null;
-  roles: Array<'farmer' | 'labour'>;
+  roles: Array<'farmer' | 'labour' | 'sprayer'>;
   preferredLanguage: 'en' | 'te';
   onboardingComplete: boolean;
   labourSkills: string[];

@@ -27,10 +27,11 @@ type Props = {
   initialStep?: SetupStep;
   onProfileChange: (profile: UserProfile) => void;
   onBack: () => void;
+  onStartSprayer: (profile: UserProfile) => void;
   backLabel?: string;
 };
 
-export default function OnboardingScreen({ userId, profile, initialStep, onProfileChange, onBack, backLabel = 'Back' }: Props) {
+export default function OnboardingScreen({ userId, profile, initialStep, onProfileChange, onBack, onStartSprayer, backLabel = 'Back' }: Props) {
   const [role, setRole] = useState<OnboardingRole | null>(() => profile.roles[0] ?? null);
   const language = 'en';
   const showLanguageStep = false;
@@ -155,7 +156,7 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
       showFieldError('role', 'Choose how you want to use Farmhands.');
       return;
     }
-    if (role === 'farmer' && (!firstName.trim() || !address.trim() || !homeCoordinates)) {
+    if ((role === 'farmer' || role === 'sprayer') && (!firstName.trim() || !address.trim() || !homeCoordinates)) {
       showFieldError(!firstName.trim() ? 'firstName' : 'address', !firstName.trim()
         ? 'Enter your first name.'
           : 'Select your home location from the suggestions.');
@@ -170,17 +171,17 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
     setLoading(true);
     setError('');
     try {
-      const selectedAccountRole = role === 'tractor' ? 'labour' : role;
+    const selectedAccountRole = role === 'tractor' ? 'labour' : role;
       // Returning users may add the other Farmhands experience. Never replace
       // their existing role when they are completing this role-selection flow.
       const roles = Array.from(new Set([
-        ...profile.roles.filter((item) => item === 'farmer' || item === 'labour'),
+        ...profile.roles,
         selectedAccountRole,
       ]));
       const input: Partial<ProfileDetails> = {
         roles,
         preferredLanguage: language,
-        ...(role === 'farmer' ? {
+        ...(role === 'farmer' || role === 'sprayer' ? {
           firstName: firstName.trim(),
         ...(lastName.trim() ? { lastName: lastName.trim() } : {}),
           homeAddress: address.trim(),
@@ -213,7 +214,8 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
         } : {}),
       };
       const saved = await updateProfile(userId, input);
-      onProfileChange(saved);
+      if (role === 'sprayer') onStartSprayer(saved);
+      else onProfileChange(saved);
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : 'Could not save your profile. Please try again.');
     } finally {
@@ -231,6 +233,10 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
       if (showLanguageStep) setStep('language');
       else if (role === 'farmer') setStep('farmer');
       else if (role === 'tractor') { setService('tractor'); setStep('driverMode'); }
+      else if (role === 'sprayer') {
+        if (firstName.trim() && address.trim() && homeCoordinates) void save();
+        else setStep('farmer');
+      }
       else void save('labour');
       return;
     }
@@ -351,6 +357,7 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
       <ChoiceCard testID="onboarding-role-farmer" title="I need workers" description="Find workers for your farm" icon={<Ionicons name="people-outline" size={24} color={colors.primary} />} selected={role === 'farmer'} onPress={() => { clearFieldError('role'); setRole('farmer'); }} />
       <ChoiceCard testID="onboarding-role-labour" title="I want work" description="Find farm work nearby" icon={<Ionicons name="hand-left-outline" size={24} color={colors.primary} />} selected={role === 'labour'} onPress={() => { clearFieldError('role'); setRole('labour'); }} />
       <ChoiceCard testID="onboarding-role-tractor" title="Tractor work" description="Offer tractor or driver services" icon={<ServiceIcon icon="tractor-variant" color={colors.primary} />} selected={role === 'tractor'} onPress={() => { clearFieldError('role'); setRole('tractor'); }} />
+      <ChoiceCard testID="onboarding-role-sprayer" title="Spraying work" description="Offer drone or pump spraying" icon={<ServiceIcon icon="quadcopter" color={colors.primary} />} selected={role === 'sprayer'} onPress={() => { clearFieldError('role'); setRole('sprayer'); }} />
       <FieldError message={fieldError?.field === 'role' ? fieldError.message : undefined} />
       </View> : step === 'language' ? <>
       <Text style={styles.fieldLabel}>APP LANGUAGE</Text>

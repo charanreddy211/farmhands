@@ -1,3 +1,4 @@
+import ServiceProgress from './ServiceProgress';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { BackHandler, Platform, ScrollView, StyleSheet, View } from 'react-native';
@@ -649,7 +650,7 @@ function Screen({ onBack, title, subtitle, progress, footer, children }: { onBac
   return <View style={styles.page}>
     <ScreenContainer>
       <ScreenHeader onBack={onBack} title={title} subtitle={subtitle} />
-      {progress && <View style={styles.progressBlock} accessibilityLabel={`Step ${progress} of 3`}><View style={styles.progressHeader}><Text style={styles.progressLabel}>BOOK A TRACTOR</Text><Text style={styles.progressCount}>Step {progress} of 3</Text></View><View style={styles.progressTrack}>{[1, 2, 3].map((value) => <View key={value} style={[styles.progressSegment, value <= progress && styles.progressSegmentActive]} />)}</View></View>}
+      {progress && <ServiceProgress label="BOOK A TRACTOR" step={progress} total={3} />}
       {children}
     </ScreenContainer>
     {footer && <View style={styles.stickyFooter}>{footer}</View>}
@@ -684,13 +685,6 @@ const styles = StyleSheet.create({
   subtitle: { color: colors.muted, fontSize: 15, lineHeight: 21, marginTop: 5, marginBottom: 18 },
   question: { color: colors.text, fontSize: 22, lineHeight: 28, fontWeight: '800', marginBottom: 16 },
   stepHeading: { color: colors.text, fontSize: 20, lineHeight: 26, fontWeight: '800', marginBottom: 8 },
-  progressBlock: { padding: spacing.md, marginBottom: 18, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
-  progressHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
-  progressLabel: { color: colors.primary, fontSize: 10, fontWeight: '800', letterSpacing: 1 },
-  progressCount: { color: colors.muted, fontSize: 12, fontWeight: '700' },
-  progressTrack: { flexDirection: 'row', gap: 5 },
-  progressSegment: { flex: 1, height: 5, borderRadius: 3, backgroundColor: colors.border },
-  progressSegmentActive: { backgroundColor: colors.primary },
   accent: { color: colors.primary },
   label: { color: colors.muted, fontSize: 11, fontWeight: '800', letterSpacing: 0.7, marginTop: 16, marginBottom: 8 },
   textInput: { minHeight: 50, justifyContent: 'center', paddingHorizontal: 15, borderRadius: 16, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },

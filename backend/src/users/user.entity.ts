@@ -66,7 +66,7 @@ export class User {
   profileImageUrl!: string | null;
 
   @Column({ type: 'text', array: true, default: () => "'{}'" })
-  roles!: Array<'farmer' | 'labour'>;
+  roles!: Array<'farmer' | 'labour' | 'sprayer'>;
 
   @Column({ type: 'varchar', length: 5, default: 'en' })
   preferredLanguage!: 'en' | 'te';

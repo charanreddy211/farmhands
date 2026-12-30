@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, BackHandler, Image, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Text from './AppText';
+import TabButton, { roleNavigationStyles } from './RoleTabButton';
 import AppTextInput from './AppTextInput';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
@@ -1091,7 +1092,7 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
     {screen === 'availability' && <View style={styles.footer}>
       <PrimaryButton label={saving ? 'Saving…' : 'Save availability'} onPress={() => { void saveAvailability(); }} disabled={saving || bookingsLoading || !!bookingsError} />
     </View>}
-    {screen !== 'setup' && <View style={styles.tabBar} accessibilityRole="tablist">
+    {screen !== 'setup' && <View style={roleNavigationStyles.tabBar} accessibilityRole="tablist">
       <TabButton label="Home" icon="home-outline" selected={screen === 'home'} onPress={goHome} />
       <TabButton label="Requests" icon="notifications-outline" selected={false} badgeCount={newRequestCount} onPress={onOpenRequests} />
       <TabButton label="Bookings" icon="reader-outline" selected={false} onPress={onOpenBookings} />
@@ -1313,22 +1314,6 @@ function MonthButton({ label, icon, onPress }: { label: string; icon: keyof type
 
 function PrimaryButton({ label, onPress, disabled }: { label: string; onPress: () => void; disabled: boolean }) {
   return <SharedPrimaryButton label={label} onPress={onPress} disabled={disabled} loading={disabled} />;
-}
-
-function TabButton({ label, icon, selected, badgeCount = 0, onPress }: { label: string; icon: keyof typeof Ionicons.glyphMap; selected: boolean; badgeCount?: number; onPress: () => void }) {
-  return <Pressable
-    style={styles.tab}
-    onPress={onPress}
-    accessibilityRole="tab"
-    accessibilityLabel={badgeCount > 0 ? `${label}, ${badgeCount} new` : label}
-    accessibilityState={{ selected }}
-  >
-    <View style={styles.tabIcon}>
-      <Icon name={icon} size={22} color={selected ? colors.primary : colors.muted} />
-      {badgeCount > 0 && <View style={styles.requestBadge}><Text style={styles.requestBadgeText}>{badgeCount > 99 ? '99+' : badgeCount}</Text></View>}
-    </View>
-    <Text style={[styles.tabLabel, selected && styles.tabLabelSelected]}>{label}</Text>
-  </Pressable>;
 }
 
 const styles = StyleSheet.create({

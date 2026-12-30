@@ -1,23 +1,24 @@
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import Text from './AppText';
 import { ChoiceCard, PrimaryButton, SecondaryButton, ScreenContainer } from './ui';
 import { colors, radii, spacing } from '../theme';
 
-export type ActiveRole = 'farmer' | 'labour';
+export type ActiveRole = 'farmer' | 'labour' | 'sprayer';
 
 type Props = {
   roles: ActiveRole[];
   onChoose: (role: ActiveRole) => void;
   onSignOut: () => void;
+  onAdd?: () => void;
 };
 
 const ROLE_OPTIONS: Array<{
   role: ActiveRole;
   title: string;
   subtitle: string;
-  icon: keyof typeof Ionicons.glyphMap;
+  icon: keyof typeof Ionicons.glyphMap | 'quadcopter';
 }> = [
   {
     role: 'farmer',
@@ -31,9 +32,15 @@ const ROLE_OPTIONS: Array<{
     subtitle: 'Find work near you',
     icon: 'people-outline',
   },
+  {
+    role: 'sprayer',
+    title: 'Spraying operator',
+    subtitle: 'Offer drone or pump spraying',
+    icon: 'quadcopter',
+  },
 ];
 
-export default function RoleChooserScreen({ roles, onChoose, onSignOut }: Props) {
+export default function RoleChooserScreen({ roles, onChoose, onSignOut, onAdd }: Props) {
   const availableOptions = ROLE_OPTIONS.filter((option) => roles.includes(option.role));
   const [selectedRole, setSelectedRole] = useState<ActiveRole>(availableOptions[0]?.role ?? 'farmer');
 
@@ -55,7 +62,9 @@ export default function RoleChooserScreen({ roles, onChoose, onSignOut }: Props)
           testID={`role-chooser-${option.role}`}
           title={option.title}
           description={option.subtitle}
-          icon={<Ionicons name={option.icon} size={24} color={colors.primary} />}
+          icon={option.icon === 'quadcopter'
+            ? <MaterialCommunityIcons name="quadcopter" size={24} color={colors.primary} />
+            : <Ionicons name={option.icon} size={24} color={colors.primary} />}
           selected={selected}
           onPress={() => setSelectedRole(option.role)}
         />;
@@ -63,9 +72,10 @@ export default function RoleChooserScreen({ roles, onChoose, onSignOut }: Props)
     </View>
 
     <View style={styles.footer}>
+      {onAdd && <SecondaryButton label="Add another profile" onPress={onAdd} />}
       <PrimaryButton
         testID="role-chooser-continue"
-        label={`Continue as ${selectedRole === 'labour' ? 'farm worker' : 'farmer'}`}
+        label={`Continue as ${selectedRole === 'labour' ? 'farm worker' : selectedRole === 'sprayer' ? 'spraying operator' : 'farmer'}`}
         icon="arrow-forward"
         onPress={() => onChoose(selectedRole)}
       />

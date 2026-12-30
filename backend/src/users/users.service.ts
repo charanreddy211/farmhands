@@ -11,12 +11,13 @@ import { currentFarmDate, filterCurrentAvailabilityDates, isSameDayAvailabilityO
 import { LabourGroup } from '../groups/labour-group.entity';
 import { labourGroupCapacity } from '../groups/group-capacity';
 import { MediaService } from '../media/media.service';
+import { hasSprayConflict } from '../spray/spray-conflicts';
+import { SprayBooking } from '../spray/spray.entity';
 
 @Injectable()
 export class UsersService {
   constructor(
     @InjectRepository(User) private readonly users: Repository<User>,
-    @InjectRepository(LabourGroup) private readonly labourGroups: Repository<LabourGroup>,
     private readonly media: MediaService,
     private readonly dataSource: DataSource,
   ) {}
@@ -31,6 +32,9 @@ export class UsersService {
       const start = new Date(block.startAt);
       const end = new Date(start.getTime() + block.durationHours * 3600000);
       const buffer = user.tractorTravelBufferMinutes ?? 30;
+      if (await hasSprayConflict(manager, id, new Date(start.getTime() - buffer * 60000), new Date(end.getTime() + buffer * 60000))) {
+        throw new BadRequestException('This time overlaps a confirmed spray booking.');
+      }
       if (conflictsWithManualBlock(user.tractorManualBlocks, start, block.durationHours, buffer)) {
         throw new BadRequestException('This time overlaps another blocked slot or its travel buffer.');
       }
@@ -62,136 +66,157 @@ export class UsersService {
   }
 
   async findProfile(id: string): Promise<User> {
-    const user = await this.users.findOne({ where: { id } });
-    if (!user) throw new NotFoundException('User profile not found');
-    const now = new Date();
-    const today = currentFarmDate(now);
-    const availableDates = filterCurrentAvailabilityDates(user.labourAvailableDates, now);
-    const labourAvailable = isSameDayAvailabilityOpen(now)
-      && availableDates.includes(today)
-      && user.labourAvailable;
-    // Reuse the saved home location for worker discovery when no worker
-    // location has been recorded. Keep existing worker locations intact.
-    const reuseHomeLocation = user.roles.includes('labour')
-      && (user.labourLatitude == null || user.labourLongitude == null)
-      && Boolean(user.homeAddress.trim())
-      && user.homeLatitude != null && user.homeLongitude != null;
-    if (reuseHomeLocation) {
-      user.labourArea = user.homeAddress;
-      user.labourLatitude = user.homeLatitude;
-      user.labourLongitude = user.homeLongitude;
-    }
-    if (reuseHomeLocation || availableDates.length !== user.labourAvailableDates.length || labourAvailable !== user.labourAvailable) {
-      user.labourAvailableDates = availableDates;
-      user.labourAvailablePeopleByDate = Object.fromEntries(Object.entries(user.labourAvailablePeopleByDate ?? {}).filter(([date]) => availableDates.includes(date)));
-      user.labourWorkPreferencesByDate = Object.fromEntries(Object.entries(user.labourWorkPreferencesByDate ?? {}).filter(([date]) => availableDates.includes(date)));
-      user.labourAvailable = labourAvailable;
-      await this.users.save(user);
-    }
-    return user;
+    return this.dataSource.transaction(async (manager) => {
+      await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [id]);
+      const users = manager.getRepository(User);
+      const user = await users.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
+      if (!user) throw new NotFoundException('User profile not found');
+      const now = new Date();
+      const today = currentFarmDate(now);
+      const availableDates = filterCurrentAvailabilityDates(user.labourAvailableDates, now);
+      const labourAvailable = isSameDayAvailabilityOpen(now)
+        && availableDates.includes(today)
+        && user.labourAvailable;
+      // Reuse the saved home location for worker discovery when no worker
+      // location has been recorded. Keep existing worker locations intact.
+      const reuseHomeLocation = user.roles.includes('labour')
+        && (user.labourLatitude == null || user.labourLongitude == null)
+        && Boolean(user.homeAddress.trim())
+        && user.homeLatitude != null && user.homeLongitude != null;
+      if (reuseHomeLocation) {
+        user.labourArea = user.homeAddress;
+        user.labourLatitude = user.homeLatitude;
+        user.labourLongitude = user.homeLongitude;
+      }
+      if (reuseHomeLocation || availableDates.length !== user.labourAvailableDates.length || labourAvailable !== user.labourAvailable) {
+        user.labourAvailableDates = availableDates;
+        user.labourAvailablePeopleByDate = Object.fromEntries(Object.entries(user.labourAvailablePeopleByDate ?? {}).filter(([date]) => availableDates.includes(date)));
+        user.labourWorkPreferencesByDate = Object.fromEntries(Object.entries(user.labourWorkPreferencesByDate ?? {}).filter(([date]) => availableDates.includes(date)));
+        user.labourAvailable = labourAvailable;
+        await users.save(user);
+      }
+      return user;
+    });
   }
 
   async updateProfile(id: string, input: UpdateProfileDto): Promise<User> {
-    const user = await this.findProfile(id);
-    // Approval is an administrative decision. A profile owner may retain an
-    // existing approval, but cannot grant one through the profile endpoint.
-    if ((input.tractorLicenceStatus === 'approved' && user.tractorLicenceStatus !== 'approved')
-      || (input.tractorIdStatus === 'approved' && user.tractorIdStatus !== 'approved')) {
-      throw new BadRequestException('Verification approval requires an authorized review.');
-    }
-    const normalizedInput = { ...input };
-    if (Object.prototype.hasOwnProperty.call(normalizedInput, 'profileImageUrl')) {
-      normalizedInput.profileImageUrl = this.media.toStorageReference(input.profileImageUrl);
-    }
-    const tractorStartTime = normalizedInput.tractorOnlineStartTime ?? user.tractorOnlineStartTime;
-    const tractorEndTime = normalizedInput.tractorOnlineEndTime ?? user.tractorOnlineEndTime;
-    if (tractorStartTime >= tractorEndTime) {
-      throw new BadRequestException('Tractor online hours must end after they start on the same day.');
-    }
-    const tractorServiceMode = normalizedInput.tractorServiceMode === undefined
-      ? user.tractorServiceMode
-      : normalizedInput.tractorServiceMode;
-    const tractorInRepair = normalizedInput.tractorInRepair ?? user.tractorInRepair;
-    const tractorOnline = normalizedInput.tractorOnline ?? user.tractorOnline;
-    if (tractorOnline && !tractorServiceMode) {
-      throw new BadRequestException('Choose a tractor service mode before going online.');
-    }
-    if (normalizedInput.tractorServiceMode !== undefined
-      && normalizedInput.tractorServiceMode !== user.tractorServiceMode
-      && tractorOnline) {
-      throw new BadRequestException('Turn off online status before changing tractor service mode.');
-    }
-    if (!tractorServiceMode && (tractorOnline || tractorInRepair)) {
-      throw new BadRequestException('Turn off online and repair status before removing tractor service mode.');
-    }
-    if (normalizedInput.tractorOnline === true && tractorInRepair) {
-      throw new BadRequestException('A tractor marked for repair cannot go online.');
-    }
-    const now = new Date();
-    const today = currentFarmDate(now);
-    const sameDayOpen = isSameDayAvailabilityOpen(now);
-    const previousDates = new Set(user.labourAvailableDates);
-    const previousCapacities = user.labourAvailablePeopleByDate ?? {};
-    if (!sameDayOpen) {
-      const addsToday = normalizedInput.labourAvailableDates?.some((date) => date.slice(0, 10) === today)
-        && !user.labourAvailableDates.some((date) => date.slice(0, 10) === today);
-      if (normalizedInput.labourAvailable === true || addsToday) {
-        throw new BadRequestException('Same-day availability can only be set before 7:00 a.m. India time.');
+    await this.findProfile(id);
+    return this.dataSource.transaction(async (manager) => {
+      await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [id]);
+      const users = manager.getRepository(User);
+      const user = await users.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
+      if (!user) throw new NotFoundException('User profile not found');
+      if (input.roles && !input.roles.includes('sprayer') && user.roles.includes('sprayer')) {
+        const futureBookings = await manager.getRepository(SprayBooking).createQueryBuilder('booking')
+          .where('booking.operatorId = :id AND booking.endAt > :now', { id, now: new Date() })
+          .andWhere("(booking.status = 'confirmed' OR (booking.status = 'pending' AND booking.expiresAt > :now))")
+          .getExists();
+        if (futureBookings) throw new BadRequestException('Cancel your upcoming spray bookings before removing the sprayer role.');
       }
-    }
-    Object.assign(user, normalizedInput);
-    if (user.roles.includes('labour') && normalizedInput.homeLatitude != null
-      && normalizedInput.homeLongitude != null && normalizedInput.labourLatitude === undefined
-      && normalizedInput.labourLongitude === undefined) {
-      user.labourArea = user.homeAddress;
-      user.labourLatitude = user.homeLatitude;
-      user.labourLongitude = user.homeLongitude;
-    }
-    if (normalizedInput.tractorInRepair === true) user.tractorOnline = false;
-    user.labourAvailableDates = filterCurrentAvailabilityDates(user.labourAvailableDates, now);
-    if (normalizedInput.labourAvailableDates || normalizedInput.labourAvailablePeopleByDate) {
-      const submittedCapacities = normalizedInput.labourAvailablePeopleByDate;
-      if (submittedCapacities && Object.keys(submittedCapacities).some((date) => !user.labourAvailableDates.includes(date))) {
-        throw new BadRequestException('Availability headcounts can only be set for available dates.');
+      // Approval is an administrative decision. A profile owner may retain an
+      // existing approval, but cannot grant one through the profile endpoint.
+      if ((input.tractorLicenceStatus === 'approved' && user.tractorLicenceStatus !== 'approved')
+        || (input.tractorIdStatus === 'approved' && user.tractorIdStatus !== 'approved')) {
+        throw new BadRequestException('Verification approval requires an authorized review.');
       }
-      const newDates = user.labourAvailableDates.filter((date) => !previousDates.has(date));
-      const group = newDates.length ? await this.labourGroups.findOne({ where: { leaderId: user.id } }) : null;
-      user.labourAvailablePeopleByDate = Object.fromEntries(user.labourAvailableDates.map((date) => [
-        date,
-        submittedCapacities?.[date]
-          ?? (previousDates.has(date) ? previousCapacities[date] ?? 1 : labourGroupCapacity(group)),
-      ]));
-    }
-    const preferences = normalizedInput.labourWorkPreferencesByDate;
-    if (preferences && Object.entries(preferences).some(([date, preference]) =>
-      !user.labourAvailableDates.includes(date) || preference.workTypes.some((skill) => !user.labourSkills.includes(skill)))) {
-      throw new BadRequestException('Work preferences must use your profile skills and available dates.');
-    }
-    user.labourWorkPreferencesByDate = Object.fromEntries(
-      Object.entries(preferences ?? user.labourWorkPreferencesByDate ?? {})
-        .filter(([date]) => user.labourAvailableDates.includes(date))
-        .map(([date, preference]) => [date, {
-          ...preference,
-          workTypes: preference.workTypes.filter((skill) => user.labourSkills.includes(skill)),
-        }] as const)
-        .filter(([, preference]) => preference.workTypes.length > 0),
-    );
-    user.labourAvailable = sameDayOpen
-      && user.labourAvailableDates.includes(today)
-      && user.labourAvailable;
-    return this.users.save(user);
+      const normalizedInput = { ...input };
+      if (Object.prototype.hasOwnProperty.call(normalizedInput, 'profileImageUrl')) {
+        normalizedInput.profileImageUrl = this.media.toStorageReference(input.profileImageUrl);
+      }
+      const tractorStartTime = normalizedInput.tractorOnlineStartTime ?? user.tractorOnlineStartTime;
+      const tractorEndTime = normalizedInput.tractorOnlineEndTime ?? user.tractorOnlineEndTime;
+      if (tractorStartTime >= tractorEndTime) {
+        throw new BadRequestException('Tractor online hours must end after they start on the same day.');
+      }
+      const tractorServiceMode = normalizedInput.tractorServiceMode === undefined
+        ? user.tractorServiceMode
+        : normalizedInput.tractorServiceMode;
+      const tractorInRepair = normalizedInput.tractorInRepair ?? user.tractorInRepair;
+      const tractorOnline = normalizedInput.tractorOnline ?? user.tractorOnline;
+      if (tractorOnline && !tractorServiceMode) {
+        throw new BadRequestException('Choose a tractor service mode before going online.');
+      }
+      if (normalizedInput.tractorServiceMode !== undefined
+        && normalizedInput.tractorServiceMode !== user.tractorServiceMode
+        && tractorOnline) {
+        throw new BadRequestException('Turn off online status before changing tractor service mode.');
+      }
+      if (!tractorServiceMode && (tractorOnline || tractorInRepair)) {
+        throw new BadRequestException('Turn off online and repair status before removing tractor service mode.');
+      }
+      if (normalizedInput.tractorOnline === true && tractorInRepair) {
+        throw new BadRequestException('A tractor marked for repair cannot go online.');
+      }
+      const now = new Date();
+      const today = currentFarmDate(now);
+      const sameDayOpen = isSameDayAvailabilityOpen(now);
+      const previousDates = new Set(user.labourAvailableDates);
+      const previousCapacities = user.labourAvailablePeopleByDate ?? {};
+      if (!sameDayOpen) {
+        const addsToday = normalizedInput.labourAvailableDates?.some((date) => date.slice(0, 10) === today)
+          && !user.labourAvailableDates.some((date) => date.slice(0, 10) === today);
+        if (normalizedInput.labourAvailable === true || addsToday) {
+          throw new BadRequestException('Same-day availability can only be set before 7:00 a.m. India time.');
+        }
+      }
+      Object.assign(user, normalizedInput);
+      if (user.roles.includes('labour') && normalizedInput.homeLatitude != null
+        && normalizedInput.homeLongitude != null && normalizedInput.labourLatitude === undefined
+        && normalizedInput.labourLongitude === undefined) {
+        user.labourArea = user.homeAddress;
+        user.labourLatitude = user.homeLatitude;
+        user.labourLongitude = user.homeLongitude;
+      }
+      if (normalizedInput.tractorInRepair === true) user.tractorOnline = false;
+      user.labourAvailableDates = filterCurrentAvailabilityDates(user.labourAvailableDates, now);
+      if (normalizedInput.labourAvailableDates || normalizedInput.labourAvailablePeopleByDate) {
+        const submittedCapacities = normalizedInput.labourAvailablePeopleByDate;
+        if (submittedCapacities && Object.keys(submittedCapacities).some((date) => !user.labourAvailableDates.includes(date))) {
+          throw new BadRequestException('Availability headcounts can only be set for available dates.');
+        }
+        const newDates = user.labourAvailableDates.filter((date) => !previousDates.has(date));
+        const group = newDates.length ? await manager.getRepository(LabourGroup).findOne({ where: { leaderId: user.id } }) : null;
+        user.labourAvailablePeopleByDate = Object.fromEntries(user.labourAvailableDates.map((date) => [
+          date,
+          submittedCapacities?.[date]
+            ?? (previousDates.has(date) ? previousCapacities[date] ?? 1 : labourGroupCapacity(group)),
+        ]));
+      }
+      const preferences = normalizedInput.labourWorkPreferencesByDate;
+      if (preferences && Object.entries(preferences).some(([date, preference]) =>
+        !user.labourAvailableDates.includes(date) || preference.workTypes.some((skill) => !user.labourSkills.includes(skill)))) {
+        throw new BadRequestException('Work preferences must use your profile skills and available dates.');
+      }
+      user.labourWorkPreferencesByDate = Object.fromEntries(
+        Object.entries(preferences ?? user.labourWorkPreferencesByDate ?? {})
+          .filter(([date]) => user.labourAvailableDates.includes(date))
+          .map(([date, preference]) => [date, {
+            ...preference,
+            workTypes: preference.workTypes.filter((skill) => user.labourSkills.includes(skill)),
+          }] as const)
+          .filter(([, preference]) => preference.workTypes.length > 0),
+      );
+      user.labourAvailable = sameDayOpen
+        && user.labourAvailableDates.includes(today)
+        && user.labourAvailable;
+      return users.save(user);
+    });
   }
 
   async updateTractorLocation(id: string, input: UpdateTractorLocationDto): Promise<void> {
-    const user = await this.users.findOne({ where: { id } });
-    if (!user) throw new NotFoundException('User profile not found.');
-    if (!user.tractorServiceMode || user.tractorInRepair) {
-      throw new BadRequestException('Complete your tractor service profile before sharing your location.');
-    }
-    user.tractorCurrentLatitude = input.latitude;
-    user.tractorCurrentLongitude = input.longitude;
-    user.tractorLocationUpdatedAt = new Date();
-    await this.users.save(user);
+    await this.dataSource.transaction(async (manager) => {
+      await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [id]);
+      const users = manager.getRepository(User);
+      const user = await users.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
+      if (!user) throw new NotFoundException('User profile not found.');
+      if (!user.tractorServiceMode || user.tractorInRepair) {
+        throw new BadRequestException('Complete your tractor service profile before sharing your location.');
+      }
+      user.tractorCurrentLatitude = input.latitude;
+      user.tractorCurrentLongitude = input.longitude;
+      user.tractorLocationUpdatedAt = new Date();
+      await users.save(user);
+    });
   }
 
   async deleteAccount(id: string): Promise<void> {

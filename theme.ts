@@ -53,7 +53,7 @@ export const shadows = {
 } as const;
 
 export const screenBackgroundGradient = {
-  colors: ['#EEF5FF', '#F8FBFF', '#FFFFFF'] as const,
+  colors: ['#DCEAFF', '#EAF3FF', '#F4F8FF'] as const,
   start: { x: 1, y: 0 },
   end: { x: 0, y: 1 },
 } as const;
