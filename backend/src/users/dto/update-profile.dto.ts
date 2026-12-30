@@ -184,9 +184,10 @@ export class UpdateProfileDto {
   @IsOptional()
   @IsArray()
   @ArrayMinSize(1)
-  @ArrayMaxSize(2)
-  @IsIn(['farmer', 'labour'], { each: true })
-  roles?: Array<'farmer' | 'labour'>;
+  @ArrayMaxSize(3)
+  @ArrayUnique()
+  @IsIn(['farmer', 'labour', 'sprayer'], { each: true })
+  roles?: Array<'farmer' | 'labour' | 'sprayer'>;
 
   @IsOptional()
   @IsArray()

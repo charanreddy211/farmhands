@@ -26,6 +26,12 @@ import ProfileScreen from './components/ProfileScreen';
 import RateWorkerFlowScreen from './components/RateWorkerFlowScreen';
 import ReviewsScreen from './components/ReviewsScreen';
 import OnboardingScreen from './components/OnboardingScreen';
+import SprayOperatorSetup from './components/SprayOperatorSetup';
+import SprayOperatorHome, { type SprayOperatorTab } from './components/SprayOperatorHome';
+import SprayFarmerFlow, { type SprayFlowSelection } from './components/SprayFarmerFlow';
+import SprayBookings from './components/SprayBookings';
+import type { SprayBookingBucket } from './components/useFarmerSprayBookings';
+import { fetchSprayOperatorProfile, saveSprayOperatorProfile } from './api/spray';
 import TractorDriverHomeScreen from './components/TractorDriverHomeScreen';
 import TractorOfferPrompt from './components/TractorOfferPrompt';
 import TractorJobFlowScreen from './components/TractorJobFlowScreen';
@@ -42,7 +48,7 @@ import BrandLogo from './components/BrandLogo';
 import Text from './components/AppText';
 import AppTextInput from './components/AppTextInput';
 import { fetchProfile, FarmLocation, updateProfile, updateTractorLocation, UserProfile } from './api/profile';
-import { API_URL } from './api/requests';
+import { API_URL, createIdempotencyKey } from './api/requests';
 import { ApiError, clearApiAuthToken, fetchWithTimeout, setApiAuthToken, setUnauthorizedHandler, userFacingError } from './api/http';
 import { getNetworkStatus, refreshNetworkStatus, subscribeNetworkStatus, type NetworkStatus } from './api/network';
 import { fetchFarmerAlerts, type FarmerAlert, type WorkerProfile } from './api/workers';
@@ -162,6 +168,11 @@ export default function App() {
   const [supportScreen, setSupportScreen] = useState<'help' | 'report' | null>(null);
   const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
   const [tractorFlowOpen, setTractorFlowOpen] = useState(false);
+  const [spraySetupOpen, setSpraySetupOpen] = useState(false);
+  const [sprayFlowSelection, setSprayFlowSelection] = useState<SprayFlowSelection | null>(null);
+  const [sprayBookingsOpen, setSprayBookingsOpen] = useState(false);
+  const [sprayBookingSelection, setSprayBookingSelection] = useState<{ bucket: SprayBookingBucket; id?: string }>({ bucket: 'upcoming' });
+  const [sprayInitialTab, setSprayInitialTab] = useState<SprayOperatorTab>('home');
   const [tractorFlowSelection, setTractorFlowSelection] = useState<TractorFlowSelection | null>(null);
   const [reportTarget, setReportTarget] = useState<ReportTarget>({ userId: null, name: 'Farmhands support', role: 'farmer' });
   const [pendingPushData, setPendingPushData] = useState<Record<string, unknown> | null>(null);
@@ -178,7 +189,7 @@ export default function App() {
   const isNewWorkerSearch = networkTab === 'find' && !profileOpen;
   const isBookingsScreen = networkTab === 'bookings' && !profileOpen;
   const profileRolesKey = profile?.roles.join('|') ?? '';
-  const hasMultipleRoles = Boolean(profile?.roles.includes('farmer') && profile.roles.includes('labour'));
+  const hasMultipleRoles = (profile?.roles.length ?? 0) > 1;
   const selectedRole: ActiveRole | null = activeRole ?? (profile?.roles.length === 1 ? profile.roles[0] : null);
   const isFarmer = selectedRole === 'farmer';
   const isFullScreenFlow = Boolean(ratingTarget) || accountSettingsOpen || isNewWorkerSearch || isBookingsScreen
@@ -408,6 +419,7 @@ export default function App() {
     setReturningToWorkSelection(false);
     // The existing session and role remain active while adding a profile.
     if (selectedRole === 'farmer') setProfileOpen(true);
+    else if (selectedRole === 'sprayer') { setSpraySetupOpen(false); setSprayInitialTab('profile'); }
     else if (profile?.tractorServiceMode) setTractorDriverInitialScreen('profile');
     else setLabourHomeScreen('profile');
   }
@@ -421,6 +433,10 @@ export default function App() {
     setSupportScreen(null);
     setAccountSettingsOpen(false);
     setTractorFlowOpen(false);
+    setSpraySetupOpen(false);
+    setSprayFlowSelection(null);
+    setSprayBookingsOpen(false);
+    setSprayInitialTab('home');
     setTractorFlowSelection(null);
     setLabourRequestsOpen(false);
     setLabourBookingsOpen(false);
@@ -454,6 +470,8 @@ export default function App() {
         setAccountSettingsOpen(false);
         return true;
       }
+      if (sprayBookingsOpen) { setSprayBookingsOpen(false); return true; }
+      if (spraySetupOpen) { setSpraySetupOpen(false); return true; }
       if (tractorFlowOpen) {
         setTractorFlowSelection(null);
         setTractorFlowOpen(false);
@@ -474,7 +492,7 @@ export default function App() {
       return false;
     });
     return () => subscription.remove();
-  }, [accountSettingsOpen, networkTab, profileOpen, ratingTarget, returningToWorkSelection, supportScreen, tractorFlowOpen]);
+  }, [accountSettingsOpen, networkTab, profileOpen, ratingTarget, returningToWorkSelection, supportScreen, tractorFlowOpen, sprayBookingsOpen, spraySetupOpen]);
 
   function openPushDestination(data: Record<string, unknown>, role: ActiveRole) {
     setPushNavigationVersion((version) => version + 1);
@@ -484,6 +502,14 @@ export default function App() {
     setSupportScreen(null);
     setAccountSettingsOpen(false);
     setRatingTarget(null);
+    if (type === 'spray_booking') {
+      setProfileOpen(false);
+      setSprayFlowSelection(null);
+      setSpraySetupOpen(false);
+      if (role === 'farmer') { resetNetworkTab('bookings'); setSprayBookingSelection({ bucket: 'upcoming' }); setSprayBookingsOpen(true); }
+      else if (role === 'sprayer') setSprayInitialTab('requests');
+      return;
+    }
     if (role === 'labour') {
       setLabourGroupOpen(false);
       setLabourReviewsOpen(false);
@@ -531,6 +557,7 @@ export default function App() {
     }
     const type = typeof data.type === 'string' ? data.type : '';
     const target: ActiveRole | null = data.recipientRole === 'farmer' ? 'farmer'
+      : data.recipientRole === 'sprayer' ? 'sprayer'
       : data.recipientRole === 'worker' ? 'labour'
       : type === 'request_created' ? 'labour'
       : ['request_accepted', 'request_declined', 'booking_progress', 'review', 'availability'].includes(type) ? 'farmer'
@@ -873,6 +900,19 @@ export default function App() {
   }
 
   async function signOut(options: { skipRemote?: boolean; message?: string } = {}) {
+    if (!options.skipRemote && profile?.roles.includes('sprayer')) {
+      try {
+        const sprayer = await fetchSprayOperatorProfile();
+        if (sprayer?.available) {
+          await saveSprayOperatorProfile({
+            serviceRadiusKm: sprayer.serviceRadiusKm,
+            ratePerAcre: sprayer.ratePerAcre, equipment: sprayer.equipment, available: false,
+          }, createIdempotencyKey('spray.logout'));
+        }
+      } catch (error: unknown) {
+        if (__DEV__) console.warn('[Farmhands] Could not mark spray operator offline during sign out.', error);
+      }
+    }
     // Do not leave a tractor advertised as online after an explicit logout.
     // The location freshness window is only a crash/network safety net.
     if (!options.skipRemote && profile?.tractorOnline) {
@@ -906,6 +946,10 @@ export default function App() {
     setProfileError('');
     setAuthError(options.message ?? '');
     setProfileOpen(false);
+    setSpraySetupOpen(false);
+    setSprayFlowSelection(null);
+    setSprayBookingsOpen(false);
+    setSprayInitialTab('home');
     resetNetworkTab('find');
     setInitialWorkerDates(null);
     setInitialWorkerToRequest(null);
@@ -993,10 +1037,21 @@ export default function App() {
         statusLabel="Farmhands is getting things ready"
         slowTitle="Waking up the server, one moment…"
         slowSubtitle="The first connection can take up to a minute."
-      /> : profileError ? <View style={authStyles.restoringSession}><Text style={styles.authError}>{profileError}</Text><Pressable style={authStyles.publishButton} onPress={() => setProfileLoadAttempt((attempt) => attempt + 1)} accessibilityRole="button"><Text style={authStyles.publishText}>Retry</Text></Pressable><Pressable style={authStyles.publishButton} onPress={() => { void signOut(); }} accessibilityRole="button"><Text style={authStyles.publishText}>Sign in again</Text></Pressable></View> : profile && (returningToWorkSelection || (!profileOpen && (profile.roles.length === 0 || (profile.roles.includes('farmer') && !profile.onboardingComplete)))) && userId ? <OnboardingScreen
+      /> : profileError ? <View style={authStyles.restoringSession}><Text style={styles.authError}>{profileError}</Text><Pressable style={authStyles.publishButton} onPress={() => setProfileLoadAttempt((attempt) => attempt + 1)} accessibilityRole="button"><Text style={authStyles.publishText}>Retry</Text></Pressable><Pressable style={authStyles.publishButton} onPress={() => { void signOut(); }} accessibilityRole="button"><Text style={authStyles.publishText}>Sign in again</Text></Pressable></View> : spraySetupOpen && profile && userId ? <SprayOperatorSetup
+        accountLocation={profile.homeAddress}
+        onBack={() => setSpraySetupOpen(false)}
+        onComplete={() => { setSpraySetupOpen(false); setActiveRole('sprayer'); }}
+      /> : profile && (returningToWorkSelection || (!profileOpen && (profile.roles.length === 0 || (profile.roles.includes('farmer') && !profile.onboardingComplete)))) && userId ? <OnboardingScreen
         key={`onboarding-${userId}`}
         userId={userId}
         profile={profile}
+        onStartSprayer={(nextProfile) => {
+          setProfile(nextProfile);
+          setActiveRole('sprayer');
+          setReturningToWorkSelection(false);
+          setProfileOpen(false);
+          setSpraySetupOpen(true);
+        }}
         onProfileChange={(nextProfile) => {
           setProfile(nextProfile);
           setReturningToWorkSelection(false);
@@ -1025,10 +1080,17 @@ export default function App() {
         backLabel={returningToWorkSelection ? 'Back to profile' : 'Back to sign in'}
       /> : profile && profile.onboardingComplete && hasMultipleRoles && !activeRole && userId ? <RoleChooserScreen
         key={`role-chooser-${userId}`}
-        roles={profile.roles.filter((role): role is ActiveRole => role === 'farmer' || role === 'labour')}
+        roles={profile.roles}
         onChoose={chooseActiveRole}
+        onAdd={profile.roles.length < 3 ? () => { setActiveRole(profile.roles[0]); setReturningToWorkSelection(true); } : undefined}
         onSignOut={() => { void signOut(); }}
-      /> : accountSettingsOpen && userId ? <AccountSettingsScreen userId={userId} onBack={() => setAccountSettingsOpen(false)} onDeleted={signOut}             /> : selectedRole === 'labour' && profile?.tractorServiceMode ? supportScreen === 'help' && userId ? <HelpSupportScreen userId={userId} onBack={closeSupport} /> : supportScreen === 'report' && userId ? <ReportBlockScreen reporterId={userId} target={reportTarget} onBack={closeSupport} /> : tractorBookingsOpen && userId ? <LabourRequestsScreen
+      /> : accountSettingsOpen && userId ? <AccountSettingsScreen userId={userId} onBack={() => setAccountSettingsOpen(false)} onDeleted={signOut}             /> : selectedRole === 'sprayer' && userId ? <SprayOperatorHome
+        key={`spray-home-${userId}-${pushNavigationVersion}`}
+        initialTab={sprayInitialTab}
+        onSwitchRole={hasMultipleRoles ? openRoleChooser : undefined}
+        onAddProfile={(profile?.roles.length ?? 0) < 3 ? () => { setSprayInitialTab('profile'); setReturningToWorkSelection(true); } : undefined}
+        onSignOut={() => { void signOut(); }}
+      /> : selectedRole === 'labour' && profile?.tractorServiceMode ? supportScreen === 'help' && userId ? <HelpSupportScreen userId={userId} onBack={closeSupport} /> : supportScreen === 'report' && userId ? <ReportBlockScreen reporterId={userId} target={reportTarget} onBack={closeSupport} /> : tractorBookingsOpen && userId ? <LabourRequestsScreen
         key={`tractor-bookings-${userId}-${dataRefreshNonce}-${pushNavigationVersion}`}
         workerId={userId}
         initialRequestId={tractorBookingFocusId ?? workerPushFocus}
@@ -1135,7 +1197,16 @@ export default function App() {
         {supportScreen === 'help' && userId && <HelpSupportScreen userId={userId} onBack={closeSupport} />}
         {supportScreen === 'report' && userId && <ReportBlockScreen reporterId={userId} target={reportTarget} onBack={closeSupport} />}
         {supportScreen === null && accountSettingsOpen && userId && <AccountSettingsScreen userId={userId} onBack={() => setAccountSettingsOpen(false)} onDeleted={signOut} />}
-        {supportScreen === null && tractorFlowOpen && userId ? <TractorJobFlowScreen
+        {supportScreen === null && sprayBookingsOpen && userId ? <SprayBookings
+          initialBucket={sprayBookingSelection.bucket}
+          initialBookingId={sprayBookingSelection.id}
+          onBack={() => setSprayBookingsOpen(false)}
+          onOpenFind={() => { setSprayBookingsOpen(false); setSprayFlowSelection({}); }}
+        /> : supportScreen === null && sprayFlowSelection && userId ? <SprayFarmerFlow
+          initialSelection={sprayFlowSelection}
+          onExit={() => setSprayFlowSelection(null)}
+          onBooked={() => setDataRefreshNonce((nonce) => nonce + 1)}
+        /> : supportScreen === null && tractorFlowOpen && userId ? <TractorJobFlowScreen
           farmerId={userId}
           farms={profile?.farms ?? []}
           onFarmsChange={(farms) => setProfile((current) => current ? { ...current, farms } : current)}
@@ -1199,6 +1270,7 @@ export default function App() {
               navigateNetworkTab('bookings');
             }}
             onOpenAlerts={() => navigateNetworkTab('alerts')}
+            onOpenSprayFlow={setSprayFlowSelection}
             onOpenTractorFlow={(selection) => {
               setTractorFlowSelection(selection);
               setTractorFlowOpen(true);
@@ -1220,6 +1292,7 @@ export default function App() {
             onOpenAlerts={() => navigateNetworkTab('alerts')}
             onOpenProfile={openFarmerProfile}
             onReportUser={(target) => openReport(target)}
+            onOpenSprayBookings={(bucket = 'upcoming', id) => { setSprayBookingSelection({ bucket, id }); setSprayBookingsOpen(true); }}
           />}
           {networkTab === 'alerts' && userId && <AlertsScreen
             key={`farmer-alerts-${userId}-${dataRefreshNonce}`}

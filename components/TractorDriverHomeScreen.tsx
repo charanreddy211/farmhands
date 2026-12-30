@@ -1,8 +1,11 @@
+import { serviceHomeStyles } from './servicePresentation';
+import DetailRow from './ServiceDetailRow';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, BackHandler, Linking, Modal, Platform, Pressable as NativePressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import Text from './AppText';
+import TabButton, { roleNavigationStyles } from './RoleTabButton';
 import AppTextInput from './AppTextInput';
 import PlaceAutocompleteField from './PlaceAutocompleteField';
 import { updateProfile, updateTractorLocation, type UpdateProfileInput, type UserProfile } from '../api/profile';
@@ -419,7 +422,7 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
         </View>
       </View>
     </Modal>
-    <View style={styles.tabBar} accessibilityRole="tablist">
+    <View style={roleNavigationStyles.tabBar} accessibilityRole="tablist">
       <TabButton label="Home" icon="home-outline" selected={screen === 'home'} onPress={() => requestNavigation(() => setScreen('home'))} />
       <TabButton label="Requests" icon="notifications-outline" selected={false} badgeCount={newRequestCount} onPress={() => requestNavigation(onOpenRequests)} />
       <TabButton label="Bookings" icon="reader-outline" selected={false} onPress={() => requestNavigation(() => onOpenBookings())} />
@@ -985,27 +988,10 @@ function ServiceModeOption({ selected, onPress, title, description, icon }: { se
   </Pressable>;
 }
 
-function DetailRow({ icon, label, value }: { icon: keyof typeof MaterialCommunityIcons.glyphMap; label: string; value: string }) { return <View style={styles.detailRow}><MaterialCommunityIcons name={icon} size={20} color={colors.primary} /><Text style={styles.cardText}>{label}</Text><Text style={styles.detailValue}>{value}</Text></View>; }
-function TabButton({ label, icon, selected, onPress, badgeCount = 0 }: { label: string; icon: keyof typeof Ionicons.glyphMap; selected: boolean; onPress: () => void; badgeCount?: number }) { return <Pressable style={styles.tabButton} onPress={onPress} accessibilityRole="tab" accessibilityState={{ selected }}><View style={styles.tabIconWrap}><Ionicons name={icon} size={22} color={selected ? colors.primary : colors.muted} />{badgeCount > 0 && <View style={styles.tabBadge}><Text style={styles.tabBadgeText}>{badgeCount > 9 ? '9+' : badgeCount}</Text></View>}</View><Text style={[styles.tabLabel, selected && styles.tabLabelSelected]}>{label}</Text></Pressable>; }
 
 const styles = StyleSheet.create({
-  centeredContent: { width: '100%', maxWidth: 480, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 8, paddingBottom: 28 },
-  page: { flex: 1, backgroundColor: 'transparent' },
+  ...serviceHomeStyles,
   earningsPage: { backgroundColor: '#F5F8FE' },
-  content: { padding: spacing.xl, paddingBottom: 28 },
-  header: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: 20 },
-  headerBack: { ...appHeaderButton },
-  profileEditButton: { ...appHeaderButton, minWidth: 84, height: 42, flexDirection: 'row', gap: 6, paddingHorizontal: 12, backgroundColor: colors.primarySoft },
-  profileEditText: { color: colors.primary, fontSize: 13, fontWeight: '800' },
-  pressed: { transform: [{ scale: 0.98 }] },
-  headerCopy: { flex: 1 },
-  title: { color: colors.text, fontSize: 32, lineHeight: 39, fontWeight: '800', letterSpacing: -0.8 },
-  profileHeaderCopy: { alignItems: 'center' },
-  profileTitle: { fontSize: 30, lineHeight: 37, textAlign: 'center' },
-  titleAccent: { color: colors.primary },
-  subtitle: { color: colors.muted, fontSize: 15, lineHeight: 22, marginTop: 4 },
-  newRequestCard: { gap: 5, padding: 14, marginBottom: 14, borderRadius: radii.xl, borderWidth: 1, borderColor: '#BFD5FF', backgroundColor: colors.primarySoft, ...shadows.card },
-  newRequestHeading: { flexDirection: 'row', alignItems: 'center', gap: 11 },
   requestDetail: { color: colors.text, fontSize: 14, fontWeight: '600', marginTop: 3 },
   requestPay: { color: colors.primaryDark, fontSize: 16, fontWeight: '800' },
   homeSectionTitle: { color: colors.text, fontSize: 20, fontWeight: '800' },
@@ -1016,44 +1002,13 @@ const styles = StyleSheet.create({
   quickSheet: { backgroundColor: colors.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 22, paddingBottom: 28, gap: 10 },
   quickReason: { minHeight: 48, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderWidth: 1, borderColor: colors.border, borderRadius: 14 },
   quickCancel: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  newRequestIcon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 15, backgroundColor: colors.surface },
-  newRequestCopy: { flex: 1, minWidth: 0 },
-  newRequestTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  newRequestTitle: { flex: 1, color: colors.text, fontSize: 15, fontWeight: '800' },
   serviceCopy: { flex: 1, minWidth: 0 },
   cardTitle: { color: colors.text, fontSize: 17, fontWeight: '800' },
-  cardText: { color: colors.muted, fontSize: 13, lineHeight: 19, marginTop: 3 },
-  availabilityCard: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: 17, marginBottom: 14, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
-  onlineToggleCard: { minHeight: 64, paddingVertical: 10, paddingHorizontal: 14, marginBottom: 10 },
   phoneBookingShortcut: { minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1, borderColor: colors.primary, borderRadius: 23, backgroundColor: colors.surface, marginBottom: 14 },
-  nextJobCard: { padding: 16, gap: 9, marginBottom: 12, borderRadius: radii.xl, borderWidth: 1, borderColor: '#C6D8FF', backgroundColor: colors.primarySoft, ...shadows.card },
-  nextJobEmpty: { gap: 4 },
-  heroEmptyTitle: { fontSize: 19, lineHeight: 25 },
-  heroHeading: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  heroIcon: { width: 40, height: 40, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface },
-  heroEyebrow: { color: colors.primaryDark, fontSize: 11, fontWeight: '800', letterSpacing: 1 },
-  heroTitle: { color: colors.text, fontSize: 24, lineHeight: 30, fontWeight: '800', marginTop: 2 },
-  heroDetails: { gap: 4 },
-  heroDetail: { color: colors.text, fontSize: 14, lineHeight: 20, fontWeight: '600' },
-  heroPay: { color: colors.text, fontSize: 17, fontWeight: '800' },
-  heroAction: { minHeight: 50, borderRadius: radii.pill, backgroundColor: colors.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-  heroSecondary: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6 },
   schedulePill: { minHeight: 44, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: radii.pill, backgroundColor: colors.primarySoft },
   onlineCard: { borderColor: colors.success, backgroundColor: colors.successSoft },
   repairAvailabilityCard: { borderColor: colors.warning, backgroundColor: colors.warningSoft },
-  switch: { width: 46, height: 26, flexShrink: 0, justifyContent: 'center', padding: 3, borderRadius: 14, backgroundColor: colors.border },
-  switchOn: { backgroundColor: colors.primary },
   switchDisabled: { backgroundColor: colors.warning },
-  switchThumb: { width: 20, height: 20, borderRadius: 10, backgroundColor: colors.surface },
-  switchThumbOn: { alignSelf: 'flex-end' },
-  statsCard: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', padding: 14, marginBottom: 14, borderRadius: 20, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  statItem: { flex: 1, minWidth: 82, alignItems: 'center', paddingVertical: 5 },
-  statValue: { color: colors.text, fontSize: 16, fontWeight: '800' },
-  statLabel: { color: colors.muted, fontSize: 10, marginTop: 3 },
-  scheduleShortcut: { width: '100%', minHeight: 36, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, marginTop: 8, borderTopWidth: 1, borderTopColor: colors.border },
-  sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 8, marginBottom: 10 },
-  sectionTitle: { color: colors.text, fontSize: 17, fontWeight: '800' },
-  sectionMeta: { color: colors.muted, fontSize: 11 },
   scheduleCard: { flexDirection: 'row', alignItems: 'center', gap: 9, padding: 10, marginBottom: 6, borderRadius: 15, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   scheduleIcon: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 11, backgroundColor: colors.primarySoft },
   scheduleCopy: { flex: 1, minWidth: 0 },
@@ -1123,15 +1078,8 @@ const styles = StyleSheet.create({
   primaryButton: { minHeight: 56, alignItems: 'center', justifyContent: 'center', borderRadius: 28, backgroundColor: colors.primary },
   primaryButtonText: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
   disabled: { opacity: 0.6 },
-  profileHero: { alignItems: 'center', padding: 20, marginBottom: 14, borderRadius: radii.xl, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
-  avatar: { width: 72, height: 72, alignItems: 'center', justifyContent: 'center', borderRadius: 36, backgroundColor: colors.primarySoft },
-  avatarText: { color: colors.primary, fontSize: 28, fontWeight: '800' },
-  profileName: { color: colors.text, fontSize: 22, fontWeight: '800', marginTop: 10 },
   verifiedPill: { paddingHorizontal: 10, paddingVertical: 5, marginTop: 7, borderRadius: 12, backgroundColor: colors.successSoft },
   verifiedText: { color: colors.success, fontSize: 10, fontWeight: '800' },
-  detailCard: { paddingHorizontal: 14, marginBottom: 14, borderRadius: 25, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, shadowColor: colors.text, shadowOpacity: 0.035, shadowRadius: 14, shadowOffset: { width: 0, height: 3 }, elevation: 1 },
-  detailRow: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 10, borderBottomWidth: 1, borderBottomColor: colors.border },
-  detailValue: { flex: 1, color: colors.text, fontSize: 13, fontWeight: '800', textAlign: 'right' },
   tabBar: { minHeight: 74, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface },
   tabButton: { alignItems: 'center', gap: 4 },
   tabIconWrap: { position: 'relative' },
@@ -1140,7 +1088,6 @@ const styles = StyleSheet.create({
   tabLabel: { color: colors.muted, fontSize: 12 },
   tabLabelSelected: { color: colors.primary, fontWeight: '800' },
   errorText: { color: colors.danger, fontSize: 13, marginBottom: 12 },
-  logoutButton: { minHeight: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 2, borderRadius: 25, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }, logoutText: { color: colors.primary, fontSize: 15, fontWeight: '700' },
   editCard: { padding: 15, marginBottom: 14, borderRadius: 25, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, shadowColor: colors.text, shadowOpacity: 0.035, shadowRadius: 14, shadowOffset: { width: 0, height: 3 }, elevation: 1 },
   editField: { marginBottom: 14 },
   fieldLabel: { color: colors.muted, fontSize: 12, fontWeight: '700', marginBottom: 7 },

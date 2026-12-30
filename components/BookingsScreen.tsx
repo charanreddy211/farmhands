@@ -1,3 +1,4 @@
+import { serviceBookingStyles } from './servicePresentation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Image, Linking, Modal, ScrollView, StyleSheet, View } from 'react-native';
 import Text from './AppText';
@@ -24,6 +25,9 @@ import type { ReportTarget } from './supportTypes';
 import { MotionPressable, PrimaryButton as SharedPrimaryButton, SecondaryButton as SharedSecondaryButton, StatusBadge, statusToneFor } from './ui';
 import { RequestErrorState, RequestLoadingState } from './RequestState';
 import BookingDetailsDisclosure from './BookingDetailsDisclosure';
+import { useFarmerSprayBookings, type SprayBookingBucket } from './useFarmerSprayBookings';
+import { SprayBookingBadge, sprayMoney, sprayTimeLabel } from './SprayUI';
+import RoleTabButton, { roleNavigationStyles } from './RoleTabButton';
 
 const Pressable = MotionPressable;
 
@@ -38,6 +42,7 @@ type Props = {
   onOpenAlerts: () => void;
   onOpenProfile: () => void;
   onReportUser: (target: ReportTarget) => void;
+  onOpenSprayBookings?: (bucket?: SprayBookingBucket, bookingId?: string) => void;
 };
 
 const buckets: BookingBucket[] = ['upcoming', 'pending', 'past'];
@@ -128,7 +133,9 @@ export default function BookingsScreen({
   onOpenAlerts,
   onOpenProfile,
   onReportUser,
+  onOpenSprayBookings,
 }: Props) {
+  const spray = useFarmerSprayBookings();
   const [bucket, setBucket] = useState<BookingBucket>(initialBucket);
   const [items, setItems] = useState<Record<BookingBucket, BookingListItem[]>>({
     upcoming: [],
@@ -382,14 +389,27 @@ export default function BookingsScreen({
             {value === 'upcoming' ? 'Upcoming' : value === 'pending' ? 'Pending' : 'Past'}
           </Text>
           <Text style={[styles.tabCount, activeBucket === value && styles.tabTextSelected]}>
-            {Array.isArray(items[value]) ? items[value].length : 0}
+            {(Array.isArray(items[value]) ? items[value].length : 0) + (onOpenSprayBookings ? spray.groups[value].length : 0)}
           </Text>
         </Pressable>)}
       </View>
       <ScrollView contentContainerStyle={styles.listContent} showsVerticalScrollIndicator={false}>
         {!!error && <RequestErrorState message={error} onRetry={() => { void loadBookings(); }} compact />}
-        {loading ? <RequestLoadingState label="Loading bookings…" />
-          : visibleItems.length === 0 ? <View style={styles.emptyState}>
+        {onOpenSprayBookings && !!spray.error && <RequestErrorState message={spray.error} onRetry={spray.refresh} compact />}
+        {onOpenSprayBookings && spray.groups[activeBucket].map((booking) => <View key={`spray-${booking.id}`} style={serviceBookingStyles.bookingCard}>
+          <View style={serviceBookingStyles.cardMain}>
+            <View style={serviceBookingStyles.avatar}><Ionicons name="leaf-outline" size={25} color={colors.primary} /></View>
+            <View style={serviceBookingStyles.cardCopy}>
+              <View style={serviceBookingStyles.nameAndBadge}><Text style={serviceBookingStyles.personName}>Spray service</Text><SprayBookingBadge booking={booking} /></View>
+              <Text style={serviceBookingStyles.cardMeta}>{booking.crop} · {booking.areaAcres} acres</Text>
+              <Text style={serviceBookingStyles.cardMeta}>{new Date(booking.startAt).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' })} · {sprayTimeLabel(booking.startAt)} – {sprayTimeLabel(booking.endAt)}</Text>
+              {booking.ratePerAcre != null && <Text style={serviceBookingStyles.cardMeta}>{sprayMoney(booking.ratePerAcre * booking.areaAcres)} total</Text>}
+            </View>
+          </View>
+          <SharedSecondaryButton label="View details" onPress={() => onOpenSprayBookings(activeBucket, booking.id)} />
+        </View>)}
+        {loading || (onOpenSprayBookings && spray.loading) ? <RequestLoadingState label="Loading bookings…" />
+          : visibleItems.length === 0 && (!onOpenSprayBookings || spray.groups[activeBucket].length === 0) ? <View style={styles.emptyState}>
             <View style={styles.emptyIcon}><Icon name={activeBucket === 'past' ? 'time-outline' : 'reader-outline'} size={38} color={colors.primary} /></View>
             <Text style={styles.emptyTitle}>{activeBucket === 'upcoming' ? 'No bookings yet' : activeBucket === 'pending' ? 'No pending replies' : 'No past bookings'}</Text>
             <Text style={styles.emptyText}>{activeBucket === 'upcoming' ? 'Find workers and send a request.' : activeBucket === 'pending' ? 'Waiting requests appear here.' : 'Past work appears here.'}</Text>
@@ -406,29 +426,11 @@ export default function BookingsScreen({
           />)}
       </ScrollView>
       {!!alertCountError && <Text style={styles.alertCountError} accessibilityRole="alert">{alertCountError}</Text>}
-      <View style={styles.bottomBar} accessibilityRole="tablist">
-        <Pressable style={styles.bottomTab} onPress={onFindWorkers} accessibilityRole="tab" accessibilityState={{ selected: false }}>
-          <Icon name="search-outline" color={colors.muted} /><Text style={styles.bottomTabText}>Find</Text>
-        </Pressable>
-        <View style={styles.bottomTab} accessibilityRole="tab" accessibilityState={{ selected: true }}>
-          <Icon name="reader-outline" color={colors.primary} /><Text style={[styles.bottomTabText, styles.bottomTabSelected]}>Bookings</Text>
-        </View>
-        <Pressable
-          style={styles.bottomTab}
-          onPress={onOpenAlerts}
-          accessibilityRole="tab"
-          accessibilityState={{ selected: false }}
-          accessibilityLabel={alertCount > 0 ? `Updates, ${alertCount} notifications` : 'Updates'}
-        >
-          <View style={styles.bottomTabIcon}>
-            <Icon name="notifications-outline" color={colors.muted} />
-            {alertCount > 0 && <View style={styles.alertBadge}><Text style={styles.alertBadgeText}>{alertCount > 99 ? '99+' : alertCount}</Text></View>}
-          </View>
-          <Text style={styles.bottomTabText}>Updates</Text>
-        </Pressable>
-        <Pressable style={styles.bottomTab} onPress={onOpenProfile} accessibilityRole="tab" accessibilityState={{ selected: false }}>
-          <Icon name="person-outline" color={colors.muted} /><Text style={styles.bottomTabText}>Profile</Text>
-        </Pressable>
+      <View style={roleNavigationStyles.tabBar} accessibilityRole="tablist">
+        <RoleTabButton label="Find" icon="search-outline" selected={false} onPress={onFindWorkers} />
+        <RoleTabButton label="Bookings" icon="reader-outline" selected onPress={() => undefined} />
+        <RoleTabButton label="Updates" icon="notifications-outline" selected={false} badgeCount={alertCount} onPress={onOpenAlerts} />
+        <RoleTabButton label="Profile" icon="person-outline" selected={false} onPress={onOpenProfile} />
       </View>
     </> : <ScrollView contentContainerStyle={styles.detailContent} showsVerticalScrollIndicator={false}>
       {selectedType === 'expired' ? <View style={styles.expiredHero}>
@@ -700,6 +702,7 @@ function SecondaryButton({ label, icon, danger, onPress, disabled = false }: {
 }
 
 const styles = StyleSheet.create({
+  ...serviceBookingStyles,
   page: { flex: 1, backgroundColor: 'transparent' },
   header: { ...appHeader },
   backButton: { ...appHeaderButton },
@@ -707,19 +710,12 @@ const styles = StyleSheet.create({
   heading: { color: colors.text, fontSize: 30, lineHeight: 36, fontWeight: '800', letterSpacing: -0.8 },
   subtitle: { color: colors.muted, fontSize: 14, lineHeight: 20, marginTop: 2 },
   headerEndSpacer: { width: 44, height: 44 },
-  tabs: { flexDirection: 'row', gap: 4, marginHorizontal: 20, marginBottom: 4, padding: 4, borderRadius: 17, backgroundColor: colors.surfaceMuted },
-  tab: { minHeight: 46, flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, borderRadius: 13 },
-  tabSelected: { backgroundColor: colors.surface },
-  tabText: { color: colors.muted, fontSize: 15 },
-  tabTextSelected: { color: colors.text, fontWeight: '700' },
-  tabCount: { color: colors.muted, fontSize: 14 },
   listContent: { width: '100%', maxWidth: 760, alignSelf: 'center', gap: 14, paddingHorizontal: spacing.xl, paddingTop: 6, paddingBottom: 32 },
   loadingState: { minHeight: 200, alignItems: 'center', justifyContent: 'center', gap: 12 },
   emptyState: { flex: 1, minHeight: 430, alignItems: 'center', justifyContent: 'center', gap: 16, paddingHorizontal: 16 },
   emptyIcon: { width: 112, height: 112, alignItems: 'center', justifyContent: 'center', borderRadius: 56, backgroundColor: colors.primarySoft },
   emptyTitle: { color: colors.text, fontSize: 24, fontWeight: '800', textAlign: 'center' },
   emptyText: { color: colors.muted, fontSize: 16, lineHeight: 23, textAlign: 'center' },
-  bookingCard: { gap: 12, padding: 16, borderWidth: 1, borderColor: colors.border, borderRadius: radii.xl, backgroundColor: colors.surface, ...shadows.card },
   progressCard: { padding: 14, gap: 10, borderRadius: 16, backgroundColor: colors.primarySoft },
   progressHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   progressTitle: { color: colors.text, fontSize: 16, fontWeight: '700' },
@@ -733,15 +729,8 @@ const styles = StyleSheet.create({
   progressGreen: { color: colors.success },
   progressLabel: { color: colors.muted, fontSize: 12, textAlign: 'center' },
   progressHint: { color: colors.muted, fontSize: 13, lineHeight: 19 },
-  cardMain: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  avatar: { width: 56, height: 56, alignItems: 'center', justifyContent: 'center', borderRadius: 28, backgroundColor: colors.surfaceMuted },
   avatarImage: { width: 56, height: 56, borderRadius: 28, backgroundColor: colors.surfaceMuted },
-  avatarText: { color: colors.text, fontSize: 23, fontWeight: '700' },
-  cardCopy: { flex: 1, gap: 3 },
-  nameAndBadge: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
-  personName: { color: colors.text, fontSize: 19, lineHeight: 25, fontWeight: '700' },
   personMeta: { color: colors.muted, fontSize: 15 },
-  cardMeta: { color: colors.muted, fontSize: 14, lineHeight: 19 },
   statusBadge: { paddingHorizontal: 9, paddingVertical: 5, borderRadius: 10, backgroundColor: colors.successSoft },
   statusText: { color: colors.success, fontSize: 11, fontWeight: '800' },
   pendingBadge: { backgroundColor: colors.warningSoft },
@@ -766,11 +755,6 @@ const styles = StyleSheet.create({
   overviewTitle: { color: colors.text, fontSize: 20, fontWeight: '800' },
   overviewLine: { flexDirection: 'row', alignItems: 'center', gap: 9 },
   overviewMeta: { flex: 1, color: colors.text, fontSize: 14, lineHeight: 20, fontWeight: '600' },
-  detailsCard: { paddingHorizontal: 16, borderWidth: 1, borderColor: colors.border, borderRadius: radii.xl, backgroundColor: colors.surface, ...shadows.card },
-  detailRow: { minHeight: 62, flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomWidth: 1, borderBottomColor: colors.border },
-  detailRowLast: { borderBottomWidth: 0 },
-  detailLabel: { flex: 1, color: colors.muted, fontSize: 16 },
-  detailValue: { maxWidth: '60%', color: colors.text, fontSize: 16, fontWeight: '700', textAlign: 'right' },
   costCard: { padding: 18, borderRadius: 22, backgroundColor: colors.primarySoft },
   costFormula: { color: colors.muted, fontSize: 16 },
   costTotal: { color: colors.text, fontSize: 29, fontWeight: '800', marginTop: 4 },

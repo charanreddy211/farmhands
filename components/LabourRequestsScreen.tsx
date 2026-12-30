@@ -3,6 +3,7 @@ import { tractorReplyDeadline } from '../api/offer-time';
 import { ActivityIndicator, AppState, Image, Linking, Modal, ScrollView, StyleSheet, View } from 'react-native';
 import * as Location from 'expo-location';
 import Text from './AppText';
+import RoleTabButton, { roleNavigationStyles } from './RoleTabButton';
 import { Ionicons } from '@expo/vector-icons';
 import {
   BookingCancellationReason,
@@ -737,38 +738,11 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
     </>}
 
 
-    {!detail && <View style={styles.bottomBar}>
-      {showBookingTabs ? <>
-        <Pressable style={styles.bottomTab} onPress={onBackToHome} accessibilityRole="tab" accessibilityState={{ selected: false }}>
-          <Icon name="home-outline" color={colors.muted} />
-          <Text style={styles.bottomTabText}>Home</Text>
-        </Pressable>
-        <Pressable style={styles.bottomTab} onPress={onOpenRequests} accessibilityRole="tab" accessibilityState={{ selected: !bookingsMode }}>
-          <Icon name="notifications-outline" color={!bookingsMode ? colors.primary : colors.muted} />
-          <Text style={[styles.bottomTabText, !bookingsMode && styles.bottomTabSelected]}>Requests</Text>
-        </Pressable>
-        <Pressable style={styles.bottomTab} onPress={onOpenBookings} accessibilityRole="tab" accessibilityState={{ selected: bookingsMode }}>
-          <Icon name="reader-outline" color={bookingsMode ? colors.primary : colors.muted} />
-          <Text style={[styles.bottomTabText, bookingsMode && styles.bottomTabSelected]}>Bookings</Text>
-        </Pressable>
-        <Pressable style={styles.bottomTab} onPress={onOpenProfile} accessibilityRole="tab" accessibilityState={{ selected: false }}>
-          <Icon name="person-outline" color={colors.muted} />
-          <Text style={styles.bottomTabText}>Profile</Text>
-        </Pressable>
-      </> : <>
-      <Pressable style={styles.bottomTab} onPress={onBackToHome} accessibilityRole="tab" accessibilityState={{ selected: false }}>
-        <Icon name="home-outline" color={colors.muted} />
-        <Text style={styles.bottomTabText}>Home</Text>
-      </Pressable>
-      <View style={styles.bottomTab} accessibilityRole="tab" accessibilityState={{ selected: true }}>
-        <Icon name="notifications-outline" color={colors.primary} />
-        <Text style={[styles.bottomTabText, styles.bottomTabSelected]}>Requests</Text>
-      </View>
-      <Pressable style={styles.bottomTab} onPress={onOpenProfile} accessibilityRole="tab" accessibilityState={{ selected: false }}>
-        <Icon name="person-outline" color={colors.muted} />
-        <Text style={styles.bottomTabText}>Profile</Text>
-      </Pressable>
-      </>}
+    {!detail && <View style={roleNavigationStyles.tabBar} accessibilityRole="tablist">
+      <RoleTabButton label="Home" icon="home-outline" selected={false} onPress={onBackToHome} />
+      <RoleTabButton label="Requests" icon="notifications-outline" selected={!bookingsMode} onPress={onOpenRequests ?? (() => undefined)} />
+      {(showBookingTabs || onOpenBookings) && <RoleTabButton label="Bookings" icon="reader-outline" selected={bookingsMode} onPress={onOpenBookings ?? (() => undefined)} />}
+      <RoleTabButton label="Profile" icon="person-outline" selected={false} onPress={onOpenProfile} />
     </View>}
 
     <Modal transparent animationType="slide" visible={completeTractorOpen} onRequestClose={() => setCompleteTractorOpen(false)}>

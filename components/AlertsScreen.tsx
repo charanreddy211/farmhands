@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, ScrollView, StyleSheet, View } from 'react-native';
 import Text from './AppText';
+import RoleTabButton, { roleNavigationStyles } from './RoleTabButton';
 import { Ionicons } from '@expo/vector-icons';
 import { FarmerAlert, fetchFarmerAlerts } from '../api/workers';
 import { BookingBucket } from '../api/requests';
@@ -158,19 +159,11 @@ export default function AlertsScreen({ farmerId, onAlertsViewed, onBack, onFindW
           </View>;
         })}
     </ScrollView>
-    <View style={styles.bottomBar} accessibilityRole="tablist">
-      <Pressable style={styles.bottomTab} onPress={() => onFindWorkers()} accessibilityRole="tab">
-        <Ionicons name="search-outline" size={22} color={colors.muted} /><Text style={styles.tabText}>Find</Text>
-      </Pressable>
-      <Pressable style={styles.bottomTab} onPress={() => onOpenBookings()} accessibilityRole="tab">
-        <Ionicons name="reader-outline" size={22} color={colors.muted} /><Text style={styles.tabText}>Bookings</Text>
-      </Pressable>
-      <View style={styles.bottomTab} accessibilityRole="tab" accessibilityState={{ selected: true }}>
-        <Ionicons name="notifications-outline" size={22} color={colors.primary} /><Text style={[styles.tabText, styles.tabSelected]}>Updates</Text>
-      </View>
-      <Pressable style={styles.bottomTab} onPress={onOpenProfile} accessibilityRole="tab">
-        <Ionicons name="person-outline" size={22} color={colors.muted} /><Text style={styles.tabText}>Profile</Text>
-      </Pressable>
+    <View style={roleNavigationStyles.tabBar} accessibilityRole="tablist">
+      <RoleTabButton label="Find" icon="search-outline" selected={false} onPress={() => onFindWorkers()} />
+      <RoleTabButton label="Bookings" icon="reader-outline" selected={false} onPress={() => onOpenBookings()} />
+      <RoleTabButton label="Updates" icon="notifications-outline" selected onPress={() => undefined} />
+      <RoleTabButton label="Profile" icon="person-outline" selected={false} onPress={onOpenProfile} />
     </View>
   </View>;
 }

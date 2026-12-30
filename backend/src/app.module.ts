@@ -37,6 +37,8 @@ import { AdminModule } from './admin/admin.module';
 import { AdminOperationsModule } from './admin-operations/admin-operations.module';
 import { AdminOperationAudit, AdminReportReview } from './admin-operations/admin-operations.entity';
 import { Staff, StaffSession } from './admin/staff.entity';
+import { SprayModule } from './spray/spray.module';
+import { SprayBooking, SprayOperatorProfile } from './spray/spray.entity';
 
 const isProduction = process.env.NODE_ENV === 'production';
 const databaseUrl = USE_LOCAL_SERVICES ? undefined : process.env.DATABASE_URL;
@@ -62,7 +64,7 @@ if (!USE_LOCAL_SERVICES && !databaseUrl) {
             database: process.env.DB_DATABASE ?? 'farmhands',
           }
         : { url: databaseUrl! }),
-      entities: [User, RequestEntity, RequestRecipient, Booking, BookingMessage, IdempotencyKey, WorkerReview, FarmerReview, WorkerSearchAlert, SavedWorker, LabourGroup, ExpoPushToken, NotificationOutbox, AsyncJob, SupportReport, SupportTicket, Staff, StaffSession, AdminOperationAudit, AdminReportReview],
+      entities: [User, RequestEntity, RequestRecipient, Booking, BookingMessage, IdempotencyKey, WorkerReview, FarmerReview, WorkerSearchAlert, SavedWorker, LabourGroup, ExpoPushToken, NotificationOutbox, AsyncJob, SupportReport, SupportTicket, Staff, StaffSession, AdminOperationAudit, AdminReportReview, SprayBooking, SprayOperatorProfile],
       migrations: [__dirname + '/**/migrations/*{.js,.ts}'],
       // Local development may synchronize the disposable Docker database.
       // Staging and production must use reviewed migrations only.
@@ -82,6 +84,7 @@ if (!USE_LOCAL_SERVICES && !databaseUrl) {
     MediaModule,
     AdminModule,
     AdminOperationsModule,
+    SprayModule,
   ],
   controllers: [HealthController],
   providers: [
