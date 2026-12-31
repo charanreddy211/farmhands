@@ -27,8 +27,8 @@ export class SprayController {
   }
 
   @Get('operators/:id/slots')
-  slots(@Param('id', new ParseUUIDPipe()) id: string, @Query('date') date: string) {
-    return this.spray.getSlots(id, date);
+  slots(@Param('id', new ParseUUIDPipe()) id: string, @Query('date') date: string, @Query('durationMinutes') duration?: string) {
+    return duration === undefined ? this.spray.getSlots(id, date) : this.spray.getSlots(id, date, Number(duration));
   }
 
   @Get('operators/:id')

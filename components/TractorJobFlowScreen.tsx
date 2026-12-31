@@ -486,17 +486,17 @@ export default function TractorJobFlowScreen({
       {workType === 'Other' && <TextInput value={customWork} onChange={(value) => { setCustomWork(value); setFieldErrors((current) => ({ ...current, work: undefined })); }} placeholder="Tell us the tractor work" error={fieldErrors.work} />}
       <Text style={styles.label}>HOW LONG?</Text>
       <DropdownField label="WORK DURATION" value={customDuration ? `Custom · ${formatTractorDuration(durationHours)}` : formatTractorDuration(durationHours)}
-        options={[...tractorBookingConfig.durationHours.map((value) => ({ label: formatTractorDuration(value), value: String(value) })), { label: 'Custom hours and minutes', value: 'custom' }]}
-        onSelect={(value) => { setCustomDuration(value === 'custom'); if (value !== 'custom') setDurationHours(Number(value)); setOpenDropdown(null); }}
+        options={[...[...tractorBookingConfig.durationHours].sort((a, b) => a - b).map((value) => ({ label: formatTractorDuration(value), value: String(value) })), { label: 'Custom hours and minutes', value: 'custom' }]}
+        onSelect={(value) => { setCustomDuration(value === 'custom'); if (value !== 'custom') { setDurationHours(Number(value)); setScheduledTime(''); } setOpenDropdown(null); }}
         open={openDropdown === 'duration'} onToggle={() => setOpenDropdown(openDropdown === 'duration' ? null : 'duration')} />
       {customDuration && <>
         <DropdownField label="HOURS" value={String(Math.floor(Math.round(durationHours * 60) / 60))}
           options={Array.from({ length: 25 }, (_, value) => ({ label: String(value), value: String(value) }))}
-          onSelect={(value) => { const hours = Number(value); const minutes = hours === 24 ? 0 : Math.round(durationHours * 60) % 60; setDurationHours((hours * 60 + minutes) / 60); setOpenDropdown(null); }}
+          onSelect={(value) => { const hours = Number(value); const minutes = hours === 24 ? 0 : Math.round(durationHours * 60) % 60; setDurationHours((hours * 60 + minutes) / 60); setScheduledTime(''); setOpenDropdown(null); }}
           open={openDropdown === 'custom-hours'} onToggle={() => setOpenDropdown(openDropdown === 'custom-hours' ? null : 'custom-hours')} />
         <DropdownField label="MINUTES" value={String(Math.round(durationHours * 60) % 60).padStart(2, '0')}
           options={Array.from({ length: Math.floor(Math.round(durationHours * 60) / 60) === 24 ? 1 : 60 }, (_, value) => ({ label: String(value).padStart(2, '0'), value: String(value) }))}
-          onSelect={(value) => { setDurationHours((Math.floor(Math.round(durationHours * 60) / 60) * 60 + Number(value)) / 60); setOpenDropdown(null); }}
+          onSelect={(value) => { setDurationHours((Math.floor(Math.round(durationHours * 60) / 60) * 60 + Number(value)) / 60); setScheduledTime(''); setOpenDropdown(null); }}
           open={openDropdown === 'custom-minutes'} onToggle={() => setOpenDropdown(openDropdown === 'custom-minutes' ? null : 'custom-minutes')} />
       </>}
       <FieldError>{fieldErrors.duration}</FieldError>

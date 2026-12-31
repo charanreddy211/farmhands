@@ -1204,6 +1204,7 @@ export default function App() {
           onOpenFind={() => { setSprayBookingsOpen(false); setSprayFlowSelection({}); }}
         /> : supportScreen === null && sprayFlowSelection && userId ? <SprayFarmerFlow
           initialSelection={sprayFlowSelection}
+          homeLocation={{ address: profile?.homeAddress ?? '', latitude: profile?.homeLatitude ?? null, longitude: profile?.homeLongitude ?? null }}
           onExit={() => setSprayFlowSelection(null)}
           onBooked={() => setDataRefreshNonce((nonce) => nonce + 1)}
         /> : supportScreen === null && tractorFlowOpen && userId ? <TractorJobFlowScreen

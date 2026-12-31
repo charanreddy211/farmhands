@@ -88,6 +88,22 @@ function fixture() {
 }
 const status = (code) => (error) => error.getStatus() === code;
 
+test('only confirmed participants receive each other’s phone in their own booking lists', async () => {
+  const { service, farmer, operator, input } = fixture();
+  farmer.phone = '9959766060';
+  operator.phone = '9959766061';
+  const booking = await service.book(farmer.id, 'contact-test', input);
+  assert.equal((await service.home(operator.id)).bookings[0].farmerPhone, null);
+  assert.equal((await service.farmerBookings(farmer.id)).bookings[0].operatorPhone, null);
+  await service.respond(booking.id, operator.id, 'accepted');
+  const operatorView = (await service.home(operator.id)).bookings[0];
+  const farmerView = (await service.farmerBookings(farmer.id)).bookings[0];
+  assert.equal(operatorView.farmerPhone, farmer.phone);
+  assert.equal(farmerView.operatorPhone, operator.phone);
+  assert.equal(operatorView.operatorPhone, undefined);
+  assert.equal(farmerView.farmerPhone, undefined);
+});
+
 test('spray location comes from the account, including when an older client sends a different area', async () => {
   const { service, operator } = fixture();
   operator.homeAddress = 'Akloor, Telangana, India';
@@ -133,6 +149,19 @@ test('overlapping requests have one winner; adjacent slots remain available', as
   assert.equal(slots.find((item) => item.id === slot(8)).available, false);
   assert.equal(slots.find((item) => item.id === slot(9)).available, true);
   assert.equal((await service.book(farmer.id, 'adjacent', { ...input, slotId: slot(9) })).status, 'pending');
+});
+
+test('short bookings reserve their actual duration and reject overlapping starts', async () => {
+  const { service, farmer, operator, input, slot, date } = fixture();
+  const start = new Date(slot(8)).getTime();
+  const atMinute = (minute) => new Date(start + minute * 60000).toISOString();
+  const booking = await service.book(farmer.id, 'short', { ...input, durationMinutes: 25 });
+  assert.equal(new Date(booking.endAt).toISOString(), atMinute(25));
+  await assert.rejects(service.book(farmer.id, 'overlap', { ...input, slotId: atMinute(15), durationMinutes: 45 }), status(409));
+  const { slots } = await service.getSlots(operator.id, date, 45);
+  assert.equal(slots.find((item) => item.id === atMinute(15)).available, false);
+  assert.equal(slots.find((item) => item.id === atMinute(30)).available, true);
+  assert.equal((await service.book(farmer.id, 'after', { ...input, slotId: atMinute(30), durationMinutes: 45 })).status, 'pending');
 });
 
 test('other bookings block availability and booking; cancellation is restricted and releases the slot', async () => {

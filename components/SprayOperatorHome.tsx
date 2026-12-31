@@ -14,6 +14,7 @@ import { colors } from '../theme';
 import { serviceHomeStyles as home, serviceBookingStyles as bookingStyles } from './servicePresentation';
 import ServiceDetailRow from './ServiceDetailRow';
 import RoleTabButton, { roleNavigationStyles } from './RoleTabButton';
+import SprayBookingContact from './SprayBookingContact';
 
 export type SprayOperatorHomeProps = {
   profile?: SprayOperator | null;
@@ -156,6 +157,7 @@ export default function SprayOperatorHome({ profile, onProfileChange, onOpenSetu
       <SprayRow label="Crop" value={booking.crop} />
       <SprayRow label="Area" value={`${booking.areaAcres} acres`} />
       {booking.notes ? <SprayRow label="Notes" value={booking.notes} /> : null}
+      <SprayBookingContact booking={booking} viewer="operator" />
       {booking.status === 'pending' && <View style={styles.actions}>
         <PrimaryButton label="Accept request" disabled={Boolean(booking.expiresAt && Date.parse(booking.expiresAt) <= Date.now())}
           onPress={() => { setDecisionError(''); setDecision({ booking, status: 'accepted' }); }} />

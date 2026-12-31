@@ -13,6 +13,18 @@ const base = { date: '2027-01-05', enabled: true, startTime: '06:00', endTime: '
   durationHours: 1, bufferMinutes: 30, bookings: [], now: new Date('2027-01-04T00:00:00Z') };
 const status = (slots, time) => slots.find(slot => slot.time === time)?.status;
 
+test('short jobs use their full duration and expose quarter-hour starts', () => {
+  const bookings = [{ startDate: base.date, endDate: base.date, serviceType: 'tractor',
+    startAt: '2027-01-05T09:00:00+05:30', durationHours: 1 }];
+  const short = tractorDaySlots({ ...base, bufferMinutes: 0, durationHours: 25 / 60, bookings });
+  const longer = tractorDaySlots({ ...base, bufferMinutes: 0, durationHours: 45 / 60, bookings });
+  assert.equal(status(short, '08:30'), 'available');
+  assert.equal(status(short, '08:15'), 'available');
+  assert.equal(status(longer, '08:15'), 'available');
+  assert.equal(status(longer, '08:30'), 'booked');
+  assert.equal(status(short, '10:15'), 'available');
+});
+
 test('bookings and manual blocks protect both travel boundaries', () => {
   const slots = tractorDaySlots({ ...base, bookings: [{ startDate: base.date, endDate: base.date,
     serviceType: 'tractor', startAt: '2027-01-05T08:00:00+05:30', durationHours: 1.25 }],

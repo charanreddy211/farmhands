@@ -104,13 +104,13 @@ export class SprayService implements OnModuleInit {
     return this.operator(profile, profile.user);
   }
 
-  async getSlots(id: string, date: string) {
+  async getSlots(id: string, date: string, durationMinutes?: number) {
     await this.getOperator(id);
-    return { slots: await this.slots(id, date) };
+    return { slots: await this.slots(id, date, durationMinutes) };
   }
 
-  private async slots(id: string, date: string) {
-    const slots = spraySlots(date);
+  private async slots(id: string, date: string, durationMinutes?: number) {
+    const slots = spraySlots(date, new Date(), durationMinutes ?? 60, durationMinutes !== undefined);
     const profile = await this.profiles.findOne({ where: { userId: id }, relations: { user: true } });
     if (!profile?.available || !coordinates(profile.user) || !profile.user.roles.includes('sprayer')) {
       return slots.map((slot) => ({ ...slot, available: false }));
@@ -142,6 +142,7 @@ export class SprayService implements OnModuleInit {
     const hash = createHash('sha256').update(JSON.stringify([
       input.operatorId, input.slotId, input.areaAcres, input.location.address,
       input.location.latitude, input.location.longitude, input.crop, input.notes ?? '',
+      ...(input.durationMinutes === undefined ? [] : [input.durationMinutes]),
     ])).digest('hex');
     return this.db.transaction(async (manager) => {
       await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['spray-key:' + farmerId + ':' + normalizedKey]);
@@ -177,7 +178,7 @@ export class SprayService implements OnModuleInit {
         throw new BadRequestException('The farm is outside the operator service radius.');
       }
       if (!input.location.address.trim() || !input.crop.trim()) throw new BadRequestException('Enter a farm address and crop.');
-      const { start, end } = parseSpraySlot(input.slotId);
+      const { start, end } = parseSpraySlot(input.slotId, new Date(), input.durationMinutes);
       if (await hasSprayConflict(manager, operator.id, start, end)
         || await hasOtherBookingConflict(manager, operator, start, end)) {
         throw new ConflictException('This slot has already been booked. Choose another slot.');
@@ -198,13 +199,27 @@ export class SprayService implements OnModuleInit {
   async home(id: string) {
     const profile = await this.getProfile(id);
     const bookings = await this.currentBookings({ operatorId: id });
-    return { profile, bookings: bookings.map((booking) => this.response(booking)) };
+    return { profile, bookings: await this.bookingListResponses(bookings, 'operator') };
   }
 
   async farmerBookings(id: string) {
     await this.requireRole(id, 'farmer');
     const bookings = await this.currentBookings({ farmerId: id });
-    return { bookings: bookings.map((booking) => this.response(booking)) };
+    return { bookings: await this.bookingListResponses(bookings, 'farmer') };
+  }
+
+  // Only the participants' authenticated booking lists disclose contact details.
+  private async bookingListResponses(bookings: SprayBooking[], viewer: 'operator' | 'farmer') {
+    const counterpartId = (booking: SprayBooking) => viewer === 'operator' ? booking.farmerId : booking.operatorId;
+    const ids = [...new Set(bookings.filter((booking) => booking.status === 'confirmed').map(counterpartId))];
+    const users = new Map(await Promise.all(ids.map(async (id) => [id, await this.users.findOneBy({ id })] as const)));
+    return bookings.map((booking) => {
+      const user = booking.status === 'confirmed' ? users.get(counterpartId(booking)) : null;
+      return { ...this.response(booking),
+        ...(viewer === 'operator' ? { farmerPhone: user?.phone || null }
+          : { operatorPhone: user?.phone || null, operatorName: user ? `${user.firstName} ${user.lastName}`.trim() || 'Spray operator' : null }),
+      };
+    });
   }
 
   private async currentBookings(where: { operatorId?: string; farmerId?: string }) {

@@ -26,6 +26,7 @@ import { MotionPressable, PrimaryButton as SharedPrimaryButton, SecondaryButton 
 import { RequestErrorState, RequestLoadingState } from './RequestState';
 import BookingDetailsDisclosure from './BookingDetailsDisclosure';
 import { useFarmerSprayBookings, type SprayBookingBucket } from './useFarmerSprayBookings';
+import SprayBookingContact from './SprayBookingContact';
 import { SprayBookingBadge, sprayMoney, sprayTimeLabel } from './SprayUI';
 import RoleTabButton, { roleNavigationStyles } from './RoleTabButton';
 
@@ -400,12 +401,13 @@ export default function BookingsScreen({
           <View style={serviceBookingStyles.cardMain}>
             <View style={serviceBookingStyles.avatar}><Ionicons name="leaf-outline" size={25} color={colors.primary} /></View>
             <View style={serviceBookingStyles.cardCopy}>
-              <View style={serviceBookingStyles.nameAndBadge}><Text style={serviceBookingStyles.personName}>Spray service</Text><SprayBookingBadge booking={booking} /></View>
+              <View style={serviceBookingStyles.nameAndBadge}><Text style={serviceBookingStyles.personName}>{booking.operatorName ?? 'Spray service'}</Text><SprayBookingBadge booking={booking} /></View>
               <Text style={serviceBookingStyles.cardMeta}>{booking.crop} · {booking.areaAcres} acres</Text>
               <Text style={serviceBookingStyles.cardMeta}>{new Date(booking.startAt).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' })} · {sprayTimeLabel(booking.startAt)} – {sprayTimeLabel(booking.endAt)}</Text>
               {booking.ratePerAcre != null && <Text style={serviceBookingStyles.cardMeta}>{sprayMoney(booking.ratePerAcre * booking.areaAcres)} total</Text>}
             </View>
           </View>
+          <SprayBookingContact booking={booking} viewer="farmer" />
           <SharedSecondaryButton label="View details" onPress={() => onOpenSprayBookings(activeBucket, booking.id)} />
         </View>)}
         {loading || (onOpenSprayBookings && spray.loading) ? <RequestLoadingState label="Loading bookings…" />

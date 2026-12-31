@@ -17,6 +17,7 @@ export type SpraySlot = { id: string; startAt: string; endAt: string; available:
 export type SprayBookingInput = {
   operatorId: string;
   slotId: string;
+  durationMinutes?: number;
   areaAcres: number;
   location: SprayLocation;
   crop: string;
@@ -28,6 +29,9 @@ export type SprayBooking = {
   operatorId: string;
   farmerId?: string;
   farmerName?: string;
+  farmerPhone?: string | null;
+  operatorPhone?: string | null;
+  operatorName?: string | null;
   startAt: string;
   endAt: string;
   areaAcres: number;
@@ -61,8 +65,10 @@ export async function fetchSprayOperator(id: string, signal?: AbortSignal) {
   return readResponse<SprayOperator>(response, 'Could not load this operator.');
 }
 
-export async function fetchSpraySlots(id: string, date: string, signal?: AbortSignal) {
-  const response = await fetchWithTimeout(`${API_URL}/spray/operators/${encodeURIComponent(id)}/slots?date=${encodeURIComponent(date)}`, { signal });
+export async function fetchSpraySlots(id: string, date: string, signal?: AbortSignal, durationMinutes?: number) {
+  const query = new URLSearchParams({ date });
+  if (durationMinutes !== undefined) query.set('durationMinutes', String(durationMinutes));
+  const response = await fetchWithTimeout(`${API_URL}/spray/operators/${encodeURIComponent(id)}/slots?${query}`, { signal });
   return readResponse<{ slots: SpraySlot[] }>(response, 'Could not load available times.');
 }
 

@@ -22,7 +22,7 @@ export default function TractorAvailabilityPicker({ worker, date, initialDuratio
   const day = new Date(date + 'T00:00:00Z').toLocaleDateString('en-IN', {
     timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short',
   });
-  const durations = tractorBookingConfig.durationHours;
+  const durations = [...tractorBookingConfig.durationHours].sort((a, b) => a - b);
   return <Modal visible transparent animationType="slide" onRequestClose={onClose}>
     <View style={styles.backdrop}>
       <MotionPressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close free times" />

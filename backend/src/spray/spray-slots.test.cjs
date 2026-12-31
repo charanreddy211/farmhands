@@ -41,3 +41,16 @@ test('rejects malformed and nonexistent calendar dates', () => {
     assert.throws(() => spraySlots(invalid, before), (error) => error.getStatus() === 400);
   }
 });
+
+test('flexible slots use the requested duration and stay within service hours', () => {
+  const slots = spraySlots(date, before, 25, true);
+  assert.equal(slots[0].endAt, new Date(at('06:00').getTime() + 25 * 60000).toISOString());
+  assert.equal(slots[1].startAt, at('06:15').toISOString());
+  assert.ok(new Date(slots.at(-1).endAt) <= at('18:00'));
+  assert.deepEqual(parseSpraySlot(slots[1].id, before, 25), {
+    start: at('06:15'), end: new Date(at('06:15').getTime() + 25 * 60000),
+  });
+  for (const duration of [0, 7, 721, NaN]) {
+    assert.throws(() => spraySlots(date, before, duration, true), (error) => error.getStatus() === 400);
+  }
+});
