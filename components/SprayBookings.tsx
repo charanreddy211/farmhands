@@ -9,6 +9,7 @@ import { cancelSprayBooking, fetchFarmerSprayBookings, fetchSprayOperator, type 
 import { userFacingError } from '../api/http';
 import { createIdempotencyKey } from '../api/requests';
 import { groupSprayBookings, type SprayBookingBucket } from './useFarmerSprayBookings';
+import SprayBookingContact from './SprayBookingContact';
 
 export type SprayBookingsProps = {
   onBack: () => void;
@@ -89,13 +90,14 @@ export default function SprayBookings({ onBack, onOpenFind, initialBucket = 'upc
       <View style={bookingStyles.cardMain}>
         <View style={bookingStyles.avatar}><Text style={bookingStyles.avatarText}>{(names[booking.operatorId] ?? 'S').charAt(0).toUpperCase()}</Text></View>
         <View style={bookingStyles.cardCopy}>
-          <View style={bookingStyles.nameAndBadge}><Text style={bookingStyles.personName}>{names[booking.operatorId] ?? 'Spray operator'}</Text>
+          <View style={bookingStyles.nameAndBadge}><Text style={bookingStyles.personName}>{booking.operatorName ?? names[booking.operatorId] ?? 'Spray operator'}</Text>
             <SprayBookingBadge booking={booking} /></View>
           <Text style={bookingStyles.cardMeta}>{booking.crop} · {booking.areaAcres} acres</Text>
           <Text style={bookingStyles.cardMeta}>{new Date(booking.startAt).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' })} · {sprayTimeLabel(booking.startAt)}</Text>
         </View>
       </View>
       <SprayRequestExpiry booking={booking} />
+      <SprayBookingContact booking={booking} viewer="farmer" />
       {booking.ratePerAcre != null && <Text style={bookingStyles.personName}>{sprayMoney(booking.ratePerAcre * booking.areaAcres)} total</Text>}
       <MotionPressable accessibilityRole="button" accessibilityState={{ expanded: expandedId === booking.id }}
         onPress={() => setExpandedId(expandedId === booking.id ? null : booking.id)}>

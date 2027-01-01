@@ -38,7 +38,7 @@ export function tractorDaySlots(input: {
   for (const block of input.manualBlocks ?? []) intervals.push({ start: new Date(block.startAt), hours: block.durationHours });
   const slots: TractorSlot[] = [];
   const minutes = new Set<number>();
-  for (let minute = first; minute < last; minute += 30) minutes.add(minute);
+  for (let minute = first; minute < last; minute += 15) minutes.add(minute);
   // Include the first usable minute after each reservation or the lead time.
   // This also exposes slots between the calendar's half-hour marks.
   const addMinute = (timestamp: number) => {
@@ -51,7 +51,7 @@ export function tractorDaySlots(input: {
   }
   for (const minute of [...minutes].sort((a, b) => a - b)) {
     const start = new Date(midnight + minute * 60000);
-    let status: TractorSlot['status'] = !enabled || (!fullDay && minute + durationHours * 60 > last)
+    let status: TractorSlot['status'] = !enabled || (!fullDay && minute + Math.round(durationHours * 60) > last)
       || start.getTime() < now.getTime() + 10 * 60000 ? 'unavailable' : 'available';
     if (blockedDay || intervals.some((interval) => tractorIntervalsConflict(interval.start, interval.hours, start, durationHours, 0))) {
       status = 'booked';

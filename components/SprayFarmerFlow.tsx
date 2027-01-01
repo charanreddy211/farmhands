@@ -3,7 +3,6 @@ import { BackHandler, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Text from './AppText';
 import AppTextInput from './AppTextInput';
-import PlaceAutocompleteField from './PlaceAutocompleteField';
 import SprayOperatorList from './SprayOperatorList';
 import { EmptyState, FormField, InlineNotice, MotionPressable, PrimaryButton, ScreenContainer, ScreenHeader, SecondaryButton, StatusBadge } from './ui';
 import { addSprayDays, SprayBookingBadge, SprayCard, SprayHeading, SprayIcon, SprayMuted, SprayRequestExpiry, SprayRow, sprayDateLabel, sprayMoney, sprayTimeLabel, sprayToday, useSprayForeground } from './SprayUI';
@@ -11,7 +10,8 @@ import { createSprayBooking, fetchSprayOperator, fetchSpraySlots, type SprayBook
 import { ApiError, userFacingError } from '../api/http';
 import { createIdempotencyKey } from '../api/requests';
 import { colors, radii, controls } from '../theme';
-import { serviceResultStyles as profileStyles, serviceAvailabilityStyles as availabilityStyles } from './servicePresentation';
+import { serviceResultStyles as profileStyles } from './servicePresentation';
+import SpraySchedulePicker from './SpraySchedulePicker';
 
 export type SprayFlowSelection = {
   scheduledDate?: string;
@@ -27,6 +27,7 @@ type Props = {
   onExit: () => void;
   onBooked?: (booking: SprayBooking) => void;
   initialSelection?: SprayFlowSelection;
+  homeLocation: { address: string; latitude: number | null; longitude: number | null };
 };
 type Step = 'list' | 'profile' | 'time' | 'review' | 'confirmed';
 
@@ -36,25 +37,35 @@ function validDate(value?: string): value is string {
     && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value);
 }
 
-export default function SprayFarmerFlow({ onExit, onBooked, initialSelection }: Props) {
+function matchesDuration(slot: SpraySlot, minutes: number) {
+  return Date.parse(slot.endAt) - Date.parse(slot.startAt) === minutes * 60000;
+}
+
+export default function SprayFarmerFlow({ onExit, onBooked, initialSelection, homeLocation }: Props) {
   const [step, setStep] = useState<Step>(initialSelection?.initialWorkerId ? initialSelection.initialStep ?? 'profile' : 'list');
   const [operatorId, setOperatorId] = useState(initialSelection?.initialWorkerId ?? '');
   const [operator, setOperator] = useState<SprayOperator | null>(null);
   const [profileError, setProfileError] = useState('');
   const [profileRetry, setProfileRetry] = useState(0);
   const [date, setDate] = useState(validDate(initialSelection?.scheduledDate) && initialSelection.scheduledDate >= sprayToday() ? initialSelection.scheduledDate : sprayToday());
-  const [showAllDates, setShowAllDates] = useState(date > addSprayDays(sprayToday(), 6));
-  const [location, setLocation] = useState<SprayLocation | null>(initialSelection?.location ?? null);
-  const [address, setAddress] = useState(initialSelection?.location?.address ?? '');
+  const location: SprayLocation | null = initialSelection?.location ?? (
+    homeLocation.address && homeLocation.latitude != null && homeLocation.longitude != null
+      ? { address: homeLocation.address, latitude: homeLocation.latitude, longitude: homeLocation.longitude } : null);
   const [radius, setRadius] = useState(initialSelection?.radiusKm ?? 10);
   const [slots, setSlots] = useState<SpraySlot[]>([]);
   const [slotsLoading, setSlotsLoading] = useState(false);
   const [slotsError, setSlotsError] = useState('');
   const [slotRetry, setSlotRetry] = useState(0);
-  const [slot, setSlot] = useState<SpraySlot | null>(null);
+  const [selectedSlot, setSlot] = useState<SpraySlot | null>(null);
+  const [durationChoice, setDurationChoice] = useState<number | 'custom'>(60);
+  const [customMinutes, setCustomMinutes] = useState('');
+  const durationMinutes = durationChoice === 'custom' ? Number(customMinutes) : durationChoice;
+  const validDuration = Number.isInteger(durationMinutes) && durationMinutes >= 5 && durationMinutes <= 720 && durationMinutes % 5 === 0;
+  const currentSlots = slots.filter((item) => Number.isFinite(Date.parse(item.startAt)) && matchesDuration(item, durationMinutes)
+    && new Date(Date.parse(item.startAt) + 330 * 60000).toISOString().slice(0, 10) === date);
+  const slot = selectedSlot ? currentSlots.find((item) => item.id === selectedSlot.id && item.available) ?? null : null;
   const [area, setArea] = useState('');
   const [crop, setCrop] = useState('');
-  const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [booking, setBooking] = useState<SprayBooking | null>(null);
@@ -74,20 +85,26 @@ export default function SprayFarmerFlow({ onExit, onBooked, initialSelection }: 
 
   useEffect(() => {
     if (step !== 'time' || !operatorId) return;
+    if (!validDuration) { setSlots([]); setSlotsLoading(false); setSlotsError(''); return; }
     const controller = new AbortController();
     setSlotsLoading(true);
     setSlotsError('');
     setSlots([]);
-    fetchSpraySlots(operatorId, date, controller.signal)
+    fetchSpraySlots(operatorId, date, controller.signal, durationMinutes)
       .then((result) => {
         if (controller.signal.aborted) return;
+        if (result.slots.some((item) => Math.round((Date.parse(item.endAt) - Date.parse(item.startAt)) / 60000) !== durationMinutes)) {
+          setSlotsError('The server has not updated its spray duration settings. Please try again after the server is updated.');
+          setSlot(null);
+          return;
+        }
         setSlots(result.slots);
-        setSlot((previous) => previous && result.slots.some((item) => item.id === previous.id && item.available) ? previous : null);
+        setSlot((previous) => previous ? result.slots.find((item) => item.id === previous.id && item.available) ?? null : null);
       })
       .catch((err: unknown) => { if (!controller.signal.aborted) { setSlotsError(userFacingError(err, 'Could not load available times.')); setSlot(null); } })
       .finally(() => { if (!controller.signal.aborted) setSlotsLoading(false); });
     return () => controller.abort();
-  }, [step, operatorId, date, slotRetry, foreground]);
+  }, [step, operatorId, date, slotRetry, foreground, durationChoice, customMinutes, durationMinutes, validDuration]);
 
   function back() {
     if (inFlight.current) return;
@@ -122,9 +139,9 @@ export default function SprayFarmerFlow({ onExit, onBooked, initialSelection }: 
   async function confirm() {
     if (inFlight.current || !slot || !location || !operator) return;
     const input: SprayBookingInput = {
-      operatorId: operator.id, slotId: slot.id, areaAcres: Number(area),
+      operatorId: operator.id, slotId: slot.id, durationMinutes, areaAcres: Number(area),
       location: { address: location.address, latitude: location.latitude, longitude: location.longitude },
-      crop: crop.trim(), ...(notes.trim() ? { notes: notes.trim() } : {}),
+      crop: crop.trim(),
     };
     const fingerprint = JSON.stringify(input);
     if (mutation.current?.fingerprint !== fingerprint) mutation.current = { fingerprint, key: createIdempotencyKey('spray.booking') };
@@ -158,8 +175,8 @@ export default function SprayFarmerFlow({ onExit, onBooked, initialSelection }: 
       onBack={back} />
     {step === 'list' && <>
       <SprayCard>
-        <PlaceAutocompleteField label="Farm location" value={address} onChangeText={(value) => { setAddress(value); setLocation(null); }}
-          onSelect={(place) => { setLocation(place); setAddress(place.address); }} />
+        <SprayHeading>Search location</SprayHeading>
+        <SprayMuted>{location?.address ?? 'Save your location in your profile to find nearby operators.'}</SprayMuted>
         <SprayHeading>Search radius</SprayHeading>
         <View style={styles.wrap}>{[5, 10, 20, 30].map((km) => <MotionPressable key={km} accessibilityRole="radio" accessibilityState={{ selected: radius === km }}
           onPress={() => setRadius(km)} style={[styles.chip, radius === km && styles.selected]}><Text style={styles.chipText}>{km} km</Text></MotionPressable>)}</View>
@@ -167,7 +184,7 @@ export default function SprayFarmerFlow({ onExit, onBooked, initialSelection }: 
         <View style={styles.wrap}>{dates.map((day) => <MotionPressable key={day} accessibilityRole="radio" accessibilityState={{ selected: date === day }}
           onPress={() => setDate(day)} style={[styles.chip, date === day && styles.selected]}><Text style={styles.chipText}>{sprayDateLabel(day)}</Text></MotionPressable>)}</View>
       </SprayCard>
-      <SprayOperatorList location={location} radiusKm={radius} scheduledDate={date} onSelect={selectOperator} />
+      {location && <SprayOperatorList location={location} radiusKm={radius} scheduledDate={date} onSelect={selectOperator} />}
     </>}
     {step === 'profile' && <>
       {!!profileError && <EmptyState title="Unable to load profile" message={profileError} actionLabel="Try again" onAction={() => setProfileRetry((n) => n + 1)} />}
@@ -196,46 +213,23 @@ export default function SprayFarmerFlow({ onExit, onBooked, initialSelection }: 
         <PrimaryButton label="Choose time" disabled={!operator.available} onPress={() => { setStep('time'); setError(''); }} />
       </>}
     </>}
-    {step === 'time' && <SprayCard>
-      <SprayHeading>Choose a date</SprayHeading>
-      <View style={availabilityStyles.weekStrip}>{dates.slice(0, 7).map((day) => {
-        const dayDate = new Date(`${day}T00:00:00Z`);
-        const selected = date === day;
-        return <MotionPressable key={day} accessibilityRole="button" accessibilityState={{ selected }}
-          accessibilityLabel={sprayDateLabel(day)} onPress={() => { setDate(day); setSlot(null); setError(''); }}
-          style={[availabilityStyles.weekDay, selected && availabilityStyles.weekDayAvailable]}>
-          <Text style={[availabilityStyles.weekDayName, selected && availabilityStyles.weekDayTextAvailable]}>{dayDate.toLocaleDateString('en-IN', { weekday: 'short', timeZone: 'UTC' })}</Text>
-          <Text style={[availabilityStyles.weekDayNumber, selected && availabilityStyles.weekDayTextAvailable]}>{dayDate.getUTCDate()}</Text>
-        </MotionPressable>;
-      })}</View>
-      <MotionPressable accessibilityRole="button" accessibilityState={{ expanded: showAllDates }} onPress={() => setShowAllDates(!showAllDates)}>
-        <Text style={profileStyles.workerProfileHint}>{showAllDates ? 'Show less' : 'More dates'}</Text>
-      </MotionPressable>
-      {showAllDates && <View style={styles.wrap}>{dates.slice(7).map((day) => <MotionPressable key={day} accessibilityRole="button"
-        accessibilityState={{ selected: date === day }} onPress={() => { setDate(day); setSlot(null); setError(''); }}
-        style={[styles.chip, date === day && styles.selected]}><Text style={styles.chipText}>{sprayDateLabel(day)}</Text></MotionPressable>)}</View>}
-      <SprayHeading>Available time slots</SprayHeading>
-      <SprayMuted>Each slot lasts 1 hour. Times are shown in IST.</SprayMuted>
-      {slotsLoading && <SprayMuted>Checking availability…</SprayMuted>}
-      {!!slotsError && <><InlineNotice tone="danger"><Text>{slotsError}</Text></InlineNotice><SecondaryButton label="Retry times" onPress={() => setSlotRetry((n) => n + 1)} /></>}
-      {!slotsLoading && !slotsError && !slots.some((item) => item.available) && <SprayMuted>No free times on this date. Choose another date.</SprayMuted>}
-      {!slotsLoading && !slotsError && <View style={styles.wrap}>{slots.map((item) => <MotionPressable key={item.id} accessibilityRole="radio"
-        accessibilityLabel={`${sprayTimeLabel(item.startAt)} to ${sprayTimeLabel(item.endAt)}${!item.available ? ', busy' : ''}`}
-        accessibilityState={{ selected: slot?.id === item.id, disabled: !item.available }} disabled={!item.available}
-        onPress={() => { setSlot(item); setError(''); }} style={[styles.chip, slot?.id === item.id && styles.selected, !item.available && styles.disabled]}>
-        <Text style={styles.chipText}>{sprayTimeLabel(item.startAt)} – {sprayTimeLabel(item.endAt)}{!item.available ? ' · Busy' : ''}</Text></MotionPressable>)}</View>}
-      {slot && !slotsLoading && !slotsError && <View style={styles.selectionSummary} accessibilityLiveRegion="polite">
-        <SprayRow label="Start" value={new Date(slot.startAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })} />
-        <SprayRow label="End" value={new Date(slot.endAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })} />
-      </View>}
-      <PlaceAutocompleteField label="Farm location" value={address} onChangeText={(value) => { setAddress(value); setLocation(null); }}
-        onSelect={(place) => { setLocation(place); setAddress(place.address); }} />
-      <FormField label="Area (acres)"><AppTextInput accessibilityLabel="Area in acres" value={area} onChangeText={setArea} keyboardType="decimal-pad" placeholder="e.g. 5" style={styles.input} /></FormField>
-      <FormField label="Crop"><AppTextInput accessibilityLabel="Crop" maxLength={80} value={crop} onChangeText={setCrop} placeholder="e.g. Rice" style={styles.input} /></FormField>
-      <FormField label="Notes (optional)"><AppTextInput accessibilityLabel="Notes" maxLength={500} value={notes} onChangeText={setNotes} multiline placeholder="Field access or other details" style={styles.input} /></FormField>
+    {step === 'time' && <View style={styles.formStack}>
+      <SpraySchedulePicker dates={dates} date={date} duration={durationChoice} customMinutes={customMinutes}
+        validDuration={validDuration} slots={currentSlots} selected={slot} loading={slotsLoading} error={slotsError}
+        onDate={(day) => { if (day !== date) setSlots([]); setDate(day); setSlot(null); setError(''); }}
+        onDuration={(value) => { if (value !== durationChoice) setSlots([]); setDurationChoice(value); setSlot(null); setError(''); }}
+        onCustomMinutes={(value) => { setSlots([]); setCustomMinutes(value); setSlot(null); }}
+        onSlot={(value) => { setSlot(value); setError(''); }} onRetry={() => setSlotRetry((n) => n + 1)}>
+        <View style={styles.detailsSection}>
+          <Text style={styles.formHeading}>Spray details</Text>
+          <FormField label="Area to spray (acres)"><AppTextInput accessibilityLabel="Area in acres" value={area} onChangeText={setArea} keyboardType="decimal-pad" placeholder="e.g. 5" style={styles.input} /></FormField>
+          <FormField label="Crop"><AppTextInput accessibilityLabel="Crop" maxLength={80} value={crop} onChangeText={setCrop} placeholder="e.g. Rice" style={styles.input} /></FormField>
+        </View>
+      </SpraySchedulePicker>
+      <SprayMuted>Using saved location · {location?.address ?? 'Location unavailable'}</SprayMuted>
       {!!error && <InlineNotice tone="danger"><Text>{error}</Text></InlineNotice>}
-      <PrimaryButton label="Review request" onPress={review} disabled={slotsLoading || Boolean(slotsError)} />
-    </SprayCard>}
+      <PrimaryButton label="Review request" onPress={review} disabled={!slot || slotsLoading || Boolean(slotsError)} />
+    </View>}
     {step === 'review' && operator && slot && location && <SprayCard>
       <SprayHeading>Request details</SprayHeading>
       <SprayRow label="Operator" value={operator.name} />
@@ -244,7 +238,6 @@ export default function SprayFarmerFlow({ onExit, onBooked, initialSelection }: 
       <SprayRow label="Farm" value={location.address} />
       <SprayRow label="Crop" value={crop.trim()} />
       <SprayRow label="Area" value={`${area} acres`} />
-      {notes.trim() ? <SprayRow label="Notes" value={notes.trim()} /> : null}
       <SprayRow label="Estimated total" value={sprayMoney(Number(area) * operator.ratePerAcre)} />
       <SprayMuted>Sending holds this time while the operator decides. The request expires after 15 minutes or at the start time.</SprayMuted>
       {!!error && <InlineNotice tone="danger"><Text>{error}</Text></InlineNotice>}
@@ -262,6 +255,9 @@ export default function SprayFarmerFlow({ onExit, onBooked, initialSelection }: 
 }
 
 const styles = StyleSheet.create({
+  formStack: { gap: 12 },
+  detailsSection: { gap: 10 },
+  formHeading: { color: colors.text, fontSize: 19, fontWeight: '800' },
   selectionSummary: { borderRadius: radii.md, backgroundColor: colors.primarySoft, paddingHorizontal: 12 },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: { minHeight: controls.minTouchTarget, paddingHorizontal: 12, borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, justifyContent: 'center', backgroundColor: colors.surface },

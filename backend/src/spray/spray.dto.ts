@@ -29,6 +29,8 @@ export class CreateSprayBookingDto {
   operatorId!: string;
   @IsString() @IsNotEmpty() @MaxLength(40)
   slotId!: string;
+  @IsOptional() @IsInt() @Min(5) @Max(720)
+  durationMinutes?: number;
   @IsNumber({ maxDecimalPlaces: 2 }) @Min(0.01) @Max(100000)
   areaAcres!: number;
   @IsDefined() @ValidateNested() @Type(() => SprayLocationDto)

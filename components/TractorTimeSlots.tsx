@@ -12,6 +12,13 @@ function displayTime(time: string): string {
   return `${hours % 12 || 12}:${String(minutes).padStart(2, '0')} ${hours < 12 ? 'am' : 'pm'}`;
 }
 
+function finishTime(time: string, hours: number): string {
+  const [h, m] = time.split(':').map(Number);
+  const end = h * 60 + m + Math.round(hours * 60);
+  const minute = end % 1440;
+  return `${displayTime(`${Math.floor(minute / 60)}:${minute % 60}`)}${end >= 1440 ? ' next day' : ''}`;
+}
+
 export default function TractorTimeSlots({ driverId, date, durationHours, selectedTime, onSelect }: {
   driverId: string;
   date: string;
@@ -23,6 +30,7 @@ export default function TractorTimeSlots({ driverId, date, durationHours, select
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
+  const [showAll, setShowAll] = useState(false);
   useEffect(() => {
     if (durationHours < 1 / 60 || durationHours > 24) {
       setSlots([]); setLoading(false); setError('Choose a valid work duration first.');
@@ -42,27 +50,39 @@ export default function TractorTimeSlots({ driverId, date, durationHours, select
   }, [driverId, date, durationHours, retry]);
 
   return <View style={styles.card}>
-    <Text style={styles.heading}>{onSelect ? 'Choose a free start time' : 'Hourly availability'}</Text>
+    <Text style={styles.heading}>{onSelect ? 'Choose a free time' : 'Hourly availability'}</Text>
     <Text style={styles.help}>{onSelect ? `Each time is checked for the full ${formatTractorDuration(durationHours)} job.` : 'Times show when a one-hour job can start.'}</Text>
-    <View style={styles.legend}>
+    {!onSelect && <View style={styles.legend}>
       {(['available', 'booked', 'travel'] as const).map((status) => <View key={status} style={styles.legendItem}>
         <View style={[styles.dot, styles[status]]} /><Text style={styles.help}>{labels[status]}</Text>
       </View>)}
-    </View>
+    </View>}
     {loading && <Text style={styles.help}>Checking availability…</Text>}
     {!!error && <><Text style={styles.help}>{error}</Text><Pressable onPress={() => setRetry((value) => value + 1)} accessibilityRole="button"><Text style={styles.retry}>Try again</Text></Pressable></>}
     {!loading && !error && !slots.length && <Text style={styles.help}>No working hours set for this date.</Text>}
-    {!loading && !error && <View style={styles.grid}>{slots.map((slot) => {
+    {!loading && !error && onSelect && slots.some((slot) => slot.status === 'available') && <Text style={styles.help}>
+      {slots.filter((slot) => slot.status === 'available').length} free start times · IST
+    </Text>}
+    {!loading && !error && onSelect && slots.length > 0 && !slots.some((slot) => slot.status === 'available') &&
+      <Text style={styles.help}>No free times for this duration. Try another date or duration.</Text>}
+    {!loading && !error && <View style={styles.grid}>{(onSelect
+      ? slots.filter((slot) => slot.status === 'available').slice(0, showAll ? undefined : 6)
+      : slots).map((slot) => {
       const selectable = Boolean(onSelect && slot.status === 'available');
       return <Pressable key={slot.time}
-        style={[styles.slot, styles[slot.status], selectedTime === slot.time && selectable && styles.selected]}
+        style={[onSelect ? styles.freeSlot : styles.slot, !onSelect && styles[slot.status], selectedTime === slot.time && selectable && styles.selected]}
         disabled={!selectable} onPress={() => onSelect?.(slot.time)}
         accessibilityRole={onSelect ? 'button' : 'text'}
-        accessibilityLabel={`${displayTime(slot.time)}, ${labels[slot.status]}`}
+        accessibilityLabel={onSelect ? `${displayTime(slot.time)} until ${finishTime(slot.time, durationHours)}` : `${displayTime(slot.time)}, ${labels[slot.status]}`}
         accessibilityState={{ disabled: !selectable, selected: selectedTime === slot.time }}>
-        <Text style={styles.time}>{displayTime(slot.time)}</Text><Text style={styles.help}>{labels[slot.status]}</Text>
+        <Text style={styles.time}>{displayTime(slot.time)}</Text><Text style={styles.help}>
+          {onSelect ? `Until ${finishTime(slot.time, durationHours)}` : labels[slot.status]}</Text>
       </Pressable>;
     })}</View>}
+    {!loading && !error && onSelect && slots.filter((slot) => slot.status === 'available').length > 6 &&
+      <Pressable onPress={() => setShowAll(!showAll)} accessibilityRole="button" accessibilityState={{ expanded: showAll }}>
+        <Text style={styles.retry}>{showAll ? 'Show fewer times' : 'Show all free times'}</Text>
+      </Pressable>}
   </View>;
 }
 
@@ -75,6 +95,7 @@ const styles = StyleSheet.create({
   dot: { width: 10, height: 10, borderRadius: 5, borderWidth: 1 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
   slot: { width: '23%', minWidth: 62, minHeight: 49, borderRadius: 10, borderWidth: 1, alignItems: 'center', justifyContent: 'center', padding: 4 },
+  freeSlot: { width: '48%', minHeight: 60, borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, justifyContent: 'center', padding: 10, gap: 2 },
   time: { color: colors.text, fontWeight: '800', fontSize: 13 },
   available: { backgroundColor: '#E4F5EB', borderColor: '#77B795' },
   booked: { backgroundColor: '#FCE8E5', borderColor: '#DB8C80' },
