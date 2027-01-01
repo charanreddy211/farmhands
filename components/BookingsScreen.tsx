@@ -531,12 +531,9 @@ export default function BookingsScreen({
 
       {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
       <View style={styles.detailActions}>
-        {selectedType === 'booking' && detail && <PrimaryButton
-          label={`Call ${detail.worker.name || (selectedIsTractor ? 'tractor owner' : 'worker')}`}
-          icon="call-outline"
-          onPress={() => { void callWorker(selectedItem); }}
-          disabled={!detail.worker.phone || detail.booking.status === 'cancelled'}
-        />}
+        {selectedType === 'booking' && detail && detail.booking.status !== 'cancelled' && <BookingContact
+          person={selectedIsTractor ? 'tractor owner' : 'farm worker'} phone={detail.worker.phone}
+          onCall={detail.worker.phone ? () => { void callWorker(selectedItem); } : undefined} busy={saving} />}
         {selectedType === 'booking' && detail?.farmer.farmMapLink && <SecondaryButton label="Open in Maps" icon="location-outline" onPress={() => { void openFarmMap(); }} />}
         {selectedType === 'booking' && detail?.booking.status === 'completed' && workerReview?.canRate
           && !workerReview.review && !ratingSubmitted && <PrimaryButton
@@ -659,10 +656,8 @@ function BookingCard({ item, bucket, onOpen, onCall, onCancel, responding, showP
     {bucket === 'pending' && item.expiresAt && <View style={styles.deadlineBox}><Icon name="time-outline" size={16} color={colors.warning} /><Text style={styles.deadlineText}>{countdown(item.expiresAt)} · {item.request.serviceType === 'tractor' ? 'The next nearby driver is asked automatically if this driver passes or times out.' : 'Waiting for the worker to reply.'}</Text></View>}
     {bucket === 'past' && item.responseStatus === 'declined' && item.declineReason === 'already_booked'
       && <Text style={styles.deadlineText}>Worker unavailable — they accepted another booking for overlapping dates.</Text>}
-    {bucket === 'upcoming' && item.booking?.status === 'confirmed' && <View style={styles.actionRow}>
-      <Pressable style={[styles.callButton, responding && styles.disabled]} onPress={onCall} disabled={responding} accessibilityRole="button">
-        <Icon name="call-outline" size={18} color="#FFFFFF" /><Text style={styles.callButtonText}>Call</Text>
-      </Pressable>
+    {bucket === 'upcoming' && item.booking?.status === 'confirmed' && <View style={{ gap: 8 }}>
+      <BookingContact person={item.request.serviceType === 'tractor' ? 'tractor owner' : 'farm worker'} phone={item.worker?.phone} onCall={onCall} busy={responding} />
       <Pressable style={styles.detailsButton} onPress={onOpen} accessibilityRole="button"><Text style={styles.detailsButtonText}>Details</Text></Pressable>
     </View>}
     {bucket === 'pending' && <Pressable style={styles.cancelButton} onPress={onCancel} accessibilityRole="button"><Text style={styles.cancelButtonText}>{item.request.serviceType === 'labour' && (item.request.confirmedPeople ?? 0) > 0 ? 'Stop waiting for replies' : 'Cancel request'}</Text></Pressable>}
@@ -792,3 +787,4 @@ const styles = StyleSheet.create({
   radioDot: { width: 14, height: 14, borderRadius: 7, backgroundColor: colors.primary },
   disabled: { opacity: 0.6 },
 });
+import BookingContact from './BookingContact';

@@ -63,7 +63,7 @@ export default function SprayOperatorHome({ profile, onProfileChange, onOpenSetu
     if (setup) return;
     const timer = setInterval(() => {
       if (AppState.currentState === 'active') setRetry((n) => n + 1);
-    }, 60000);
+    }, 30000);
     return () => clearInterval(timer);
   }, [setup]);
   useEffect(() => {
@@ -76,7 +76,7 @@ export default function SprayOperatorHome({ profile, onProfileChange, onOpenSetu
       .catch((err: unknown) => { if (!controller.signal.aborted) setError(userFacingError(err, 'Could not load your spray dashboard.')); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [retry, foreground, setup, pendingTick]);
+  }, [retry, foreground, setup, pendingTick, tab]);
 
   async function respond() {
     if (!decision || responseLock.current) return;
@@ -210,9 +210,6 @@ export default function SprayOperatorHome({ profile, onProfileChange, onOpenSetu
           {tab === 'bookings' && <Text style={home.subtitle}>Your confirmed and past work.</Text>}
           {tab === 'profile' && <Text style={home.subtitle}>Your spray service details.</Text>}
         </View>
-        {(tab === 'requests' || tab === 'bookings') && <MotionPressable style={home.headerBack} onPress={() => setRetry((n) => n + 1)} accessibilityRole="button" accessibilityLabel="Refresh">
-          <Ionicons name="refresh-outline" size={22} color={colors.primary} />
-        </MotionPressable>}
         {tab === 'profile' && operator && <MotionPressable style={home.profileEditButton} onPress={openSetup} accessibilityRole="button">
           <Ionicons name="pencil" size={18} color={colors.primary} /><Text style={home.profileEditText}>Edit</Text>
         </MotionPressable>}

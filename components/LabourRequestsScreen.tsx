@@ -29,6 +29,7 @@ import RateFarmerScreen from './RateFarmerScreen';
 import { appHeader, appHeaderButton, colors } from '../theme';
 import { updateTractorLocation } from '../api/profile';
 import BookingChat from './BookingChat';
+import BookingContact from './BookingContact';
 import TractorJourneyCard, { tractorJourneyLabel } from './TractorJourneyCard';
 import { formatTractorDuration } from '../api/tractor-duration';
 import type { ReportTarget } from './supportTypes';
@@ -688,6 +689,8 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
           ? ['I am on the way.', 'Please confirm the farm entrance.', 'I have arrived at the farm.']
           : ['I am on the way.', 'Please share the exact farm location.', 'I will call when I arrive.']}
       />}
+      {detail.responseStatus === 'accepted' && bookingDetails && bookingDetails.booking.status !== 'cancelled' && <BookingContact
+        person="farmer" phone={bookingDetails.farmer.phone} onCall={() => { if (selectedRequest) void callFarmer(selectedRequest); }} busy={responding} />}
       {!!farmerRatingSummary?.reviews.length && <View style={styles.farmerReviewsCard}>
         <Text style={styles.farmerReviewsTitle}>Worker feedback</Text>
         {farmerRatingSummary.reviews.map((review) => <View key={review.id} style={styles.farmerReviewRow}>
@@ -906,11 +909,8 @@ function RequestCard({ item, bucket, now, onOpen, onAccept, onCall, onDecline, r
         <Text style={styles.declineButtonText}>Decline</Text>
       </Pressable>
     </View> : item.responseStatus === 'accepted' && item.bookingStatus === 'confirmed'
-      ? <View style={styles.actionRow}>
-        <Pressable style={[styles.acceptButton, responding && styles.buttonDisabled]} onPress={onCall} disabled={responding} accessibilityRole="button">
-          {responding ? <ActivityIndicator color="#FFFFFF" /> : <Icon name="call-outline" color="#FFFFFF" />}
-          <Text style={styles.acceptButtonText}>{responding ? 'Opening…' : 'Call farmer'}</Text>
-        </Pressable>
+      ? <View style={{ gap: 8 }}>
+        <BookingContact person="farmer" phone={item.farmer?.phone} onCall={onCall} busy={responding} />
         <Pressable style={styles.declineButton} onPress={onOpen} accessibilityRole="button"><Text style={styles.declineButtonText}>Details</Text></Pressable>
       </View>
       : <StatusBadge label={workerRequestStatusLabel(item)} />}
