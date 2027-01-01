@@ -260,7 +260,7 @@ export default function TractorLiveLocationCard({ requestId, workerId, userId }:
 
 const styles = StyleSheet.create({
   card: { padding: 15, marginTop: 12, marginBottom: 12, borderRadius: 20, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  heading: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 },
+  heading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10, marginBottom: 10 },
   icon: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 13, backgroundColor: colors.primarySoft },
   mapTapArea: { padding: 3, marginBottom: 8, borderRadius: 20, borderWidth: 2, borderColor: colors.primary, backgroundColor: colors.primarySoft },
   mapPreview: { width: '100%', height: 210, position: 'relative', overflow: 'hidden', borderRadius: 16, marginBottom: 0 },
@@ -277,7 +277,7 @@ const styles = StyleSheet.create({
   progressRailActive: { backgroundColor: colors.primary },
   progressLabel: { color: colors.muted, fontSize: 8, lineHeight: 11, textAlign: 'center' },
   progressLabelActive: { color: colors.text, fontWeight: '700' },
-  headingCopy: { flex: 1 },
+  headingCopy: { flex: 1, flexBasis: 120, minWidth: 0 },
   title: { color: colors.text, fontSize: 14, fontWeight: '800' },
   subtitle: { color: colors.muted, fontSize: 11, marginTop: 2 },
   liveBadge: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 8, paddingVertical: 5, borderRadius: 12, backgroundColor: colors.successSoft },
@@ -291,8 +291,8 @@ const styles = StyleSheet.create({
   mapCaption: { color: colors.muted, fontSize: 10, lineHeight: 15, marginTop: 7 },
   disabled: { backgroundColor: colors.border },
   disabledText: { color: colors.muted },
-  errorRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 7 },
+  errorRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 7 },
   error: { flex: 1, color: colors.danger, fontSize: 11, lineHeight: 16 },
-  retryButton: { minHeight: 32, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 11, borderRadius: 16, backgroundColor: colors.dangerSoft },
+  retryButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 11, borderRadius: 16, backgroundColor: colors.dangerSoft },
   retryText: { color: colors.danger, fontSize: 11, fontWeight: '800' },
 });

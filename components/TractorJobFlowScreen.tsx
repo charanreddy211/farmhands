@@ -1,7 +1,7 @@
 import ServiceProgress from './ServiceProgress';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { BackHandler, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { BackHandler, Platform, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Text from './AppText';
 import {
@@ -50,7 +50,13 @@ type SentRequestStatus = 'waiting' | 'booked' | 'expired' | 'cancelled';
 const WORK_OPTIONS = ['Ploughing', 'Rotavator', 'Harrowing', 'Trailer', 'Sowing', 'Other'];
 const TRACTOR_SEARCH_DISTANCE_RANGES = [3, 5, 7, 10, 15, 20] as const;
 
-function dateKey(date: Date): string { return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(date); }
+function dateKey(date: Date): string {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(date);
+  const part = (type: string) => parts.find((item) => item.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
 function addFarmDays(value: string, days: number): string {
   const date = new Date(`${value}T00:00:00Z`);
   date.setUTCDate(date.getUTCDate() + days);
@@ -647,13 +653,16 @@ export default function TractorJobFlowScreen({
 }
 
 function Screen({ onBack, title, subtitle, progress, footer, children }: { onBack: () => void; title: string; subtitle: string; progress?: number; footer?: ReactNode; children: ReactNode }) {
+  const { height, fontScale } = useWindowDimensions();
+  const scrollFooter = height < 500 || fontScale >= 1.5;
   return <View style={styles.page}>
     <ScreenContainer>
       <ScreenHeader onBack={onBack} title={title} subtitle={subtitle} />
       {progress && <ServiceProgress label="BOOK A TRACTOR" step={progress} total={3} />}
       {children}
+      {scrollFooter && footer && <View style={styles.inlineFooter}>{footer}</View>}
     </ScreenContainer>
-    {footer && <View style={styles.stickyFooter}>{footer}</View>}
+    {!scrollFooter && footer && <View style={styles.stickyFooter}>{footer}</View>}
   </View>;
 }
 function ModeButton({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) { return <Pressable style={[styles.modeButton, selected && styles.modeButtonSelected]} onPress={onPress} accessibilityRole="button" accessibilityState={{ selected }}><Text style={[styles.modeButtonText, selected && styles.modeButtonTextSelected]}>{label}</Text></Pressable>; }
@@ -716,7 +725,7 @@ const styles = StyleSheet.create({
   choiceRadioDot: { width: 11, height: 11, borderRadius: 6, backgroundColor: colors.primary },
   scheduleFields: { marginTop: 14 },
   radiusPanel: { padding: 14, marginTop: 16, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
-  radiusHeading: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 },
+  radiusHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 },
   radiusHint: { maxWidth: 260, color: colors.muted, fontSize: 12, lineHeight: 17 },
   radiusSelected: { color: colors.primary, fontSize: 14, fontWeight: '800', marginTop: 16 },
   radiusChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
@@ -731,21 +740,22 @@ const styles = StyleSheet.create({
   primaryButton: { minHeight: 56, alignItems: 'center', justifyContent: 'center', marginTop: 24, borderRadius: radii.xl, backgroundColor: colors.primary, ...shadows.card },
   primaryButtonText: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
   stickyFooter: { paddingHorizontal: spacing.xl, paddingTop: 10, paddingBottom: 12, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface },
+  inlineFooter: { marginTop: 12, marginBottom: 20 },
   disabled: { opacity: 0.6 },
   modeTabs: { flexDirection: 'row', padding: 4, marginBottom: 14, borderRadius: radii.md, backgroundColor: colors.primarySoft, gap: 4 },
-  modeButton: { flex: 1, minHeight: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 12 },
+  modeButton: { flex: 1, minHeight: 44, paddingHorizontal: 6, paddingVertical: 6, alignItems: 'center', justifyContent: 'center', borderRadius: 12 },
   modeButtonSelected: { backgroundColor: colors.surface },
   modeButtonText: { color: colors.muted, fontWeight: '700' },
   modeButtonTextSelected: { color: colors.primary },
-  jobSummary: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 14, marginBottom: 14, borderRadius: 16, backgroundColor: colors.primarySoft },
-  summaryCopy: { flex: 1 },
+  jobSummary: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: 14, marginBottom: 14, borderRadius: 16, backgroundColor: colors.primarySoft },
+  summaryCopy: { flexGrow: 1, flexShrink: 1, minWidth: 0 },
   linkText: { color: colors.primary, fontWeight: '800' },
   resultLabel: { color: colors.muted, fontSize: 13, marginBottom: 10 },
   providerCard: { flexDirection: 'row', alignItems: 'center', gap: 11, padding: 14, marginBottom: 10, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
   avatar: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 24, backgroundColor: colors.surfaceMuted },
   avatarText: { color: colors.text, fontSize: 18, fontWeight: '800' },
-  providerCopy: { flex: 1 },
-  providerHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  providerCopy: { flex: 1, minWidth: 0 },
+  providerHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
   onlineLabel: { color: colors.success, fontSize: 10, fontWeight: '800', marginTop: 4 },
   profileCard: { padding: 18, borderRadius: radii.xl, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
   profileHeading: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 8 },
@@ -774,7 +784,7 @@ const styles = StyleSheet.create({
   dropdownLabel: { color: colors.muted, fontSize: 11, fontWeight: '800', letterSpacing: 0.7, marginBottom: 7 },
   dropdownButton: { minHeight: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 15, borderRadius: 16, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   dropdownError: { borderColor: colors.danger, backgroundColor: colors.dangerSoft },
-  dropdownValue: { color: colors.text, fontSize: 14, fontWeight: '700' },
+  dropdownValue: { color: colors.text, fontSize: 14, fontWeight: '700', flex: 1, minWidth: 0 },
   dropdownOptions: { marginTop: 4, overflow: 'hidden', borderRadius: 16, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   dropdownOption: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 15, borderBottomWidth: 1, borderBottomColor: colors.border },
   dropdownOptionText: { color: colors.text, fontSize: 14 },

@@ -1035,9 +1035,9 @@ export default function FindWorkersScreen({
             <Icon name="options-outline" size={20} />
           </Pressable>
         </View>
-        {!!serviceTabWarning && <Text style={styles.errorText} accessibilityRole="alert">{serviceTabWarning}</Text>}
-        {serviceType === 'spray' && !!sprayFarmWarning && <Text style={styles.errorText} accessibilityRole="alert">{sprayFarmWarning}</Text>}
       </View>
+      {!!serviceTabWarning && <Text style={styles.errorText} accessibilityRole="alert">{serviceTabWarning}</Text>}
+      {serviceType === 'spray' && !!sprayFarmWarning && <Text style={styles.errorText} accessibilityRole="alert">{sprayFarmWarning}</Text>}
 
       <View style={styles.filterGroup}>
         <View style={[styles.serviceOptions, stackServiceTabs && styles.serviceOptionsStacked]} accessibilityRole="tablist">
@@ -1078,7 +1078,7 @@ export default function FindWorkersScreen({
       </View>
 
       <View style={styles.filterGroup}>
-        <View style={styles.dateOptions}>
+        <View style={[styles.dateOptions, (width < 340 || fontScale > 1.3) && styles.dateOptionsStacked]}>
           <Pressable
             style={[styles.pill, styles.dateOption, from === today && to === today && styles.pillActive, !sameDaySearchAvailable && styles.pillDisabled]}
             onPress={() => chooseQuickDate(today)}
@@ -1663,7 +1663,7 @@ const styles = StyleSheet.create({
   content: { width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 12, paddingBottom: 14 },
   headingRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10, marginBottom: 8 },
   headingActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  headingCopy: { flex: 1 },
+  headingCopy: { flex: 1, minWidth: 0 },
   heading: { color: colors.text, fontSize: 30, lineHeight: 36, fontWeight: '800', letterSpacing: -0.8 },
   headingAccent: { color: colors.primary },
   acceptedBanner: { minHeight: 68, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, marginBottom: 14, borderWidth: 1, borderColor: '#A7F3D0', borderRadius: 18, backgroundColor: colors.successSoft },
@@ -1681,6 +1681,7 @@ const styles = StyleSheet.create({
   serviceOptionText: { color: colors.text, fontSize: 13, fontWeight: '700', textAlign: 'center', flexShrink: 1 },
   serviceOptionTextSelected: { color: colors.primary },
   dateOptions: { flexDirection: 'row', gap: 8 },
+  dateOptionsStacked: { flexDirection: 'column' },
   dateOption: { flex: 1, paddingHorizontal: 8 },
   distancePanel: { padding: 10, marginBottom: 9, borderRadius: 18, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, shadowColor: '#193B70', shadowOpacity: 0.05, shadowRadius: 14, shadowOffset: { width: 0, height: 5 }, elevation: 2 },
   distancePanelHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 8, marginBottom: 4 },

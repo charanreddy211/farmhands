@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { BackHandler, ScrollView, View } from 'react-native';
+import { BackHandler, Keyboard, ScrollView, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Text from './AppText';
 import AppTextInput from './AppTextInput';
@@ -56,6 +56,12 @@ export default function SprayOperatorSetup({ profile, accountLocation, onProfile
   const [saving, setSaving] = useState(false);
   const inFlight = useRef(false);
   const mutation = useRef<{ fingerprint: string; key: string } | null>(null);
+  const scroll = useRef<ScrollView>(null);
+
+  useEffect(() => {
+    Keyboard.dismiss();
+    scroll.current?.scrollTo({ y: 0, animated: false });
+  }, [step]);
 
   useEffect(() => {
     if (profile !== undefined) return;
@@ -148,7 +154,8 @@ export default function SprayOperatorSetup({ profile, accountLocation, onProfile
     }
   }
 
-  return <ScrollView contentContainerStyle={setupStyles.page} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+  return <ScrollView ref={scroll} contentContainerStyle={setupStyles.page} keyboardShouldPersistTaps="handled"
+    keyboardDismissMode="on-drag" showsVerticalScrollIndicator={false}>
     <ScreenHeader title={step === 'rates' ? 'Rates and area' : current ? 'Edit spray profile' : 'Your spray service'}
       subtitle={step === 'rates' ? 'Set your price per acre and how far you can travel.' : 'Tell farmers what equipment you can operate.'} onBack={goBack} />
     {current === undefined && (loadError
@@ -189,7 +196,7 @@ export default function SprayOperatorSetup({ profile, accountLocation, onProfile
       <Text style={setupStyles.fieldLabel}>HOW FAR CAN YOU TRAVEL?</Text>
       <View style={setupStyles.chipRow}>{[...RADIUS_OPTIONS, 'Other'].map((value) => {
         const selected = value === 'Other' ? customRadius : !customRadius && radius === value;
-        return <MotionPressable key={value} accessibilityRole="radio" accessibilityState={{ selected }}
+        return <MotionPressable key={value} accessibilityRole="radio" accessibilityState={{ checked: selected }}
           onPress={() => { setCustomRadius(value === 'Other'); if (value !== 'Other') setRadius(value); else if (!customRadius) setRadius(''); }}
           style={[setupStyles.optionChip, selected && setupStyles.optionChipSelected]}>
           <Text style={[setupStyles.optionChipText, selected && setupStyles.optionChipTextSelected]}>{value === 'Other' ? value : `${value} km`}</Text>

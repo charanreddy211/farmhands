@@ -29,7 +29,7 @@ function createScreen(file) {
   };
   const modules = {
     react, 'react-native': native, '@expo/vector-icons': { Ionicons: 'Ionicons' },
-    './AppText': 'Text', './TractorTimeSlots': 'TractorTimeSlots',
+    './AppText': 'Text', './TractorTimeSlots': 'TractorTimeSlots', './ServiceProgress': 'ServiceProgress',
     './ui': { MotionPressable: 'MotionPressable', PrimaryButton: 'PrimaryButton', FieldError: 'FieldError',
       ChoiceCard: 'ChoiceCard', SecondaryButton: 'SecondaryButton', ScreenContainer: 'ScreenContainer',
       ScreenHeader: 'ScreenHeader', TextField: 'TextField' },
