@@ -120,7 +120,7 @@ export type WorkerRequest = {
   tractorProgress: TractorBookingProgress | null;
   reviewReminderDue: boolean;
   expiresAt: string;
-  farmer: { id: string; name: string; profileImageUrl: string | null } | null;
+  farmer: { id: string; name: string; profileImageUrl: string | null; phone?: string | null } | null;
 };
 
 export type BookingBucket = 'upcoming' | 'pending' | 'past';
@@ -154,8 +154,8 @@ export type BookingListItem = {
   responseStatus: 'pending' | 'accepted' | 'declined' | 'expired' | 'cancelled';
   declineReason?: RequestDeclineReason | null;
   expiresAt?: string;
-  worker: { id: string; name: string; profileImageUrl: string | null; area: string } | null;
-  farmer: { id: string; name: string; profileImageUrl: string | null; area: string } | null;
+  worker: { id: string; name: string; profileImageUrl: string | null; area: string; phone?: string | null } | null;
+  farmer: { id: string; name: string; profileImageUrl: string | null; area: string; phone?: string | null } | null;
 };
 
 export type BookingDetails = {

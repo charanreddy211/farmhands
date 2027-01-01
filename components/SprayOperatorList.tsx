@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Text from './AppText';
-import { EmptyState, MotionPressable } from './ui';
+import { EmptyState, InlineNotice, MotionPressable, SecondaryButton } from './ui';
 import { sprayDateLabel, sprayMoney, sprayTimeLabel, sprayToday, useSprayForeground } from './SprayUI';
 import { fetchSprayOperators, fetchSpraySlots, type SprayLocation, type SprayOperator, type SpraySlot } from '../api/spray';
 import { userFacingError } from '../api/http';
@@ -26,19 +26,22 @@ export default function SprayOperatorList({ location, radiusKm, scheduledDate, q
   const [retry, setRetry] = useState(0);
   const [slotRetry, setSlotRetry] = useState(0);
   const [slotResults, setSlotResults] = useState<SlotResults | null>(null);
+  const loadedQuery = useRef<string | null>(null);
   const foreground = useSprayForeground();
   const date = scheduledDate ?? sprayToday();
   const latitude = location?.latitude;
   const longitude = location?.longitude;
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true);
+    const queryKey = JSON.stringify([latitude, longitude, radiusKm, scheduledDate]);
+    const sameQuery = loadedQuery.current === queryKey;
+    setLoading(!sameQuery);
     setError('');
-    setOperators([]);
+    if (!sameQuery) { setOperators([]); loadedQuery.current = null; }
     const point = latitude !== undefined && longitude !== undefined
       ? { address: '', latitude, longitude } : null;
     fetchSprayOperators(point, radiusKm, scheduledDate, controller.signal)
-      .then((result) => { if (!controller.signal.aborted) setOperators(result.operators); })
+      .then((result) => { if (!controller.signal.aborted) { loadedQuery.current = queryKey; setOperators(result.operators); } })
       .catch((err: unknown) => { if (!controller.signal.aborted) setError(userFacingError(err, 'Could not load spray operators.')); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
@@ -47,7 +50,8 @@ export default function SprayOperatorList({ location, radiusKm, scheduledDate, q
   useEffect(() => {
     if (!operators.length) return;
     const controller = new AbortController();
-    setSlotResults({ operators, date, values: {} });
+    setSlotResults((previous) => previous?.operators === operators && previous.date === date
+      ? previous : { operators, date, values: {} });
     let next = 0;
     const loadNext = async () => {
       while (!controller.signal.aborted && next < operators.length) {
@@ -76,9 +80,12 @@ export default function SprayOperatorList({ location, radiusKm, scheduledDate, q
     && (minRating == null || (operator.rating !== null && operator.rating >= minRating))
   ));
   if (loading) return <EmptyState loading title="Loading" message="Checking spray operators near your farm." />;
-  if (error) return <EmptyState icon="cloud-offline-outline" title="Unable to load operators" message={error} actionLabel="Try again" onAction={() => setRetry((n) => n + 1)} />;
-  if (!filtered.length) return <EmptyState icon="search-outline" title="No operators found" message={operators.length ? 'Try changing your search or rating filter.' : 'Try another date or a wider search area.'} actionLabel="Refresh" onAction={() => setRetry((n) => n + 1)} />;
+  if (error && loadedQuery.current === null) return <EmptyState icon="cloud-offline-outline" title="Unable to load operators" message={error} actionLabel="Try again" onAction={() => setRetry((n) => n + 1)} />;
+  if (!filtered.length && !error) return <EmptyState icon="search-outline" title="No operators found" message={operators.length ? 'Try changing your search or rating filter.' : 'Try another date or a wider search area.'} actionLabel="Refresh" onAction={() => setRetry((n) => n + 1)} />;
   return <View style={styles.list}>
+    {!!error && <InlineNotice tone="danger"><Text>Updates unavailable. Showing the last loaded operators.</Text>
+      <SecondaryButton label="Try again" onPress={() => setRetry((n) => n + 1)} /></InlineNotice>}
+    {!filtered.length && <Text style={styles.dateLabel}>No operators in the last loaded results.</Text>}
     <View style={styles.listHeading}>
       <Text style={styles.dateLabel}>{filtered.length} spray operator{filtered.length === 1 ? '' : 's'} · {sprayDateLabel(date)}</Text>
     </View>

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { AppState, StyleSheet, View } from 'react-native';
+import { AppState, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import Text from './AppText';
 import { colors, radii } from '../theme';
@@ -26,15 +26,20 @@ export function SprayMuted({ children }: { children: ReactNode }) {
 }
 
 export function SprayRow({ label, value }: { label: string; value: string }) {
+  const { width, fontScale } = useWindowDimensions();
+  const stacked = fontScale > 1.3 || (width < 420 && value.length > 36);
   const icons: Record<string, keyof typeof Ionicons.glyphMap> = {
     Date: 'calendar-outline', Time: 'time-outline', Farm: 'location-outline',
     Crop: 'leaf-outline', Area: 'resize-outline', Total: 'cash-outline',
     Rate: 'wallet-outline', Equipment: 'construct-outline', Operator: 'person-outline',
     'Service radius': 'navigate-outline', 'Profile location': 'location-outline',
   };
-  return <View style={bookingStyles.detailRow}>
-    <Ionicons name={icons[label] ?? 'document-text-outline'} size={20} color={colors.text} />
-    <Text style={bookingStyles.detailLabel}>{label}</Text><Text style={bookingStyles.detailValue}>{value}</Text>
+  return <View style={[bookingStyles.detailRow, stacked && styles.stackedRow]}>
+    <View style={[styles.rowLabel, !stacked && styles.inlineLabel]}>
+      <Ionicons name={icons[label] ?? 'document-text-outline'} size={20} color={colors.text} />
+      <Text style={stacked ? styles.stackedLabel : styles.rowLabelText}>{label}</Text>
+    </View>
+    <Text style={stacked ? styles.stackedValue : bookingStyles.detailValue}>{value}</Text>
   </View>;
 }
 
@@ -98,6 +103,12 @@ export function SprayRequestExpiry({ booking }: { booking: SprayBooking }) {
 }
 
 const styles = StyleSheet.create({
+  rowLabel: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 },
+  inlineLabel: { flex: 1 },
+  rowLabelText: { color: colors.muted, fontSize: 16, flexShrink: 1 },
+  stackedRow: { flexDirection: 'column', alignItems: 'stretch', justifyContent: 'center', gap: 4, paddingVertical: 10 },
+  stackedLabel: { color: colors.muted, fontSize: 15 },
+  stackedValue: { color: colors.text, fontSize: 16, fontWeight: '700', paddingLeft: 28 },
   compactCard: { borderRadius: radii.lg, padding: 12, gap: 8 },
   icon: { width: 46, height: 46, borderRadius: radii.md, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' },
   compactIcon: { width: 36, height: 36, borderRadius: radii.sm },

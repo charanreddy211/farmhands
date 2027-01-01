@@ -496,6 +496,7 @@ export class RequestsService implements OnModuleInit {
           id: farmer.id,
           name: `${farmer.firstName} ${farmer.lastName}`.trim(),
           profileImageUrl: this.media.toClientUrl(farmer.profileImageUrl),
+          ...(bookingByRequestId.get(recipient.requestId)?.status === 'confirmed' ? { phone: farmer.phone } : {}),
         } : null,
       };
     });
@@ -936,8 +937,10 @@ export class RequestsService implements OnModuleInit {
         cancelledAt: booking.cancelledAt,
       },
       responseStatus: 'accepted' as const,
-      worker: this.userSummary(booking.worker, booking.request.serviceType === 'tractor' ? 'Tractor owner' : 'Farm worker'),
-      farmer: this.userSummary(booking.farmer),
+      worker: { ...this.userSummary(booking.worker, booking.request.serviceType === 'tractor' ? 'Tractor owner' : 'Farm worker'),
+        ...(role === 'farmer' && booking.status === 'confirmed' ? { phone: booking.worker.phone } : {}) },
+      farmer: { ...this.userSummary(booking.farmer),
+        ...(role === 'labour' && booking.status === 'confirmed' ? { phone: booking.farmer.phone } : {}) },
     }));
     if (bucket !== 'past') return role === 'farmer' ? this.withFarmerRequestProgress(bookingItems) : bookingItems;
 

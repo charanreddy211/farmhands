@@ -1,4 +1,5 @@
-import { StyleSheet, View } from 'react-native';
+import { useState } from 'react';
+import { StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Text from './AppText';
 import { colors, radii } from '../theme';
@@ -32,6 +33,9 @@ export default function TractorJourneyCard({ progress, updatedAt, viewer, compac
   compact?: boolean;
 }) {
   const index = tractorJourneyIndex(progress);
+  const { fontScale } = useWindowDimensions();
+  const [stepsWidth, setStepsWidth] = useState(0);
+  const vertical = stepsWidth > 0 && stepsWidth < 280 * Math.max(1, fontScale);
   const titles = viewer === 'farmer'
     ? ['Booking confirmed', 'Tractor is on the way', 'Driver reached your farm', 'Work completed']
     : ['Ready to leave?', 'Journey started', 'At the farm', 'Job completed'];
@@ -64,15 +68,15 @@ export default function TractorJourneyCard({ progress, updatedAt, viewer, compac
       </View>
       <Text style={styles.description}>{descriptions[index]}</Text>
     </View>
-    <View style={styles.steps} accessibilityLabel="Journey timeline">
-      {stages.map((stage, i) => <View key={stage.label} style={styles.step}>
+    <View style={[styles.steps, vertical && styles.verticalSteps]} onLayout={(event) => setStepsWidth(event.nativeEvent.layout.width)} accessibilityLabel="Journey timeline">
+      {stages.map((stage, i) => <View key={stage.label} style={[styles.step, vertical && styles.verticalStep]}>
         <View style={styles.markerColumn}>
-          {i < stages.length - 1 && <View style={[styles.connector, i < index && styles.pastConnector]} />}
+          {!vertical && i < stages.length - 1 && <View style={[styles.connector, i < index && styles.pastConnector]} />}
           <View style={[styles.dot, i < index && styles.pastDot, i === index && styles.currentDot, finished && i === index && styles.finishedDot]}>
-            <Text style={[styles.dotText, i < index && styles.pastText, i === index && styles.currentDotText]}>{i < index ? '✓' : i + 1}</Text>
+            <Text allowFontScaling={false} style={[styles.dotText, i < index && styles.pastText, i === index && styles.currentDotText]}>{i < index ? '✓' : i + 1}</Text>
           </View>
         </View>
-        <Text style={[styles.stepText, i === index && styles.currentText]} accessibilityLabel={`${stage.label}${i === index ? ', current stage' : ''}`}>{stage.label}</Text>
+        <Text style={[styles.stepText, vertical && styles.verticalStepText, i === index && styles.currentText]} accessibilityLabel={`${stage.label}${i === index ? ', current stage' : ''}`}>{stage.label}</Text>
       </View>)}
     </View>
     {time && <Text style={styles.updated}>Updated {time}</Text>}
@@ -88,12 +92,14 @@ const styles = StyleSheet.create({
   heading: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   icon: { width: 44, height: 44, borderRadius: 15, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
   successIcon: { backgroundColor: colors.successSoft },
-  copy: { flex: 1, gap: 2 },
+  copy: { flex: 1, minWidth: 0, gap: 2 },
   eyebrow: { color: colors.primaryDark, fontSize: 10, fontWeight: '800', letterSpacing: 1 },
   title: { color: colors.text, fontSize: 19, fontWeight: '800' },
   description: { color: colors.muted, fontSize: 13, lineHeight: 19 },
   steps: { flexDirection: 'row', alignItems: 'flex-start' },
+  verticalSteps: { flexDirection: 'column', gap: 8 },
   step: { flex: 1, gap: 5, alignItems: 'center' },
+  verticalStep: { flex: 0, alignSelf: 'stretch', flexDirection: 'row', gap: 10, alignItems: 'center' },
   markerColumn: { height: 24, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' },
   connector: { position: 'absolute', top: 11, left: '50%', width: '100%', height: 2, backgroundColor: colors.border },
   pastConnector: { backgroundColor: '#91CEBC' },
@@ -105,6 +111,7 @@ const styles = StyleSheet.create({
   pastText: { color: colors.success },
   currentDotText: { color: '#FFFFFF' },
   stepText: { color: colors.muted, fontSize: 11, lineHeight: 15, textAlign: 'center' },
+  verticalStepText: { flex: 1, textAlign: 'left' },
   currentText: { color: colors.text, fontWeight: '800' },
   updated: { color: colors.muted, fontSize: 11 },
 });

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AppState, BackHandler, Pressable as TabPressable, ScrollView, StyleSheet, View } from 'react-native';
+import { AppState, BackHandler, Pressable as TabPressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Text from './AppText';
 import AppDialog from './AppDialog';
@@ -12,7 +12,6 @@ import { ApiError, userFacingError } from '../api/http';
 import { createIdempotencyKey } from '../api/requests';
 import { colors } from '../theme';
 import { serviceHomeStyles as home, serviceBookingStyles as bookingStyles } from './servicePresentation';
-import ServiceDetailRow from './ServiceDetailRow';
 import RoleTabButton, { roleNavigationStyles } from './RoleTabButton';
 import SprayBookingContact from './SprayBookingContact';
 
@@ -30,6 +29,8 @@ export type SprayOperatorHomeProps = {
 export type SprayOperatorTab = 'home' | 'requests' | 'bookings' | 'profile';
 
 export default function SprayOperatorHome({ profile, onProfileChange, onOpenSetup, onSwitchRole, onAddProfile, onSignOut, initialTab = 'home' }: SprayOperatorHomeProps) {
+  const { fontScale, width } = useWindowDimensions();
+  const scroll = useRef<ScrollView>(null);
   const [tab, setTab] = useState<SprayOperatorTab>(initialTab);
   const [bookingBucket, setBookingBucket] = useState<'upcoming' | 'pending' | 'past'>('upcoming');
   const [requestBucket, setRequestBucket] = useState<'awaiting' | 'past'>('awaiting');
@@ -46,11 +47,13 @@ export default function SprayOperatorHome({ profile, onProfileChange, onOpenSetu
   const [availabilityError, setAvailabilityError] = useState('');
   const responseLock = useRef(false);
   const availabilityLock = useRef(false);
+  const mutationRevision = useRef(0);
   const responseKeys = useRef(new Map<string, string>());
   const availabilityKey = useRef<{ value: boolean; key: string } | null>(null);
   const hasLoaded = useRef(false);
   const foreground = useSprayForeground();
   const pendingTick = useSprayPendingTick(!setup && Boolean(data?.bookings.some((booking) => booking.status === 'pending')));
+  useEffect(() => { scroll.current?.scrollTo({ y: 0, animated: false }); }, [tab, bookingBucket, requestBucket]);
   useEffect(() => {
     if (setup || tab === 'home') return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -63,41 +66,54 @@ export default function SprayOperatorHome({ profile, onProfileChange, onOpenSetu
     if (setup) return;
     const timer = setInterval(() => {
       if (AppState.currentState === 'active') setRetry((n) => n + 1);
-    }, 60000);
+    }, 30000);
     return () => clearInterval(timer);
   }, [setup]);
   useEffect(() => {
     if (setup) return;
     const controller = new AbortController();
+    const revision = mutationRevision.current;
     setLoading(!hasLoaded.current);
     setError('');
     fetchSprayOperatorHome(controller.signal)
-      .then((result) => { if (!controller.signal.aborted) { hasLoaded.current = true; setData(result); } })
+      .then((result) => {
+        if (!controller.signal.aborted && revision === mutationRevision.current && !responseLock.current && !availabilityLock.current) {
+          hasLoaded.current = true;
+          setData(result);
+        }
+      })
       .catch((err: unknown) => { if (!controller.signal.aborted) setError(userFacingError(err, 'Could not load your spray dashboard.')); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [retry, foreground, setup, pendingTick]);
+  }, [retry, foreground, setup, pendingTick, tab]);
 
   async function respond() {
     if (!decision || responseLock.current) return;
     const { booking, status } = decision;
+    if (!responseOpen(booking)) {
+      setDecisionError('This response window has ended. Refresh to see the latest status.');
+      setRetry((n) => n + 1);
+      return;
+    }
     const action = `${booking.id}:${status}`;
     const key = responseKeys.current.get(action) ?? createIdempotencyKey('spray.respond');
     responseKeys.current.set(action, key);
     responseLock.current = true;
+    mutationRevision.current += 1;
     setResponding(true);
     setDecisionError('');
     try {
       const updated = await respondToSprayBooking(booking.id, status, key);
       setData((previous) => previous && ({ ...previous, bookings: previous.bookings.map((item) => item.id === updated.id ? updated : item) }));
       setDecision(null);
-      setRetry((n) => n + 1);
     } catch (err: unknown) {
       setDecisionError(userFacingError(err, 'Could not save your response. Please try again.'));
       if (err instanceof ApiError && err.status === 409) setRetry((n) => n + 1);
     } finally {
       responseLock.current = false;
+      mutationRevision.current += 1;
       setResponding(false);
+      setRetry((n) => n + 1);
     }
   }
 
@@ -108,6 +124,7 @@ export default function SprayOperatorHome({ profile, onProfileChange, onOpenSetu
       availabilityKey.current = { value: available, key: createIdempotencyKey('spray.availability') };
     }
     availabilityLock.current = true;
+    mutationRevision.current += 1;
     setAvailabilitySaving(true);
     setAvailabilityError('');
     try {
@@ -121,10 +138,11 @@ export default function SprayOperatorHome({ profile, onProfileChange, onOpenSetu
       availabilityKey.current = null;
     } catch (err: unknown) {
       setAvailabilityError(userFacingError(err, 'Could not update availability. Please refresh and try again.'));
-      setRetry((n) => n + 1);
     } finally {
       availabilityLock.current = false;
+      mutationRevision.current += 1;
       setAvailabilitySaving(false);
+      setRetry((n) => n + 1);
     }
   }
 
@@ -139,6 +157,10 @@ export default function SprayOperatorHome({ profile, onProfileChange, onOpenSetu
   const bookings = [...(data?.bookings ?? [])].sort((a, b) =>
     Number(b.status === 'pending') - Number(a.status === 'pending') || Date.parse(a.startAt) - Date.parse(b.startAt));
   const pending = bookings.filter((booking) => booking.status === 'pending');
+  function responseOpen(booking: SprayBooking) {
+    return booking.status === 'pending' && (!booking.expiresAt || Date.parse(booking.expiresAt) > Date.now());
+  }
+  const openRequests = pending.filter(responseOpen);
   const otherBookings = bookings.filter((booking) => booking.status !== 'pending');
   function bookingCard(booking: SprayBooking) {
     return <View key={booking.id} style={bookingStyles.bookingCard}>
@@ -159,9 +181,9 @@ export default function SprayOperatorHome({ profile, onProfileChange, onOpenSetu
       {booking.notes ? <SprayRow label="Notes" value={booking.notes} /> : null}
       <SprayBookingContact booking={booking} viewer="operator" />
       {booking.status === 'pending' && <View style={styles.actions}>
-        <PrimaryButton label="Accept request" disabled={Boolean(booking.expiresAt && Date.parse(booking.expiresAt) <= Date.now())}
+        <PrimaryButton label="Accept request" disabled={!responseOpen(booking)}
           onPress={() => { setDecisionError(''); setDecision({ booking, status: 'accepted' }); }} />
-        <SecondaryButton label="Decline request" danger disabled={Boolean(booking.expiresAt && Date.parse(booking.expiresAt) <= Date.now())}
+        <SecondaryButton label="Decline request" danger disabled={!responseOpen(booking)}
           onPress={() => { setDecisionError(''); setDecision({ booking, status: 'declined' }); }} />
       </View>}
       <Text style={styles.reference}>Reference {booking.id}</Text>
@@ -169,7 +191,7 @@ export default function SprayOperatorHome({ profile, onProfileChange, onOpenSetu
   }
   function homeBookingCard(booking: SprayBooking) {
     const pendingRequest = booking.status === 'pending';
-    return <SprayCard>
+    return <SprayCard key={booking.id}>
       <View style={styles.header}>
         <SprayIcon name={pendingRequest ? 'notifications-outline' : 'calendar-outline'} />
         <View style={styles.copy}>
@@ -182,9 +204,9 @@ export default function SprayOperatorHome({ profile, onProfileChange, onOpenSetu
       {pendingRequest && <>
         <SprayRequestExpiry booking={booking} />
         <View style={styles.actions}>
-          <PrimaryButton label="Accept request" disabled={Boolean(booking.expiresAt && Date.parse(booking.expiresAt) <= Date.now())}
+          <PrimaryButton label="Accept request" disabled={!responseOpen(booking)}
             onPress={() => { setDecisionError(''); setDecision({ booking, status: 'accepted' }); }} />
-          <SecondaryButton label="Decline request" danger disabled={Boolean(booking.expiresAt && Date.parse(booking.expiresAt) <= Date.now())}
+          <SecondaryButton label="Decline request" danger disabled={!responseOpen(booking)}
             onPress={() => { setDecisionError(''); setDecision({ booking, status: 'declined' }); }} />
         </View>
       </>}
@@ -197,7 +219,7 @@ export default function SprayOperatorHome({ profile, onProfileChange, onOpenSetu
   const titles = { home: 'Ready to work?', requests: 'Requests', bookings: 'Bookings', profile: 'My profile' };
   const nextJob = upcoming[0];
   return <View style={home.page}>
-    <ScrollView contentContainerStyle={[home.content, home.centeredContent]} showsVerticalScrollIndicator={false}>
+    <ScrollView ref={scroll} contentContainerStyle={[home.content, home.centeredContent]} showsVerticalScrollIndicator={false}>
       <View style={home.header}>
         {tab !== 'home' && <MotionPressable style={home.headerBack} onPress={() => setTab('home')} accessibilityRole="button" accessibilityLabel="Back to home">
           <Ionicons name="chevron-back" size={22} color={colors.primary} />
@@ -210,21 +232,20 @@ export default function SprayOperatorHome({ profile, onProfileChange, onOpenSetu
           {tab === 'bookings' && <Text style={home.subtitle}>Your confirmed and past work.</Text>}
           {tab === 'profile' && <Text style={home.subtitle}>Your spray service details.</Text>}
         </View>
-        {(tab === 'requests' || tab === 'bookings') && <MotionPressable style={home.headerBack} onPress={() => setRetry((n) => n + 1)} accessibilityRole="button" accessibilityLabel="Refresh">
-          <Ionicons name="refresh-outline" size={22} color={colors.primary} />
-        </MotionPressable>}
         {tab === 'profile' && operator && <MotionPressable style={home.profileEditButton} onPress={openSetup} accessibilityRole="button">
           <Ionicons name="pencil" size={18} color={colors.primary} /><Text style={home.profileEditText}>Edit</Text>
         </MotionPressable>}
       </View>
       {loading && <EmptyState loading title="Loading" message="Checking your latest bookings." />}
-      {!!error && <EmptyState title="Unable to load dashboard" message={error} actionLabel="Try again" onAction={() => setRetry((n) => n + 1)} />}
+      {!!error && (hasLoaded.current ? <InlineNotice tone="danger"><Text>Updates unavailable. Showing the last loaded information.</Text>
+        <SecondaryButton label="Try again" onPress={() => setRetry((n) => n + 1)} /></InlineNotice>
+        : <EmptyState title="Unable to load dashboard" message={error} actionLabel="Try again" onAction={() => setRetry((n) => n + 1)} />)}
       {!loading && !error && !operator && <SprayCard>
         <SprayIcon /><SprayHeading>Set up your spray service</SprayHeading>
         <SprayMuted>Add your equipment, service radius and rate to receive bookings.</SprayMuted>
         <PrimaryButton label="Set up service" onPress={openSetup} />
       </SprayCard>}
-      {!loading && !error && operator && tab === 'home' && <>
+      {!loading && operator && tab === 'home' && <>
         <View style={[home.nextJobCard, !nextJob && home.nextJobEmpty]}>
           <View style={home.heroHeading}>
             <View style={home.heroIcon}><Ionicons name={nextJob ? 'calendar-outline' : 'time-outline'} size={23} color={colors.primary} /></View>
@@ -243,19 +264,21 @@ export default function SprayOperatorHome({ profile, onProfileChange, onOpenSetu
             <Text style={home.profileEditText}>View bookings</Text><Ionicons name="chevron-forward" size={17} color={colors.primary} />
           </MotionPressable>
         </View>
-        {pending.length > 0 && <View style={home.newRequestCard}>
+        {openRequests.length > 0 && <View style={home.newRequestCard}>
           <MotionPressable style={home.newRequestHeading} onPress={() => setTab('requests')} accessibilityRole="button">
             <View style={home.newRequestIcon}><Ionicons name="notifications" size={21} color={colors.primary} /></View>
             <View style={home.newRequestCopy}>
-              <Text style={home.newRequestTitle}>{pending.length} new request{pending.length === 1 ? '' : 's'}</Text>
-              <Text style={home.cardText}>{pending[0].farmerName || 'Farmer'} · {pending[0].crop} spraying</Text>
+              <Text style={home.newRequestTitle}>{openRequests.length} new request{openRequests.length === 1 ? '' : 's'}</Text>
+              <Text style={home.cardText}>{openRequests[0].farmerName || 'Farmer'} · {openRequests[0].crop} spraying</Text>
             </View>
             <Ionicons name="chevron-forward" size={20} color={colors.primary} />
           </MotionPressable>
-          <View style={home.quickActions}>
-            <MotionPressable style={home.quickAccept} onPress={() => { setDecisionError(''); setDecision({ booking: pending[0], status: 'accepted' }); }} accessibilityRole="button">
+          <View style={[home.quickActions, (fontScale > 1.3 || width < 350) && styles.verticalActions]}>
+            <MotionPressable style={[home.quickAccept, (fontScale > 1.3 || width < 350) && styles.fullAction]} disabled={!responseOpen(openRequests[0])}
+              onPress={() => { setDecisionError(''); setDecision({ booking: openRequests[0], status: 'accepted' }); }} accessibilityRole="button">
               <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>Accept</Text></MotionPressable>
-            <MotionPressable style={home.quickDecline} onPress={() => { setDecisionError(''); setDecision({ booking: pending[0], status: 'declined' }); }} accessibilityRole="button">
+            <MotionPressable style={[home.quickDecline, (fontScale > 1.3 || width < 350) && styles.fullAction]} disabled={!responseOpen(openRequests[0])}
+              onPress={() => { setDecisionError(''); setDecision({ booking: openRequests[0], status: 'declined' }); }} accessibilityRole="button">
               <Text style={home.newRequestTitle}>Decline</Text></MotionPressable>
           </View>
         </View>}
@@ -265,21 +288,23 @@ export default function SprayOperatorHome({ profile, onProfileChange, onOpenSetu
             <Text style={home.cardText}>{operator.available ? 'Receiving nearby spray requests' : 'Go online to receive requests'}</Text>
           </View>
           <MotionPressable accessibilityRole="switch" accessibilityLabel="Accept spray requests" accessibilityState={{ checked: operator.available, disabled: availabilitySaving }}
-            disabled={availabilitySaving} onPress={() => { void changeAvailability(!operator.available); }} style={[home.switch, operator.available && home.switchOn]}>
-            <View style={[home.switchThumb, operator.available && home.switchThumbOn]} />
+            disabled={availabilitySaving} onPress={() => { void changeAvailability(!operator.available); }} style={styles.switchTarget}>
+            <View style={[home.switch, operator.available && home.switchOn]}>
+              <View style={[home.switchThumb, operator.available && home.switchThumbOn]} />
+            </View>
           </MotionPressable>
         </View>
         {!!availabilityError && <InlineNotice tone="danger"><Text>{availabilityError}</Text></InlineNotice>}
         <View style={home.sectionHeader}><Text style={home.sectionTitle}>Upcoming work</Text></View>
         {upcoming.slice(1).map(homeBookingCard)}
         {!upcoming.length && <SprayMuted>No upcoming confirmed bookings.</SprayMuted>}
-        {!pending.length && <View style={home.sectionHeader}><Text style={home.sectionTitle}>Requests</Text><Text style={home.sectionMeta}>No new requests</Text></View>}
+        {!openRequests.length && <View style={home.sectionHeader}><Text style={home.sectionTitle}>Requests</Text><Text style={home.sectionMeta}>No new requests</Text></View>}
       </>}
-      {!loading && !error && operator && tab === 'requests' && <>
-        <View style={[bookingStyles.tabs, { marginHorizontal: 0 }]} accessibilityRole="tablist">
+      {!loading && operator && tab === 'requests' && <>
+        <View style={[bookingStyles.tabs, { marginHorizontal: 0 }, (fontScale > 1.3 || width < 350) && styles.verticalTabs]} accessibilityRole="tablist">
           {(['awaiting', 'past'] as const).map((value) => <TabPressable key={value} accessibilityRole="tab"
             accessibilityState={{ selected: requestBucket === value }} onPress={() => setRequestBucket(value)}
-            style={[bookingStyles.tab, requestBucket === value && bookingStyles.tabSelected]}>
+            style={[bookingStyles.tab, (fontScale > 1.3 || width < 350) && styles.verticalTab, requestBucket === value && bookingStyles.tabSelected]}>
             <Text style={requestBucket === value ? bookingStyles.tabTextSelected : bookingStyles.tabText}>{value === 'awaiting' ? 'Awaiting' : 'Past'}</Text>
             <Text style={bookingStyles.tabCount}>{value === 'awaiting' ? pending.length : closedRequests.length}</Text>
           </TabPressable>)}
@@ -289,11 +314,11 @@ export default function SprayOperatorHome({ profile, onProfileChange, onOpenSetu
           message={requestBucket === 'awaiting' ? 'Farmer requests will appear here when they arrive.' : 'Declined and expired requests appear here.'} />}
         {(requestBucket === 'awaiting' ? pending : closedRequests).map(bookingCard)}
       </>}
-      {!loading && !error && operator && tab === 'bookings' && <>
-        <View style={[bookingStyles.tabs, { marginHorizontal: 0 }]} accessibilityRole="tablist">
+      {!loading && operator && tab === 'bookings' && <>
+        <View style={[bookingStyles.tabs, { marginHorizontal: 0 }, (fontScale > 1.3 || width < 360) && styles.verticalTabs]} accessibilityRole="tablist">
           {(['upcoming', 'pending', 'past'] as const).map((value) => <TabPressable key={value} accessibilityRole="tab"
             accessibilityState={{ selected: bookingBucket === value }} onPress={() => setBookingBucket(value)}
-            style={[bookingStyles.tab, bookingBucket === value && bookingStyles.tabSelected]}>
+            style={[bookingStyles.tab, (fontScale > 1.3 || width < 360) && styles.verticalTab, bookingBucket === value && bookingStyles.tabSelected]}>
             <Text style={bookingBucket === value ? bookingStyles.tabTextSelected : bookingStyles.tabText}>{value === 'upcoming' ? 'Upcoming' : value === 'pending' ? 'Pending' : 'Past'}</Text>
             <Text style={bookingStyles.tabCount}>{value === 'upcoming' ? upcoming.length : value === 'pending' ? pending.length : pastBookings.length}</Text>
           </TabPressable>)}
@@ -303,16 +328,16 @@ export default function SprayOperatorHome({ profile, onProfileChange, onOpenSetu
           message={bookingBucket === 'upcoming' ? 'Accepted spray jobs will appear here.' : bookingBucket === 'pending' ? 'Requests awaiting your response appear here.' : 'Previous bookings will appear here.'} />}
         {(bookingBucket === 'upcoming' ? upcoming : bookingBucket === 'pending' ? pending : pastBookings).map(bookingCard)}
       </>}
-      {!loading && !error && operator && tab === 'profile' && <>
+      {!loading && operator && tab === 'profile' && <>
         <View style={home.profileHero}>
           <View style={home.avatar}><Text style={home.avatarText}>{operator.name.charAt(0).toUpperCase()}</Text></View>
           <Text style={home.profileName}>{operator.name}</Text>
         </View>
         <View style={home.detailCard}>
-          <ServiceDetailRow icon="tools" label="Equipment" value={operator.equipment} />
-          <ServiceDetailRow icon="wallet-outline" label="Rate" value={`${sprayMoney(operator.ratePerAcre)} / acre`} />
-          <ServiceDetailRow icon="map-marker-outline" label="Work location" value={operator.area || 'Not set'} />
-          <ServiceDetailRow icon="map-marker-outline" label="Travel up to" value={`${operator.serviceRadiusKm} km`} />
+          <SprayRow label="Equipment" value={operator.equipment} />
+          <SprayRow label="Rate" value={`${sprayMoney(operator.ratePerAcre)} / acre`} />
+          <SprayRow label="Profile location" value={operator.area || 'Not set'} />
+          <SprayRow label="Service radius" value={`${operator.serviceRadiusKm} km`} />
         </View>
       </>}
       {tab === 'profile' && (onSwitchRole || onAddProfile || onSignOut) && <SprayCard>
@@ -329,7 +354,7 @@ export default function SprayOperatorHome({ profile, onProfileChange, onOpenSetu
         ['home', 'Home', 'home-outline'], ['requests', 'Requests', 'notifications-outline'],
         ['bookings', 'Bookings', 'reader-outline'], ['profile', 'Profile', 'person-outline'],
       ] as const).map(([id, label, icon]) => <RoleTabButton key={id} label={label} icon={icon} selected={tab === id}
-        badgeCount={id === 'requests' ? pending.length : 0} onPress={() => setTab(id)} />)}
+        badgeCount={id === 'requests' ? openRequests.length : 0} onPress={() => setTab(id)} />)}
     </View>
     {onSignOut && <LogoutConfirmModal visible={logoutVisible} onCancel={() => setLogoutVisible(false)}
       onConfirm={() => { setLogoutVisible(false); onSignOut(); }} />}
@@ -342,6 +367,11 @@ export default function SprayOperatorHome({ profile, onProfileChange, onOpenSetu
 }
 
 const styles = StyleSheet.create({
+  verticalActions: { flexDirection: 'column' },
+  fullAction: { flex: 0, minHeight: 46 },
+  switchTarget: { minHeight: 44, minWidth: 48, alignItems: 'center', justifyContent: 'center' },
+  verticalTabs: { flexDirection: 'column' },
+  verticalTab: { flex: 0, flexBasis: 'auto', minHeight: 44, paddingHorizontal: 12 },
   page: { flex: 1 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   copy: { flex: 1 },

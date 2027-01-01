@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { tractorReplyDeadline } from '../api/offer-time';
-import { ActivityIndicator, AppState, Image, Linking, Modal, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, AppState, BackHandler, Image, Linking, Modal, Platform, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import * as Location from 'expo-location';
 import Text from './AppText';
 import RoleTabButton, { roleNavigationStyles } from './RoleTabButton';
@@ -29,6 +29,7 @@ import RateFarmerScreen from './RateFarmerScreen';
 import { appHeader, appHeaderButton, colors } from '../theme';
 import { updateTractorLocation } from '../api/profile';
 import BookingChat from './BookingChat';
+import BookingContact from './BookingContact';
 import TractorJourneyCard, { tractorJourneyLabel } from './TractorJourneyCard';
 import { formatTractorDuration } from '../api/tractor-duration';
 import type { ReportTarget } from './supportTypes';
@@ -36,6 +37,11 @@ import { MotionPressable, PrimaryButton as SharedPrimaryButton, SecondaryButton 
 import { RequestErrorState, RequestLoadingState } from './RequestState';
 
 const Pressable = MotionPressable;
+
+function useCompactLabourLayout() {
+  const { width, fontScale } = useWindowDimensions();
+  return width / Math.max(1, fontScale) < 400;
+}
 
 type Props = {
   workerId: string;
@@ -148,6 +154,9 @@ function workerRequestStatusLabel(item: WorkerRequest, detail = false): string {
 }
 
 export default function LabourRequestsScreen({ workerId, initialRequestId, bookingsMode = false, tractorMode = false, showBookingTabs = false, onBackToHome, onOpenBookings, onOpenProfile, onOpenRequests, onReportUser }: Props) {
+  const compactLayout = useCompactLabourLayout();
+  const { width, fontScale } = useWindowDimensions();
+  const stackTabs = width < 330 || fontScale > 1.3;
   const [bucket, setBucket] = useState<WorkerRequestBucket>(() => bookingsMode ? 'accepted' : 'new');
   const [requests, setRequests] = useState<Record<WorkerRequestBucket, WorkerRequest[]>>({
     new: [],
@@ -160,6 +169,7 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
   const [farmerRatingSummary, setFarmerRatingSummary] = useState<FarmerRatingSummary | null>(null);
   const [ratingFarmer, setRatingFarmer] = useState(false);
   const [detailsLoading, setDetailsLoading] = useState(false);
+  const [detailsLoadFailed, setDetailsLoadFailed] = useState(false);
   const [detailsExpanded, setDetailsExpanded] = useState(false);
   const [progressRefreshFailedFor, setProgressRefreshFailedFor] = useState<string | null>(null);
   const [progressRefreshingFor, setProgressRefreshingFor] = useState<string | null>(null);
@@ -170,10 +180,15 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
   const [completeTractorOpen, setCompleteTractorOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState<BookingCancellationReason | null>(null);
   const [loading, setLoading] = useState(true);
+  const [hasLoadedRequests, setHasLoadedRequests] = useState(false);
   const [responding, setResponding] = useState(false);
   const [error, setError] = useState('');
   const [clock, setClock] = useState(Date.now());
+  const responseInFlight = useRef(false);
   const refreshingRequests = useRef(false);
+  const reloadRequested = useRef(false);
+  const requestGeneration = useRef(0);
+  const detailGeneration = useRef(0);
   const focusedRequestHandled = useRef<string | null>(null);
   const mutationKeys = useRef(new Map<string, string>());
   const progressRevision = useRef(0);
@@ -194,7 +209,11 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
   }
 
   async function loadRequests(showSpinner = true, silent = false) {
-    if (refreshingRequests.current) return;
+    if (refreshingRequests.current) {
+      reloadRequested.current = true;
+      return;
+    }
+    const generation = requestGeneration.current;
     refreshingRequests.current = true;
     if (showSpinner) setLoading(true);
     if (!silent) setError('');
@@ -202,16 +221,28 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
       const [newRequests, acceptedRequests, pastRequests] = await Promise.all(
         buckets.map((view) => fetchWorkerRequests(workerId, view)),
       );
+      if (generation !== requestGeneration.current) return;
       setRequests({ new: newRequests, accepted: acceptedRequests, past: pastRequests });
+      setHasLoadedRequests(true);
     } catch (loadError) {
-      if (!silent) setError(loadError instanceof Error ? loadError.message : 'Could not load requests. Please try again.');
+      if (generation === requestGeneration.current && !silent) setError(loadError instanceof Error ? loadError.message : 'Could not load requests. Please try again.');
     } finally {
-      if (showSpinner) setLoading(false);
-      refreshingRequests.current = false;
+      if (generation === requestGeneration.current) {
+        if (showSpinner) setLoading(false);
+        refreshingRequests.current = false;
+        if (reloadRequested.current) {
+          reloadRequested.current = false;
+          void loadRequests();
+        }
+      }
     }
   }
 
   useEffect(() => {
+    setHasLoadedRequests(false);
+    setRequests({ new: [], accepted: [], past: [] });
+    setSelectedRequest(null);
+    setBucket(bookingsMode ? 'accepted' : 'new');
     void loadRequests();
     const interval = setInterval(() => {
       if (AppState.currentState === 'active') void loadRequests(false);
@@ -220,10 +251,33 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
       if (state === 'active') void loadRequests(false);
     });
     return () => {
+      requestGeneration.current += 1;
+      detailGeneration.current += 1;
+      refreshingRequests.current = false;
+      reloadRequested.current = false;
       clearInterval(interval);
       subscription.remove();
     };
   }, [workerId]);
+
+  function closeRequestDetails() {
+    detailGeneration.current += 1;
+    setSelectedRequest(null);
+    setBookingDetails(null);
+    setDetailsLoading(false);
+    setDetailsLoadFailed(false);
+    setError('');
+    setBucket(bookingsMode ? 'accepted' : 'new');
+  }
+
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !selectedRequest || acceptOpen || declineOpen || cancelOpen || completeTractorOpen || ratingFarmer) return undefined;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      closeRequestDetails();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [selectedRequest, acceptOpen, declineOpen, cancelOpen, completeTractorOpen, ratingFarmer, bookingsMode]);
 
   useEffect(() => {
     const interval = setInterval(() => setClock(Date.now()), 1000);
@@ -321,8 +375,11 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
   }, [initialRequestId, loading, requests]);
 
   async function openRequestDetails(request: WorkerRequest) {
+    const generation = ++detailGeneration.current;
     progressRevision.current += 1;
     setDetailsExpanded(false);
+    setDetailsLoading(false);
+    setDetailsLoadFailed(false);
     setProgressRefreshFailedFor(null);
     setSelectedRequest(request);
     setBookingDetails(null);
@@ -335,19 +392,23 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
     setDetailsLoading(true);
     try {
       const [ratingSummary, details, review] = await Promise.all([
-        request.farmer ? fetchFarmerRatingSummary(request.farmer.id) : Promise.resolve(null),
+        request.farmer ? fetchFarmerRatingSummary(request.farmer.id).catch(() => null) : Promise.resolve(null),
         hasBooking ? fetchBookingDetails(request.request.id, workerId, workerId) : Promise.resolve(null),
         hasBooking && request.bookingStatus === 'completed'
-          ? fetchBookingFarmerReview(request.request.id, workerId, workerId)
+          ? fetchBookingFarmerReview(request.request.id, workerId, workerId).catch(() => null)
           : Promise.resolve(null),
       ]);
+      if (generation !== detailGeneration.current) return;
       setFarmerRatingSummary(ratingSummary);
       setBookingDetails(details);
       setBookingFarmerReview(review);
     } catch (detailsError) {
-      setError(detailsError instanceof Error ? detailsError.message : 'Could not load booking details.');
+      if (generation === detailGeneration.current) {
+        setDetailsLoadFailed(true);
+        setError(detailsError instanceof Error ? detailsError.message : 'Could not load booking details.');
+      }
     } finally {
-      setDetailsLoading(false);
+      if (generation === detailGeneration.current) setDetailsLoading(false);
     }
   }
 
@@ -480,14 +541,27 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
     void loadRequests(false, true);
   }
 
+  function canRespond(request: WorkerRequest) {
+    if (request.request.serviceType === 'tractor') return true;
+    const latest = requests.new.find((item) => item.request.id === request.request.id);
+    return Boolean(latest && latest.responseStatus === 'pending' && latest.request.status === 'open'
+      && new Date(latest.expiresAt).getTime() > Date.now());
+  }
+
   function beginAccept(request: WorkerRequest) {
+    if (responseInFlight.current || !canRespond(request)) return;
     setSelectedRequest(request);
     setAcceptOpen(true);
     setError('');
   }
 
   async function submitResponse(status: 'accepted' | 'declined') {
-    if (!selectedRequest || (status === 'declined' && !declineReason)) return;
+    if (!selectedRequest || responseInFlight.current || (status === 'declined' && !declineReason)) return;
+    if (!canRespond(selectedRequest)) {
+      setError('This request is no longer available. Close this dialog and refresh requests.');
+      return;
+    }
+    responseInFlight.current = true;
     const acceptedTractorRequest = status === 'accepted' && selectedRequest.request.serviceType === 'tractor'
       ? selectedRequest.request.id
       : null;
@@ -518,6 +592,7 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
     } catch (responseError) {
       setError(responseError instanceof Error ? responseError.message : 'Could not save your response. Please try again.');
     } finally {
+      responseInFlight.current = false;
       setResponding(false);
     }
   }
@@ -560,7 +635,7 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
     <View style={styles.header}>
       <Pressable
         style={styles.backButton}
-        onPress={detail ? () => setSelectedRequest(null) : onBackToHome}
+        onPress={detail ? closeRequestDetails : onBackToHome}
         accessibilityRole="button"
         accessibilityLabel={detail ? bookingsMode ? 'Back to bookings' : 'Back to requests' : homeBackLabel}
       >
@@ -570,7 +645,7 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
         <Text style={styles.heading}>{detail ? bookingsMode ? 'Booking details' : 'Request details' : bookingsMode ? 'Bookings' : 'Requests'}</Text>
         {!detail && <Text style={styles.subtitle}>{bookingsMode ? (tractorMode ? 'Your tractor bookings.' : 'Your bookings.') : 'Work requests from farmers.'}</Text>}
       </View>
-      {!detail && <View style={styles.headerEndSpacer} />}
+      {!detail && !compactLayout && <View style={styles.headerEndSpacer} />}
     </View>
 
     {detail ? <ScrollView contentContainerStyle={styles.detailContent} showsVerticalScrollIndicator={false}>
@@ -612,6 +687,8 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
         </Text>}
       </View>
       {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
+      {detailsLoadFailed && <DetailAction icon="refresh-outline" label="Retry booking details"
+        onPress={() => { void openRequestDetails(detail); }} disabled={detailsLoading} />}
       {progressRefreshFailedFor === detail.request.id && <View style={styles.refreshNotice}>
         <Text style={styles.helperText} accessibilityRole="alert">Progress saved. Booking details could not be refreshed.</Text>
         <DetailAction icon="refresh-outline" label={progressRefreshingFor === detail.request.id ? 'Refreshing…' : 'Retry refresh'}
@@ -620,11 +697,13 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
       {detail.request.serviceType === 'tractor' && detail.responseStatus !== 'accepted'
         && <Text style={styles.helperText}>The exact farm location is shared only after you accept.</Text>}
       {detailsLoading && <View style={styles.loadingRow}><ActivityIndicator color={colors.primary} /><Text style={styles.helperText}>Loading booking contact…</Text></View>}
-      {detail.responseStatus === 'pending' && detail.request.status === 'open' && <View style={styles.detailActions}>
+      {detail.responseStatus === 'pending' && detail.request.status === 'open' && canRespond(detail) && <View style={styles.detailActions}>
         {detail.request.serviceType === 'tractor' && <Text style={styles.helperText}>{tractorReplyDeadline(detail.expiresAt)} · One driver at a time.</Text>}
         <PrimaryButton label="Accept" onPress={() => beginAccept(detail)} disabled={responding} />
         <SecondaryButton label="Decline" onPress={() => { setDeclineReason(null); setDeclineOpen(true); }} disabled={responding} />
       </View>}
+      {detail.responseStatus === 'pending' && detail.request.serviceType !== 'tractor' && !canRespond(detail)
+        && <Text style={styles.helperText} accessibilityRole="alert">This request is no longer available. Return to requests to refresh.</Text>}
       {detail.responseStatus === 'pending' && detail.request.serviceType === 'tractor' && detail.request.status === 'filled'
         && <Text style={styles.helperText}>This offer is no longer available because another driver accepted it.</Text>}
       {detail.responseStatus === 'accepted' && detail.bookingStatus === 'confirmed'
@@ -688,6 +767,8 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
           ? ['I am on the way.', 'Please confirm the farm entrance.', 'I have arrived at the farm.']
           : ['I am on the way.', 'Please share the exact farm location.', 'I will call when I arrive.']}
       />}
+      {detail.responseStatus === 'accepted' && bookingDetails && bookingDetails.booking.status !== 'cancelled' && <BookingContact
+        person="farmer" phone={bookingDetails.farmer.phone} onCall={() => { if (selectedRequest) void callFarmer(selectedRequest); }} busy={responding} />}
       {!!farmerRatingSummary?.reviews.length && <View style={styles.farmerReviewsCard}>
         <Text style={styles.farmerReviewsTitle}>Worker feedback</Text>
         {farmerRatingSummary.reviews.map((review) => <View key={review.id} style={styles.farmerReviewRow}>
@@ -700,10 +781,10 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
         Reason: {declineReasonLabel(detail.declineReason)}
       </Text>}
     </ScrollView> : <>
-      {visibleBuckets.length > 1 && <View style={styles.tabs} accessibilityRole="tablist">
+      {visibleBuckets.length > 1 && <View style={[styles.tabs, compactLayout && styles.compactTabs, stackTabs && styles.stackedTabs]} accessibilityRole="tablist">
         {visibleBuckets.map((value) => <Pressable
           key={value}
-          style={[styles.tab, bucket === value && styles.tabSelected]}
+          style={[styles.tab, compactLayout && styles.compactTab, stackTabs && styles.stackedTab, bucket === value && styles.tabSelected]}
           onPress={() => { setBucket(value); setError(''); }}
           accessibilityRole="tab"
           accessibilityState={{ selected: bucket === value }}
@@ -716,10 +797,11 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
           </View>
         </Pressable>)}
       </View>}
-      <ScrollView contentContainerStyle={styles.listContent} showsVerticalScrollIndicator={false}>
+      <ScrollView key={bucket} contentContainerStyle={styles.listContent} showsVerticalScrollIndicator={false}>
         {!!error && <RequestErrorState message={error} onRetry={() => { void loadRequests(); }} compact />}
         {loading ? <RequestLoadingState label="Loading requests…" />
-          : activeRequests.length === 0 ? <View style={styles.emptyCard}>
+          : !hasLoadedRequests ? null
+          : activeRequests.length === 0 && !error ? <View style={styles.emptyCard}>
             <Icon name={bucket === 'new' ? 'mail-open-outline' : bucket === 'accepted' ? 'checkmark-circle-outline' : 'time-outline'} size={34} color={colors.primary} />
             <Text style={styles.emptyTitle}>{bookingsMode ? bucket === 'accepted' ? 'No upcoming bookings' : 'No past bookings' : bucket === 'new' ? 'No new requests' : bucket === 'accepted' ? 'No accepted requests' : 'No past requests'}</Text>
             <Text style={styles.emptyText}>{bookingsMode ? (tractorMode ? 'Accepted tractor jobs will appear here.' : 'Accepted bookings will appear here.') : bucket === 'new' ? 'Farmer requests appear here.' : 'Past requests appear here.'}</Text>
@@ -733,6 +815,7 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
             onCall={() => { void callFarmer(item); }}
             onDecline={() => { setSelectedRequest(item); setDeclineReason(null); setDeclineOpen(true); setError(''); }}
             responding={responding}
+            canRespond={canRespond(item)}
           />)}
       </ScrollView>
     </>}
@@ -746,17 +829,17 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
     </View>}
 
     <Modal transparent animationType="slide" visible={completeTractorOpen} onRequestClose={() => setCompleteTractorOpen(false)}>
-      <View style={styles.modalBackdrop}><View style={styles.modalSheet}>
+      <View style={styles.modalBackdrop}><ScrollView style={styles.modalScroll} contentContainerStyle={styles.modalSheet}>
         <Text style={styles.modalTitle}>Complete this job?</Text>
         <Text style={styles.helperText}>The farmer will see that this work is completed.</Text>
         <PrimaryButton label="Confirm completion" onPress={() => { void advanceTractorProgress(); }} disabled={responding} loading={responding} />
         <SecondaryButton label="Go back" onPress={() => setCompleteTractorOpen(false)} disabled={responding} />
         {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
-      </View></View>
+      </ScrollView></View>
     </Modal>
-    <Modal transparent animationType="slide" visible={acceptOpen} onRequestClose={() => setAcceptOpen(false)}>
+    <Modal transparent animationType="slide" visible={acceptOpen} onRequestClose={() => { if (!responding) setAcceptOpen(false); }}>
       <View style={styles.modalBackdrop}>
-        <View style={styles.modalSheet}>
+        <ScrollView style={styles.modalScroll} contentContainerStyle={styles.modalSheet}>
           <Text style={styles.modalTitle}>Accept this work?</Text>
           {selectedRequest && <View style={styles.acceptSummary}>
             {selectedRequest.request.serviceType !== 'tractor' && <SummaryValue label="People" value={`${acceptingPeopleCount}`} />}
@@ -772,27 +855,28 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
               : <SummaryValue label="Date" value={formatDateRange(selectedRequest.request.startDate, selectedRequest.request.endDate)} />}
             <SummaryValue label="Distance" value={distanceLabel(selectedRequest.distanceKm, selectedRequest.distanceIsApproximate)} last />
           </View>}
+          {selectedRequest && !canRespond(selectedRequest) && <Text style={styles.errorText} accessibilityRole="alert">This request is no longer available.</Text>}
           {noPlacesRemain && <Text style={styles.errorText}>No places remain. Refresh and try again.</Text>}
           {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
           <Pressable
             testID="worker-request-confirm-accept"
-            style={[styles.primaryButton, (noPlacesRemain || responding) && styles.buttonDisabled]}
+            style={[styles.primaryButton, (noPlacesRemain || responding || Boolean(selectedRequest && !canRespond(selectedRequest))) && styles.buttonDisabled]}
             onPress={() => { void submitResponse('accepted'); }}
-            disabled={noPlacesRemain || responding}
+            disabled={noPlacesRemain || responding || Boolean(selectedRequest && !canRespond(selectedRequest))}
             accessibilityRole="button"
           >
             {responding && <ActivityIndicator color="#FFFFFF" />}
             <Text style={styles.primaryButtonText}>{responding ? 'Saving…' : selectedRequest?.request.serviceType === 'tractor' ? 'Accept offer' : `Accept · ${acceptingPeopleCount} ${acceptingPeopleCount === 1 ? 'person' : 'people'}`}</Text>
           </Pressable>
-          <Pressable style={styles.secondaryButton} onPress={() => setAcceptOpen(false)} accessibilityRole="button">
+          <Pressable style={styles.secondaryButton} onPress={() => setAcceptOpen(false)} disabled={responding} accessibilityRole="button">
             <Text style={styles.secondaryButtonText}>Go back</Text>
           </Pressable>
-        </View>
+        </ScrollView>
       </View>
     </Modal>
-    <Modal transparent animationType="slide" visible={declineOpen} onRequestClose={() => setDeclineOpen(false)}>
+    <Modal transparent animationType="slide" visible={declineOpen} onRequestClose={() => { if (!responding) setDeclineOpen(false); }}>
       <View style={styles.modalBackdrop}>
-        <View style={styles.modalSheet}>
+        <ScrollView style={styles.modalScroll} contentContainerStyle={styles.modalSheet}>
           <Text style={styles.modalTitle}>Why are you declining?</Text>
           {(selectedRequest?.request.serviceType === 'tractor' ? tractorDeclineReasons : labourDeclineReasons).map((reason) => <Pressable
             key={reason.value}
@@ -806,26 +890,27 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
               {declineReason === reason.value && <View style={styles.radioDot} />}
             </View>
           </Pressable>)}
+          {selectedRequest && !canRespond(selectedRequest) && <Text style={styles.errorText} accessibilityRole="alert">This request is no longer available.</Text>}
           {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
           <Pressable
             testID="worker-request-confirm-decline"
-            style={[styles.primaryButton, (!declineReason || responding) && styles.buttonDisabled]}
+            style={[styles.primaryButton, (!declineReason || responding || Boolean(selectedRequest && !canRespond(selectedRequest))) && styles.buttonDisabled]}
             onPress={() => { void submitResponse('declined'); }}
-            disabled={!declineReason || responding}
+            disabled={!declineReason || responding || Boolean(selectedRequest && !canRespond(selectedRequest))}
             accessibilityRole="button"
           >
             {responding && <ActivityIndicator color="#FFFFFF" />}
             <Text style={styles.primaryButtonText}>{responding ? 'Saving…' : 'Decline request'}</Text>
           </Pressable>
-          <Pressable style={styles.secondaryButton} onPress={() => setDeclineOpen(false)} accessibilityRole="button">
+          <Pressable style={styles.secondaryButton} onPress={() => setDeclineOpen(false)} disabled={responding} accessibilityRole="button">
             <Text style={styles.secondaryButtonText}>Go back</Text>
           </Pressable>
-        </View>
+        </ScrollView>
       </View>
     </Modal>
     <Modal transparent animationType="slide" visible={cancelOpen} onRequestClose={() => setCancelOpen(false)}>
       <View style={styles.modalBackdrop}>
-        <View style={styles.modalSheet}>
+        <ScrollView style={styles.modalScroll} contentContainerStyle={styles.modalSheet}>
           <Text style={styles.modalTitle}>{selectedRequest?.request.serviceType === 'tractor' ? 'Cancel this job?' : 'Cancel this booking?'}</Text>
           <Text style={styles.helperText}>{bookingDetails?.farmer.name ?? 'The farmer'} will be told right away. Please choose a reason.</Text>
           {(selectedRequest?.request.serviceType === 'tractor' ? tractorCancellationReasons : labourCancellationReasons).map((reason) => <Pressable
@@ -843,14 +928,14 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
             <Text style={styles.primaryButtonText}>{responding ? 'Saving…' : 'Yes, cancel'}</Text>
           </Pressable>
           <Pressable style={styles.secondaryButton} onPress={() => setCancelOpen(false)} accessibilityRole="button"><Text style={styles.secondaryButtonText}>{selectedRequest?.request.serviceType === 'tractor' ? 'Keep job' : 'Keep booking'}</Text></Pressable>
-        </View>
+        </ScrollView>
       </View>
     </Modal>
   </View>;
 
 }
 
-function RequestCard({ item, bucket, now, onOpen, onAccept, onCall, onDecline, responding }: {
+function RequestCard({ item, bucket, now, onOpen, onAccept, onCall, onDecline, responding, canRespond = true }: {
   item: WorkerRequest;
   bucket: WorkerRequestBucket;
   now: number;
@@ -859,7 +944,9 @@ function RequestCard({ item, bucket, now, onOpen, onAccept, onCall, onDecline, r
   onCall: () => void;
   onDecline: () => void;
   responding: boolean;
+  canRespond?: boolean;
 }) {
+  const compactLayout = useCompactLabourLayout();
   const farmerName = item.farmer?.name || 'Farmer profile unavailable';
   return <View style={styles.requestCard}>
     {bucket === 'new' && <View style={styles.newRequestLabel}>
@@ -897,20 +984,18 @@ function RequestCard({ item, bucket, now, onOpen, onAccept, onCall, onDecline, r
     </Pressable>}
     {bucket === 'new' && <Text style={styles.deadlineText}>{item.request.serviceType === 'tractor'
       ? tractorReplyDeadline(item.expiresAt) : countdown(item.expiresAt, now)}</Text>}
-    {bucket === 'new' ? <View style={styles.actionRow}>
-      <Pressable testID="worker-request-accept" style={[styles.acceptButton, responding && styles.buttonDisabled]} onPress={onAccept} disabled={responding} accessibilityRole="button">
+    {bucket === 'new' && !canRespond ? <Text style={styles.helperText}>This request is no longer available.</Text>
+      : bucket === 'new' ? <View style={[styles.actionRow, compactLayout && styles.compactActionRow]}>
+      <Pressable testID="worker-request-accept" style={[styles.acceptButton, compactLayout && styles.fullWidthAction, responding && styles.buttonDisabled]} onPress={onAccept} disabled={responding} accessibilityRole="button">
         {responding && <ActivityIndicator color="#FFFFFF" />}
         <Text style={styles.acceptButtonText}>{responding ? 'Saving…' : 'Accept'}</Text>
       </Pressable>
-      <Pressable testID="worker-request-decline" style={styles.declineButton} onPress={onDecline} disabled={responding} accessibilityRole="button">
+      <Pressable testID="worker-request-decline" style={[styles.declineButton, compactLayout && styles.fullWidthAction]} onPress={onDecline} disabled={responding} accessibilityRole="button">
         <Text style={styles.declineButtonText}>Decline</Text>
       </Pressable>
     </View> : item.responseStatus === 'accepted' && item.bookingStatus === 'confirmed'
-      ? <View style={styles.actionRow}>
-        <Pressable style={[styles.acceptButton, responding && styles.buttonDisabled]} onPress={onCall} disabled={responding} accessibilityRole="button">
-          {responding ? <ActivityIndicator color="#FFFFFF" /> : <Icon name="call-outline" color="#FFFFFF" />}
-          <Text style={styles.acceptButtonText}>{responding ? 'Opening…' : 'Call farmer'}</Text>
-        </Pressable>
+      ? <View style={{ gap: 8 }}>
+        <BookingContact person="farmer" phone={item.farmer?.phone} onCall={onCall} busy={responding} />
         <Pressable style={styles.declineButton} onPress={onOpen} accessibilityRole="button"><Text style={styles.declineButtonText}>Details</Text></Pressable>
       </View>
       : <StatusBadge label={workerRequestStatusLabel(item)} />}
@@ -926,10 +1011,11 @@ function DetailRow({ icon, label, value, last = false }: {
   value: string;
   last?: boolean;
 }) {
-  return <View style={[styles.detailRow, last && styles.detailRowLast]}>
+  const compactLayout = useCompactLabourLayout();
+  return <View style={[styles.detailRow, compactLayout && styles.compactValueRow, last && styles.detailRowLast]}>
     <Icon name={icon} color={colors.text} />
     <Text style={styles.detailLabel}>{label}</Text>
-    <Text style={styles.detailValue}>{value}</Text>
+    <Text style={[styles.detailValue, compactLayout && styles.compactValueText]}>{value}</Text>
   </View>;
 }
 
@@ -947,9 +1033,10 @@ function DetailAction({ icon, label, onPress, disabled }: {
 }
 
 function SummaryValue({ label, value, last = false }: { label: string; value: string; last?: boolean }) {
-  return <View style={[styles.summaryValueRow, last && styles.summaryValueRowLast]}>
+  const compactLayout = useCompactLabourLayout();
+  return <View style={[styles.summaryValueRow, compactLayout && styles.compactValueRow, last && styles.summaryValueRowLast]}>
     <Text style={styles.summaryValueLabel}>{label}</Text>
-    <Text style={styles.summaryValueText} numberOfLines={2}>{value}</Text>
+    <Text style={[styles.summaryValueText, compactLayout && styles.compactValueText]}>{value}</Text>
   </View>;
 }
 
@@ -965,16 +1052,24 @@ const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: 'transparent' },
   header: { ...appHeader },
   backButton: { ...appHeaderButton },
-  headerCopy: { flex: 1 },
+  headerCopy: { flex: 1, minWidth: 0 },
   heading: { color: colors.text, fontSize: 28, lineHeight: 34, fontWeight: '800', letterSpacing: -0.6 },
   subtitle: { color: colors.muted, fontSize: 14, lineHeight: 20, marginTop: 2 },
   headerEndSpacer: { width: 44, height: 44 },
   tabs: { flexDirection: 'row', gap: 4, marginHorizontal: 20, marginBottom: 4, padding: 4, borderRadius: 17, backgroundColor: colors.surfaceMuted },
-  tab: { minHeight: 46, flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, borderRadius: 13 },
+  tab: { minHeight: 46, flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, borderRadius: 13 },
+  compactTabs: { alignItems: 'stretch', marginHorizontal: 12 },
+  compactTab: { flexDirection: 'column', paddingVertical: 8, paddingHorizontal: 2 },
+  stackedTabs: { flexDirection: 'column' },
+  stackedTab: { flex: 0, flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 12 },
+  compactActionRow: { flexDirection: 'column' },
+  fullWidthAction: { flex: 0, width: '100%', paddingVertical: 10 },
+  compactValueRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', paddingVertical: 10 },
+  compactValueText: { flexBasis: '100%', flexGrow: 0, flexShrink: 1, maxWidth: '100%', textAlign: 'left' },
   tabSelected: { backgroundColor: colors.surface },
   tabText: { color: colors.muted, fontSize: 15, fontWeight: '600' },
   tabTextSelected: { color: colors.text, fontWeight: '700' },
-  countBadge: { minWidth: 24, height: 24, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6, borderRadius: 12, backgroundColor: colors.border },
+  countBadge: { minWidth: 20, height: 22, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, borderRadius: 11, backgroundColor: colors.border },
   countBadgeSelected: { backgroundColor: colors.primarySoft },
   countText: { color: colors.muted, fontSize: 12, fontWeight: '700' },
   countTextSelected: { color: colors.primary },
@@ -990,7 +1085,7 @@ const styles = StyleSheet.create({
   avatar: { width: 56, height: 56, alignItems: 'center', justifyContent: 'center', borderRadius: 28, backgroundColor: colors.surfaceMuted },
   avatarImage: { width: 56, height: 56, borderRadius: 28, backgroundColor: colors.surfaceMuted },
   avatarText: { color: colors.text, fontSize: 23, fontWeight: '700' },
-  cardCopy: { flex: 1 },
+  cardCopy: { flex: 1, minWidth: 0 },
   farmerCopy: { flex: 1 },
   farmerName: { color: colors.text, fontSize: 19, lineHeight: 25, fontWeight: '700' },
   cardMeta: { color: colors.muted, fontSize: 15, lineHeight: 21 },
@@ -1044,7 +1139,7 @@ const styles = StyleSheet.create({
   detailRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 10, borderBottomWidth: 1, borderBottomColor: colors.border },
   detailRowLast: { borderBottomWidth: 0 },
   detailLabel: { flex: 1, color: colors.muted, fontSize: 16 },
-  detailValue: { maxWidth: '60%', color: colors.text, fontSize: 16, fontWeight: '700', textAlign: 'right' },
+  detailValue: { maxWidth: '60%', flexShrink: 1, color: colors.text, fontSize: 16, fontWeight: '700', textAlign: 'right' },
   errorText: { color: colors.danger, fontSize: 14, lineHeight: 20, paddingVertical: 6 },
   detailError: { marginHorizontal: 20 },
   bottomBar: { minHeight: 72, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface },
@@ -1052,7 +1147,8 @@ const styles = StyleSheet.create({
   bottomTabText: { color: colors.muted, fontSize: 13, fontWeight: '600' },
   bottomTabSelected: { color: colors.primary },
   modalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(17, 26, 46, 0.48)' },
-  modalSheet: { gap: 12, padding: 20, paddingBottom: 30, borderTopLeftRadius: 28, borderTopRightRadius: 28, backgroundColor: colors.background },
+  modalScroll: { flexGrow: 0, maxHeight: '90%', borderTopLeftRadius: 28, borderTopRightRadius: 28, backgroundColor: colors.background },
+  modalSheet: { gap: 12, padding: 20, paddingBottom: 30 },
   modalTitle: { color: colors.text, fontSize: 24, lineHeight: 30, fontWeight: '800', marginBottom: 4 },
   acceptSummary: { paddingHorizontal: 14, borderRadius: 18, backgroundColor: colors.surface },
   summaryValueRow: { minHeight: 43, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, borderBottomWidth: 1, borderBottomColor: colors.border },
@@ -1061,8 +1157,8 @@ const styles = StyleSheet.create({
   summaryValueText: { flex: 1, color: colors.text, fontSize: 15, fontWeight: '800', textAlign: 'right' },
   reasonOption: { minHeight: 62, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 17, borderWidth: 1, borderColor: colors.border, borderRadius: 20, backgroundColor: colors.surface },
   reasonOptionSelected: { borderWidth: 2, borderColor: colors.primary },
-  reasonText: { color: colors.text, fontSize: 17, fontWeight: '600' },
-  radio: { width: 28, height: 28, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: '#CBD5E1', borderRadius: 14 },
+  reasonText: { flex: 1, color: colors.text, fontSize: 17, fontWeight: '600' },
+  radio: { flexShrink: 0, width: 28, height: 28, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: '#CBD5E1', borderRadius: 14 },
   radioSelected: { borderColor: colors.primary },
   radioDot: { width: 14, height: 14, borderRadius: 7, backgroundColor: colors.primary },
   primaryButton: { minHeight: 58, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 2, borderRadius: 30, backgroundColor: colors.primary },

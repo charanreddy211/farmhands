@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Pressable as TabPressable, View } from 'react-native';
+import { AppState, Pressable as TabPressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 import AppDialog from './AppDialog';
 import Text from './AppText';
-import { EmptyState, MotionPressable, PrimaryButton, ScreenContainer, ScreenHeader, SecondaryButton } from './ui';
+import { EmptyState, InlineNotice, MotionPressable, PrimaryButton, ScreenContainer, ScreenHeader, SecondaryButton } from './ui';
 import { serviceBookingStyles as bookingStyles } from './servicePresentation';
 import { SprayBookingBadge, SprayCard, SprayHeading, SprayMuted, SprayRequestExpiry, SprayRow, sprayMoney, sprayTimeLabel, useSprayForeground, useSprayPendingTick } from './SprayUI';
 import { cancelSprayBooking, fetchFarmerSprayBookings, fetchSprayOperator, type SprayBooking } from '../api/spray';
@@ -19,6 +19,7 @@ export type SprayBookingsProps = {
 };
 
 export default function SprayBookings({ onBack, onOpenFind, initialBucket = 'upcoming', initialBookingId = null }: SprayBookingsProps) {
+  const { width, fontScale } = useWindowDimensions();
   const [bucket, setBucket] = useState<SprayBookingBucket>(initialBucket);
   const [expandedId, setExpandedId] = useState<string | null>(initialBookingId);
   const [bookings, setBookings] = useState<SprayBooking[]>([]);
@@ -35,6 +36,12 @@ export default function SprayBookings({ onBack, onOpenFind, initialBucket = 'upc
   const knownNames = useRef(new Set<string>());
   const foreground = useSprayForeground();
   const pendingTick = useSprayPendingTick(bookings.some((booking) => booking.status === 'pending'));
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (AppState.currentState === 'active') setRetry((n) => n + 1);
+    }, 30000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -113,17 +120,19 @@ export default function SprayBookings({ onBack, onOpenFind, initialBucket = 'upc
   }
   return <ScreenContainer>
     <ScreenHeader title="Spray bookings" subtitle="View and manage your farm bookings." onBack={onBack} />
-    <View style={[bookingStyles.tabs, { marginHorizontal: 0 }]} accessibilityRole="tablist">
+    <View style={[bookingStyles.tabs, { marginHorizontal: 0 }, (width < 360 || fontScale > 1.3) && styles.verticalTabs]} accessibilityRole="tablist">
       {(['upcoming', 'pending', 'past'] as const).map((value) => <TabPressable key={value} accessibilityRole="tab"
         accessibilityState={{ selected: bucket === value }} onPress={() => setBucket(value)}
-        style={[bookingStyles.tab, bucket === value && bookingStyles.tabSelected]}>
+        style={[bookingStyles.tab, (width < 360 || fontScale > 1.3) && styles.verticalTab, bucket === value && bookingStyles.tabSelected]}>
         <Text style={bucket === value ? bookingStyles.tabTextSelected : bookingStyles.tabText}>{value.charAt(0).toUpperCase() + value.slice(1)}</Text>
         <Text style={bookingStyles.tabCount}>{groups[value].length}</Text>
       </TabPressable>)}
     </View>
     {loading && <EmptyState loading title="Loading" message="Checking your spray bookings." />}
-    {!!error && <EmptyState title="Unable to load bookings" message={error} actionLabel="Try again" onAction={() => setRetry((n) => n + 1)} />}
-    {!loading && !error && <>
+    {!!error && (loaded.current ? <InlineNotice tone="danger"><Text>Updates unavailable. Showing the last loaded bookings.</Text>
+      <SecondaryButton label="Try again" onPress={() => setRetry((n) => n + 1)} /></InlineNotice>
+      : <EmptyState title="Unable to load bookings" message={error} actionLabel="Try again" onAction={() => setRetry((n) => n + 1)} />)}
+    {!loading && (!error || loaded.current) && <>
       {!groups[bucket].length && <EmptyState icon="calendar-outline" title={`No ${bucket} bookings`} message="Your spray requests and bookings will appear here." />}
       {groups[bucket].map(card)}
       {onOpenFind && <PrimaryButton label="Find spray operators" onPress={onOpenFind} />}
@@ -133,3 +142,8 @@ export default function SprayBookings({ onBack, onOpenFind, initialBucket = 'upc
       onConfirm={() => { void cancel(); }} onCancel={() => { if (!inFlight.current) setTarget(null); }} />
   </ScreenContainer>;
 }
+
+const styles = StyleSheet.create({
+  verticalTabs: { flexDirection: 'column' },
+  verticalTab: { flex: 0, flexBasis: 'auto', minHeight: 44, paddingHorizontal: 12 },
+});

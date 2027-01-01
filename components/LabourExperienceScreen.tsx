@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, BackHandler, Image, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, AppState, BackHandler, Image, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Text from './AppText';
 import TabButton, { roleNavigationStyles } from './RoleTabButton';
@@ -99,6 +99,11 @@ function isProfileComplete(profile: UserProfile): boolean {
 }
 
 export default function LabourExperienceScreen({ userId, profile, initialScreen, onBack, onProfileChange, onOpenRequests, onOpenBookings, onOpenGroup, onOpenReviews, onOpenHelpSupport, onOpenReportSupport, onOpenAccountSettings, onSwitchRole, onSignOut }: Props) {
+  const { width, fontScale } = useWindowDimensions();
+  // The calendar needs seven usable touch targets within the content padding.
+  const compactCalendar = Math.min(width, 760) - spacing.xl * 2 < 308 * Math.max(1, fontScale);
+  const compactWeek = Math.min(width, 760) - spacing.xl * 2 - 36 < 336 * Math.max(1, fontScale);
+  const weekColumns = fontScale > 1.3 || width < 300 ? 2 : 4;
   const firstScreen = profile.onboardingComplete && isProfileComplete(profile) ? initialScreen ?? 'home' : 'setup';
   const [screen, setScreen] = useState<Screen | 'setup'>(firstScreen);
   const screenHistory = useRef<Array<Screen | 'setup'>>([]);
@@ -136,6 +141,8 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
   const [bookedDates, setBookedDates] = useState<Set<string>>(() => new Set());
   const [bookingsLoading, setBookingsLoading] = useState(true);
   const [bookingsError, setBookingsError] = useState('');
+  const bookingsRefreshing = useRef(false);
+  const bookingsGeneration = useRef(0);
   const [groupCapacity, setGroupCapacity] = useState(1);
   const [groupEnabled, setGroupEnabled] = useState(false);
   const [groupMemberNames, setGroupMemberNames] = useState<string[]>([]);
@@ -152,6 +159,7 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
   const [profileImageSaving, setProfileImageSaving] = useState(false);
   const [photoSourceOpen, setPhotoSourceOpen] = useState(false);
   const [languagePickerOpen, setLanguagePickerOpen] = useState(false);
+  const quickResponseInFlight = useRef(false);
   const responseIdempotencyKeys = useRef(new Map<string, string>());
 
   function responseKey(requestId: string, status: 'accepted' | 'declined', reason?: RequestDeclineReason): string {
@@ -192,7 +200,12 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
   }, [onBack, screen]);
 
   async function acceptNewRequest() {
-    if (!newRequestPreview) return;
+    if (!newRequestPreview || quickResponseInFlight.current) return;
+    if (new Date(newRequestPreview.expiresAt).getTime() <= Date.now()) {
+      setError('This request has expired. Refresh requests to see current offers.');
+      return;
+    }
+    quickResponseInFlight.current = true;
     setQuickResponding(true);
     setError('');
     try {
@@ -205,12 +218,18 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
     } catch (responseError) {
       setError(responseError instanceof Error ? responseError.message : 'Could not accept this request. Please try again.');
     } finally {
+      quickResponseInFlight.current = false;
       setQuickResponding(false);
     }
   }
 
   async function declineNewRequest(reason: RequestDeclineReason) {
-    if (!newRequestPreview) return;
+    if (!newRequestPreview || quickResponseInFlight.current) return;
+    if (new Date(newRequestPreview.expiresAt).getTime() <= Date.now()) {
+      setError('This request has expired. Refresh requests to see current offers.');
+      return;
+    }
+    quickResponseInFlight.current = true;
     setQuickResponding(true);
     setError('');
     try {
@@ -224,6 +243,7 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
     } catch (responseError) {
       setError(responseError instanceof Error ? responseError.message : 'Could not decline this request. Please try again.');
     } finally {
+      quickResponseInFlight.current = false;
       setQuickResponding(false);
     }
   }
@@ -255,11 +275,14 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
       subscription.remove();
     };
   }, []);
-  async function refreshBookedDates() {
-    setBookingsLoading(true);
-    setBookingsError('');
+  async function refreshBookedDates(showLoading = true) {
+    if (bookingsRefreshing.current) return;
+    const generation = bookingsGeneration.current;
+    bookingsRefreshing.current = true;
+    if (showLoading) setBookingsLoading(true);
     try {
       const requests = await fetchWorkerRequests(userId, 'accepted');
+      if (generation !== bookingsGeneration.current) return;
       const nextBookedDates = new Set<string>();
       for (const item of requests) {
         if (item.bookingStatus !== 'confirmed') continue;
@@ -269,10 +292,14 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
         }
       }
       setBookedDates(nextBookedDates);
+      setBookingsError('');
     } catch (loadError) {
-      setBookingsError(loadError instanceof Error ? loadError.message : 'Could not load your confirmed bookings.');
+      if (generation === bookingsGeneration.current) setBookingsError(loadError instanceof Error ? loadError.message : 'Could not load your confirmed bookings.');
     } finally {
-      setBookingsLoading(false);
+      if (generation === bookingsGeneration.current) {
+        if (showLoading) setBookingsLoading(false);
+        bookingsRefreshing.current = false;
+      }
     }
   }
   useEffect(() => {
@@ -294,17 +321,19 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
   }, [userId]);
   useEffect(() => {
     let active = true;
-    const refresh = async () => {
+    const refresh = async (showLoading = false) => {
       if (!active) return;
-      await refreshBookedDates();
+      await refreshBookedDates(showLoading);
     };
-    void refresh();
+    void refresh(true);
     const interval = setInterval(() => { void refresh(); }, 60000);
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') void refresh();
     });
     return () => {
       active = false;
+      bookingsGeneration.current += 1;
+      bookingsRefreshing.current = false;
       clearInterval(interval);
       subscription.remove();
     };
@@ -694,11 +723,12 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
         <Pressable style={styles.newRequestClose} onPress={() => setDismissedRequestId(newRequestPreview.request.id)} accessibilityRole="button" accessibilityLabel="Dismiss new request reminder">
           <Icon name="close" size={18} color={colors.muted} />
         </Pressable>
+        {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
         <View style={styles.newRequestActions}>
           <Pressable style={styles.newRequestAccept} onPress={() => { void acceptNewRequest(); }} disabled={quickResponding} accessibilityRole="button">
             <Text style={styles.newRequestButtonText}>{quickResponding ? 'Saving…' : 'Accept'}</Text>
           </Pressable>
-          <Pressable style={styles.newRequestDecline} onPress={() => setQuickAction('decline')} disabled={quickResponding} accessibilityRole="button">
+          <Pressable style={styles.newRequestDecline} onPress={() => { setError(''); setQuickAction('decline'); }} disabled={quickResponding} accessibilityRole="button">
             <Text style={styles.newRequestDeclineText}>Decline</Text>
           </Pressable>
         </View>
@@ -794,9 +824,9 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
           </View>
         </View>
         <View style={styles.calendarGrid}>
-          {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((day, index) => <Text key={`${day}-${index}`} style={styles.weekday}>{day}</Text>)}
+          {!compactCalendar && ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((day, index) => <Text key={`${day}-${index}`} style={styles.weekday}>{day}</Text>)}
           {calendarDays.map((date, index) => {
-            if (!date) return <View key={`empty-${index}`} style={styles.calendarCell} />;
+            if (!date) return compactCalendar ? null : <View key={`empty-${index}`} style={styles.calendarCell} />;
             const key = dateKey(date);
             const booked = bookedDates.has(key);
             const sameDayClosed = key === dateKey(now) && !canSetSameDayAvailability(now);
@@ -804,9 +834,9 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
             const capacity = availabilityCapacity(key);
             const past = key < dateKey(new Date());
             const disabled = past || booked || sameDayClosed || bookingsLoading || !!bookingsError || groupLoading || saving;
-            return <View key={key} style={styles.calendarCell}>
+            return <View key={key} style={compactCalendar ? styles.calendarListCell : styles.calendarCell}>
               <Pressable
-                style={[styles.calendarCellButton, available && styles.calendarDayAvailable, booked && styles.calendarDayBooked, disabled && styles.calendarDayPast]}
+                style={[styles.calendarCellButton, compactCalendar && styles.calendarListButton, available && styles.calendarDayAvailable, booked && styles.calendarDayBooked, disabled && styles.calendarDayPast]}
                 onPress={() => openAvailabilityChoice(date)}
                 disabled={disabled}
                 accessibilityRole="button"
@@ -814,8 +844,14 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
                 accessibilityHint={booked ? 'This date is booked and cannot be changed.' : available ? 'Select to change who is available or mark unavailable.' : 'Select to choose who is available.'}
                 accessibilityState={{ selected: available, disabled }}
               >
-                <Text style={[styles.calendarDayText, available && styles.calendarDayTextAvailable, booked && styles.calendarDayTextBooked, disabled && styles.calendarDayTextPast]}>{date.getDate()}</Text>
-                {available && !groupLoading && !groupError && <Text numberOfLines={1} style={styles.calendarDayCapacity}>{capacity} free</Text>}
+                <Text style={[styles.calendarDayText, compactCalendar && styles.calendarListDate, available && styles.calendarDayTextAvailable, booked && styles.calendarDayTextBooked, disabled && styles.calendarDayTextPast]}>
+                  {compactCalendar ? date.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }) : date.getDate()}
+                </Text>
+                {compactCalendar
+                  ? <Text style={[styles.calendarListStatus, available && styles.calendarDayTextAvailable, booked && styles.calendarDayTextBooked]}>
+                    {booked ? 'Booked' : available ? groupLoading || groupError ? 'Available' : `${capacity} free` : 'Not available'}
+                  </Text>
+                  : available && !groupLoading && !groupError && <Text numberOfLines={1} style={styles.calendarDayCapacity}>{capacity} free</Text>}
               </Pressable>
             </View>;
           })}
@@ -882,7 +918,19 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
           <View style={styles.weeklyProgressTrack} accessibilityLabel={`${weeklyAvailableCount} of 7 days scheduled`}>
             <View style={[styles.weeklyProgressFill, { width: `${Math.round((weeklyAvailableCount / 7) * 100)}%` }]} />
           </View>
-          <View style={styles.weekStrip}>
+          {!!bookingsError && <View style={styles.availabilityNotice}>
+            <Text style={styles.cardText} accessibilityRole="alert">Could not check your booked dates. Retry before changing availability.</Text>
+            <Pressable style={styles.noticeRetry} onPress={() => { void refreshBookedDates(); }} accessibilityRole="button">
+              <Text style={styles.calendarLink}>Retry booking check</Text>
+            </Pressable>
+          </View>}
+          {!!groupError && <View style={styles.availabilityNotice}>
+            <Text style={styles.cardText} accessibilityRole="alert">Could not load your group size.</Text>
+            <Pressable style={styles.noticeRetry} onPress={() => { void reloadGroupSize(); }} accessibilityRole="button">
+              <Text style={styles.calendarLink}>Retry group size</Text>
+            </Pressable>
+          </View>}
+          <View style={[styles.weekStrip, compactWeek && styles.weekStripCompact]}>
             {weekDates.map((date) => {
               const key = dateKey(date);
               const booked = bookedDates.has(key);
@@ -897,6 +945,7 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
                 key={key}
                 style={[
                   styles.weekDay,
+                  compactWeek && (weekColumns === 2 ? styles.weekDayHalf : styles.weekDayQuarter),
                   available && styles.weekDayAvailable,
                   booked && styles.weekDayBooked,
                   today && styles.weekDayToday,
@@ -908,11 +957,11 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
                 accessibilityLabel={`${today ? 'Today' : date.toLocaleDateString('en-IN', { weekday: 'long' })} ${date.getDate()}, ${available ? `${capacity} ${capacity === 1 ? 'person' : 'people'} free` : status}${disabled ? '' : ', tap to choose who is available'}`}
                 accessibilityState={{ selected: available, disabled }}
               >
-                <Text style={[styles.weekDayName, available && styles.weekDayTextAvailable, booked && styles.weekDayTextBooked]}>
+                <Text style={[styles.weekDayName, compactWeek && styles.weekDayCompactName, available && styles.weekDayTextAvailable, booked && styles.weekDayTextBooked]}>
                   {today ? 'Today' : date.toLocaleDateString('en-IN', { weekday: 'short' })}
                 </Text>
                 <Text style={[styles.weekDayNumber, available && styles.weekDayTextAvailable, booked && styles.weekDayTextBooked]}>{date.getDate()}</Text>
-                <Text style={[styles.weekDayStatus, available && styles.weekDayStatusAvailable, booked && styles.weekDayStatusBooked]}>{status}</Text>
+                <Text style={[styles.weekDayStatus, compactWeek && styles.weekDayCompactStatus, available && styles.weekDayStatusAvailable, booked && styles.weekDayStatusBooked]}>{available ? `${capacity} free` : status}</Text>
               </Pressable>;
             })}
           </View>
@@ -961,7 +1010,7 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
             </View>
           </Pressable>
           <View style={styles.workerIdentity}>
-            <Text style={styles.profileName} numberOfLines={1}>{`${profile.firstName} ${profile.lastName}`.trim()}</Text>
+            <Text style={styles.profileName}>{`${profile.firstName} ${profile.lastName}`.trim()}</Text>
             <View style={styles.roleBadge}><Text style={styles.roleBadgeText}>FARM WORKER</Text></View>
           </View>
           <View style={styles.profileMetricRow}>
@@ -983,10 +1032,10 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
             <View style={styles.credentialCopy}><Text style={styles.credentialLabel}>Mobile Phone</Text><Text style={styles.credentialValue}>{profile.phone}</Text></View>
             <View style={styles.verifiedTag}><Icon name="checkmark-circle-outline" size={13} color={colors.text} /><Text style={styles.verifiedTagText}>VERIFIED</Text></View>
           </View>
-          <View style={styles.profileLocationGrid}>
+          <View style={[styles.profileLocationGrid, compactCalendar && styles.profileLocationStack]}>
             <Pressable style={styles.profileLocationCard} onPress={() => navigateScreen('setup')} accessibilityRole="button" accessibilityLabel="Edit location">
               <View style={styles.locationLabelRow}><Icon name="location-outline" size={16} color={colors.primary} /><Text style={styles.locationLabel}>Location</Text></View>
-              <Text style={styles.locationValue} numberOfLines={1}>{profile.labourArea || 'Add location'}</Text>
+              <Text style={styles.locationValue}>{profile.labourArea || 'Add location'}</Text>
             </Pressable>
             <Pressable style={styles.profileLocationCard} onPress={() => navigateScreen('setup')} accessibilityRole="button" accessibilityLabel="Edit travel radius">
               <View style={styles.locationLabelRow}><Icon name="navigate-outline" size={16} color={colors.primary} /><Text style={styles.locationLabel}>Radius</Text><Icon name="search-outline" size={13} color={colors.muted} /></View>
@@ -1080,7 +1129,8 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
         </Pressable>
       </>}
 
-      {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
+      {!!error && !(screen === 'home' && newRequestPreview && dismissedRequestId !== newRequestPreview.request.id)
+        && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
     </ScrollView>
 
     {screen === 'setup' && <View style={styles.footer}>
@@ -1099,7 +1149,7 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
       <TabButton label="Profile" icon="person-outline" selected={screen === 'profile'} onPress={() => navigateScreen('profile')} />
     </View>}
     <Modal visible={availabilityChoiceDate !== null} transparent animationType="slide" onRequestClose={() => setAvailabilityChoiceDate(null)}>
-      <View style={styles.modalBackdrop}>
+      <KeyboardAvoidingView style={styles.modalBackdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View style={styles.availabilityChoiceSheet}>
           <View style={styles.choiceHeader}>
             <View style={styles.choiceHeaderCopy}>
@@ -1159,13 +1209,13 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
             {choicePay === 'other' && <Field label="Expected pay (₹)" value={customChoicePay} onChangeText={(value) => { setCustomChoicePay(value); setChoiceError(''); }} placeholder="Enter amount" keyboardType="number-pad" />}
             <Text style={styles.choiceHelp}>The farmer sends the final offer. You can accept or decline.</Text>
             {!!choiceError && <FieldError>{choiceError}</FieldError>}
-          </ScrollView>
           <SharedPrimaryButton label="Save this date" onPress={() => chooseAvailability(choiceCapacity)} />
           {!!availabilityChoiceDate && selectedDates.has(availabilityChoiceDate) && <Pressable style={styles.unavailableChoice} onPress={() => chooseAvailability(null)} accessibilityRole="button">
             <Text style={styles.unavailableChoiceText}>Mark unavailable</Text>
           </Pressable>}
+          </ScrollView>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
     <Modal visible={languagePickerOpen} transparent animationType="fade" onRequestClose={() => setLanguagePickerOpen(false)}>
       <View style={styles.modalBackdrop}>
@@ -1193,17 +1243,18 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
     />
     <Modal visible={quickAction === 'decline'} transparent animationType="slide" onRequestClose={() => setQuickAction(null)}>
       <View style={styles.modalBackdrop}>
-        <View style={styles.confirmCard}>
+        <ScrollView style={styles.quickDeclineScroll} contentContainerStyle={styles.confirmCard}>
           <Text style={styles.confirmTitle}>Why decline?</Text>
           <Text style={styles.confirmCopy}>Choose one reason so the farmer gets a clear answer.</Text>
           {QUICK_DECLINE_REASONS.map((reason) => <Pressable key={reason.value} style={styles.quickReason} onPress={() => { void declineNewRequest(reason.value); }} disabled={quickResponding} accessibilityRole="button">
             <Text style={styles.quickReasonText}>{reason.label}</Text>
             <Icon name="chevron-forward" color={colors.muted} size={18} />
           </Pressable>)}
+          {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
           <Pressable style={styles.confirmCancel} onPress={() => setQuickAction(null)} disabled={quickResponding} accessibilityRole="button">
             <Text style={styles.confirmCancelText}>Go back</Text>
           </Pressable>
-        </View>
+        </ScrollView>
       </View>
     </Modal>
     <PhotoSourceDialog
@@ -1271,7 +1322,7 @@ function AvailabilitySelectField({ label, value, open, onToggle, options, select
     <Text style={styles.choiceLabel}>{label}</Text>
     <Pressable style={[styles.choiceSelect, open && styles.choiceSelectOpen]} onPress={onToggle}
       accessibilityRole="button" accessibilityLabel={`${label}: ${value}`} accessibilityState={{ expanded: open }}>
-      <Text style={styles.choiceSelectValue} numberOfLines={1}>{value}</Text>
+      <Text style={styles.choiceSelectValue}>{value}</Text>
       <Icon name={open ? 'chevron-up' : 'chevron-down'} size={19} color={colors.primary} />
     </Pressable>
     {open && <View style={styles.choiceOptions}>
@@ -1323,7 +1374,7 @@ const styles = StyleSheet.create({
   profileContent: { maxWidth: 480, paddingHorizontal: 16, paddingTop: 7, paddingBottom: 20 },
   profileHeadingRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
   profileHeaderButton: { ...appHeaderButton },
-  profileHeaderEditButton: { ...appHeaderButton, minWidth: 84, height: 42, flexDirection: 'row', gap: 6, paddingHorizontal: 12, backgroundColor: colors.primarySoft },
+  profileHeaderEditButton: { ...appHeaderButton, minWidth: 84, height: undefined, minHeight: 48, flexDirection: 'row', gap: 6, paddingHorizontal: 12, backgroundColor: colors.primarySoft },
   profileHeaderEditText: { color: colors.primary, fontSize: 13, fontWeight: '800' },
   pressed: { transform: [{ scale: 0.98 }] },
   profilePageHeading: { flex: 1, color: colors.text, fontSize: 30, lineHeight: 37, fontWeight: '800', letterSpacing: -0.8, textAlign: 'center' },
@@ -1367,19 +1418,19 @@ const styles = StyleSheet.create({
   requestCountErrorText: { flex: 1, color: colors.danger, fontSize: 13, lineHeight: 18 },
   newRequestCard: { position: 'relative', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: 12, padding: 16, marginBottom: 14, borderWidth: 1, borderColor: '#BFD5FF', borderRadius: radii.xl, backgroundColor: colors.primarySoft, ...shadows.card },
   newRequestIcon: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 21, backgroundColor: colors.surface },
-  newRequestCopy: { flex: 1, paddingRight: 22 },
+  newRequestCopy: { flex: 1, minWidth: 0, paddingRight: 32 },
   newRequestEyebrow: { color: colors.primary, fontSize: 11, fontWeight: '800', letterSpacing: 0.8, marginBottom: 3 },
   newRequestTitle: { color: colors.text, fontSize: 16, lineHeight: 21, fontWeight: '800' },
   newRequestDetails: { color: colors.muted, fontSize: 13, lineHeight: 19 },
   newRequestDistance: { color: colors.primary, fontSize: 13, lineHeight: 19, fontWeight: '700' },
   newRequestDistanceUnavailable: { color: colors.warning },
   newRequestDeadline: { color: colors.warning, fontSize: 12, lineHeight: 18, fontWeight: '700' },
-  newRequestClose: { position: 'absolute', top: 12, right: 12, width: 30, height: 30, alignItems: 'center', justifyContent: 'center' },
+  newRequestClose: { position: 'absolute', top: 4, right: 4, width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   newRequestButton: { minHeight: 44, width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 22, backgroundColor: colors.primary },
   newRequestButtonText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
   newRequestActions: { width: '100%', flexDirection: 'row', gap: 8 },
-  newRequestAccept: { minHeight: 42, flex: 1, alignItems: 'center', justifyContent: 'center', borderRadius: 21, backgroundColor: colors.primary },
-  newRequestDecline: { minHeight: 42, flex: 1, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border, borderRadius: 21, backgroundColor: colors.surface },
+  newRequestAccept: { minHeight: 48, flex: 1, alignItems: 'center', justifyContent: 'center', borderRadius: 21, backgroundColor: colors.primary },
+  newRequestDecline: { minHeight: 48, flex: 1, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border, borderRadius: 21, backgroundColor: colors.surface },
   newRequestDeclineText: { color: colors.text, fontSize: 15, fontWeight: '700' },
   quickReason: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 15, borderWidth: 1, borderColor: colors.border, borderRadius: 16, backgroundColor: colors.surface },
   quickReasonText: { color: colors.text, fontSize: 15, fontWeight: '700' },
@@ -1392,20 +1443,25 @@ const styles = StyleSheet.create({
   weeklyProgressFill: { height: 6, borderRadius: 3, backgroundColor: colors.primary },
   weekStrip: { flexDirection: 'row', justifyContent: 'space-between', gap: 4, marginTop: 14, marginBottom: 12 },
   weekDay: { minHeight: 94, minWidth: 0, flex: 1, alignItems: 'center', justifyContent: 'center', gap: 4, paddingHorizontal: 1, borderWidth: 1, borderColor: colors.border, borderRadius: 16, backgroundColor: '#F8FAFD' },
+  weekStripCompact: { flexWrap: 'wrap', justifyContent: 'flex-start', gap: 8 },
+  weekDayQuarter: { flex: 0, width: '22%', minHeight: 76 },
+  weekDayHalf: { flex: 0, width: '47%', minHeight: 76 },
   weekDayAvailable: { backgroundColor: colors.primary, borderColor: colors.primary },
   weekDayBooked: { backgroundColor: colors.warningSoft, borderColor: '#FDE68A' },
   weekDayToday: { borderWidth: 2, borderColor: colors.primary },
   weekDayDisabled: { opacity: 0.58 },
+  weekDayCompactName: { fontSize: 13 },
+  weekDayCompactStatus: { fontSize: 12 },
   weekDayName: { color: colors.text, fontSize: 10, fontWeight: '700', textTransform: 'uppercase' },
   weekDayNumber: { color: colors.text, fontSize: 18, fontWeight: '800' },
   weekDayTextAvailable: { color: '#FFFFFF' },
   weekDayTextBooked: { color: colors.warning },
-  weekDayStatus: { minWidth: 32, textAlign: 'center', color: colors.muted, fontSize: 9, fontWeight: '700' },
-  weekDayStatusAvailable: { color: colors.primary, backgroundColor: '#FFFFFF', overflow: 'hidden', paddingHorizontal: 5, paddingVertical: 2, borderRadius: 5 },
-  weekDayStatusBooked: { color: colors.warning, backgroundColor: '#FEF3C7', overflow: 'hidden', paddingHorizontal: 3, paddingVertical: 2, borderRadius: 5 },
+  weekDayStatus: { width: '100%', textAlign: 'center', color: colors.muted, fontSize: 10, fontWeight: '700' },
+  weekDayStatusAvailable: { color: '#FFFFFF' },
+  weekDayStatusBooked: { color: colors.warning },
   weeklyFooter: { width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 12, marginTop: 2 },
   cutoffNote: { color: colors.warning, fontSize: 12, lineHeight: 18, marginTop: 6 },
-  calendarLinkRow: { minHeight: 32, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingHorizontal: 6, flexShrink: 0 },
+  calendarLinkRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingHorizontal: 6, flexShrink: 0 },
   calendarLink: { color: colors.primary, fontSize: 12, fontWeight: '700' },
   calendarDetails: { padding: 14, marginBottom: 16, borderRadius: 16, backgroundColor: colors.primarySoft },
   shiftCard: { padding: 18, marginBottom: 16, borderWidth: 1, borderColor: colors.border, borderRadius: radii.xl, backgroundColor: colors.surface, ...shadows.card },
@@ -1419,7 +1475,9 @@ const styles = StyleSheet.create({
   workModeIcon: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 19, backgroundColor: colors.primarySoft },
   workModeTitle: { color: colors.text, fontSize: 15, fontWeight: '800' },
   workModeText: { color: colors.muted, fontSize: 12, lineHeight: 17, marginTop: 2 },
-  infoCard: { minHeight: 94, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 14, padding: 18, marginBottom: 16, borderWidth: 1, borderColor: colors.border, borderRadius: 22, backgroundColor: colors.surface },
+  infoCard: { minHeight: 94, alignItems: 'flex-start', gap: 8, padding: 18, marginBottom: 16, borderWidth: 1, borderColor: colors.border, borderRadius: 22, backgroundColor: colors.surface },
+  availabilityNotice: { marginTop: 10, paddingHorizontal: 12, borderRadius: 12, backgroundColor: colors.surfaceMuted },
+  noticeRetry: { minHeight: 44, alignSelf: 'flex-start', justifyContent: 'center' },
   availabilityCopy: { flex: 1, gap: 5 },
   cardHeading: { color: colors.text, fontSize: 18, lineHeight: 24, fontWeight: '700' },
   cardText: { color: colors.muted, fontSize: 15, lineHeight: 21 },
@@ -1436,12 +1494,16 @@ const styles = StyleSheet.create({
   calendarGrid: { width: '100%', alignSelf: 'stretch', flexDirection: 'row', flexWrap: 'wrap', marginBottom: 22 },
   weekday: { width: '14.285714%', flexBasis: '14.285714%', flexGrow: 0, flexShrink: 0, height: 36, textAlign: 'center', color: colors.muted, fontSize: 14, fontWeight: '700' },
   calendarCell: { width: '14.285714%', flexBasis: '14.285714%', flexGrow: 0, flexShrink: 0, minHeight: 56, alignItems: 'stretch', justifyContent: 'center' },
+  calendarListCell: { width: '100%', marginBottom: 4 },
+  calendarListButton: { flexDirection: 'row', justifyContent: 'space-between', gap: 8, paddingHorizontal: 12, borderRadius: 14 },
+  calendarListDate: { flex: 1 },
+  calendarListStatus: { flexShrink: 1, color: colors.muted, fontSize: 14, fontWeight: '600' },
   calendarCellButton: { width: '100%', alignSelf: 'stretch', minHeight: 56, paddingHorizontal: 2, alignItems: 'center', justifyContent: 'center', borderRadius: 24 },
   calendarDayAvailable: { backgroundColor: colors.primary },
   calendarDayBooked: { backgroundColor: colors.warningSoft, borderWidth: 1, borderColor: '#FDE68A' },
   calendarDayPast: { opacity: 0.4 },
   calendarDayText: { color: colors.text, fontSize: 16, fontWeight: '500' },
-  calendarDayCapacity: { width: '100%', color: colors.primary, fontSize: 9, lineHeight: 11, fontWeight: '700', textAlign: 'center' },
+  calendarDayCapacity: { width: '100%', color: '#FFFFFF', fontSize: 10, lineHeight: 13, fontWeight: '700', textAlign: 'center' },
   calendarDayTextAvailable: { color: '#FFFFFF', fontWeight: '700' },
   calendarDayTextBooked: { color: colors.warning, fontWeight: '700' },
   calendarDayTextPast: { color: colors.muted },
@@ -1460,8 +1522,8 @@ const styles = StyleSheet.create({
   workerAvatarImage: { width: '100%', height: '100%' },
   workerAvatarText: { color: colors.primary, fontSize: 34, fontWeight: '800' },
   workerCameraBadge: { position: 'absolute', right: 2, bottom: 1, width: 27, height: 27, alignItems: 'center', justifyContent: 'center', borderRadius: 14, borderWidth: 2, borderColor: colors.surface, backgroundColor: colors.primary },
-  workerIdentity: { width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9 },
-  profileName: { maxWidth: '75%', color: colors.text, fontSize: 21, fontWeight: '700', textAlign: 'center' },
+  workerIdentity: { width: '100%', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 9 },
+  profileName: { flexShrink: 1, maxWidth: '100%', color: colors.text, fontSize: 21, fontWeight: '700', textAlign: 'center' },
   roleBadge: { backgroundColor: colors.primarySoft, borderWidth: 1, borderColor: '#DBEAFE', paddingHorizontal: 11, paddingVertical: 4, borderRadius: 13 },
   roleBadgeText: { color: colors.primary, fontSize: 10, fontWeight: '700', letterSpacing: 0.6 },
   profileMetricRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 13, marginTop: 12 },
@@ -1479,7 +1541,8 @@ const styles = StyleSheet.create({
   credentialValue: { color: colors.text, fontSize: 13, fontWeight: '700', marginTop: 2 },
   verifiedTag: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 5, borderRadius: 13, borderWidth: 1, borderColor: '#BFDBFE', backgroundColor: colors.primarySoft },
   verifiedTagText: { color: colors.primary, fontSize: 8, fontWeight: '700' },
-  profileLocationGrid: { flexDirection: 'row', gap: 9, marginTop: 2 },
+  profileLocationStack: { flexDirection: 'column' },
+  profileLocationGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 9, marginTop: 2 },
   profileLocationCard: { flex: 1, minWidth: 0, minHeight: 74, justifyContent: 'center', padding: 11, borderRadius: 15, backgroundColor: colors.screenTop },
   locationLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 6 },
   locationLabel: { flex: 1, color: colors.muted, fontSize: 11 },
@@ -1512,13 +1575,14 @@ const styles = StyleSheet.create({
   languageComingSoon: { color: colors.muted, fontSize: 10, marginTop: 2 },
   logoutButton: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginBottom: 16, borderWidth: 1, borderColor: '#FECDD3', borderRadius: 16, backgroundColor: colors.surface },
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(20, 32, 23, 0.48)', justifyContent: 'center', padding: 22 },
+  quickDeclineScroll: { flexGrow: 0, flexShrink: 1, width: '100%', maxWidth: 420, alignSelf: 'center' },
   confirmCard: { width: '100%', maxWidth: 420, alignSelf: 'center', backgroundColor: colors.surface, borderRadius: 18, padding: 20 },
   confirmTitle: { color: colors.text, fontSize: 20, fontWeight: '800' },
   confirmCopy: { color: colors.muted, fontSize: 14, lineHeight: 20, marginTop: 8 },
   availabilityChoiceSheet: { width: '100%', maxWidth: 480, maxHeight: '92%', alignSelf: 'center', padding: 22, borderRadius: 24, backgroundColor: colors.surface },
   choiceHeader: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginBottom: 8 },
   choiceHeaderCopy: { flex: 1 },
-  choiceClose: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.surfaceMuted, alignItems: 'center', justifyContent: 'center' },
+  choiceClose: { width: 48, height: 48, borderRadius: 20, backgroundColor: colors.surfaceMuted, alignItems: 'center', justifyContent: 'center' },
   choiceScroll: { flexGrow: 0, flexShrink: 1 },
   choiceField: { marginTop: 12 },
   choiceLabel: { color: colors.text, fontSize: 14, fontWeight: '700', marginBottom: 7 },
@@ -1530,7 +1594,7 @@ const styles = StyleSheet.create({
   choiceOption: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 8 },
   choiceOptionSelected: { backgroundColor: colors.primarySoft },
   choiceOptionText: { flex: 1, color: colors.text, fontSize: 14, fontWeight: '500' },
-  choiceDone: { minHeight: 42, alignItems: 'center', justifyContent: 'center', borderTopWidth: 1, borderColor: colors.border },
+  choiceDone: { minHeight: 48, alignItems: 'center', justifyContent: 'center', borderTopWidth: 1, borderColor: colors.border },
   choiceDoneText: { color: colors.primary, fontSize: 14, fontWeight: '700' },
   choiceHelp: { color: colors.muted, fontSize: 13, lineHeight: 19, marginTop: 14, marginBottom: 14 },
   availabilityChoice: { minHeight: 70, justifyContent: 'center', paddingHorizontal: 15, paddingVertical: 11, marginTop: 12, borderWidth: 1, borderColor: colors.border, borderRadius: 16, backgroundColor: colors.surface },

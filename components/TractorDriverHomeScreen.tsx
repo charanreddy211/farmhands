@@ -86,11 +86,15 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
   const [tractorBookings, setTractorBookings] = useState<BookingListItem[]>([]);
   const [completedTractorBookings, setCompletedTractorBookings] = useState<BookingListItem[]>([]);
   const [bookingsError, setBookingsError] = useState('');
+  const [bookingsLoading, setBookingsLoading] = useState(true);
+  const [bookingsRetry, setBookingsRetry] = useState(0);
   const [earningsBookings, setEarningsBookings] = useState<BookingListItem[]>([]);
   const [earningsLoading, setEarningsLoading] = useState(false);
   const [earningsError, setEarningsError] = useState('');
   const [saving, setSaving] = useState(false);
   const onlineChangeInFlight = useRef(false);
+  const scheduleSaveInFlight = useRef(false);
+  const bookingOwner = useRef(profile.id);
   const [error, setError] = useState('');
   const [logoutVisible, setLogoutVisible] = useState(false);
   const [editFromHome, setEditFromHome] = useState(false);
@@ -134,6 +138,11 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
   async function submitQuickResponse(reason?: RequestDeclineReason) {
     if (!quickAction || responseInFlight.current) return;
     const { request, action } = quickAction;
+    if (Date.parse(request.expiresAt) <= Date.now()) {
+      setResponseError('This offer has expired. Refresh your requests to see the latest offers.');
+      setRequestRefresh((value) => value + 1);
+      return;
+    }
     if (action === 'decline' && !reason) return;
     const status = action === 'accept' ? 'accepted' : 'declined';
     const keyId = `${request.request.id}:${status}:${reason ?? ''}`;
@@ -149,6 +158,7 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
       setNewRequestPreview(null);
       setNewRequestCount((count) => Math.max(0, count - 1));
       setRequestRefresh((value) => value + 1);
+      setBookingsRetry((value) => value + 1);
     } catch (responseError) {
       setResponseError(responseError instanceof Error ? responseError.message : 'Could not save your response. Please try again.');
     } finally {
@@ -193,6 +203,8 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
   }
 
   async function saveSchedule(input: Pick<UpdateProfileInput, 'tractorOnlineStartTime' | 'tractorOnlineEndTime' | 'tractorAvailableDates' | 'tractorTravelBufferMinutes' | 'tractorInRepair'>) {
+    if (scheduleSaveInFlight.current) return;
+    scheduleSaveInFlight.current = true;
     setSaving(true);
     setError('');
     try {
@@ -206,6 +218,7 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : 'Could not save your schedule. Please try again.');
     } finally {
+      scheduleSaveInFlight.current = false;
       setSaving(false);
     }
   }
@@ -213,6 +226,13 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
   useEffect(() => {
     let active = true;
     let loadingBookings = false;
+    setBookingsLoading(true);
+    setBookingsError('');
+    if (bookingOwner.current !== profile.id) {
+      bookingOwner.current = profile.id;
+      setTractorBookings([]);
+      setCompletedTractorBookings([]);
+    }
     const loadTractorBookings = async () => {
       if (loadingBookings) return;
       loadingBookings = true;
@@ -239,12 +259,16 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
         if (active) setBookingsError(loadError instanceof Error ? loadError.message : 'Could not load today’s bookings.');
       } finally {
         loadingBookings = false;
+        if (active) setBookingsLoading(false);
       }
     };
     void loadTractorBookings();
     const interval = setInterval(() => { void loadTractorBookings(); }, 30000);
-    return () => { active = false; clearInterval(interval); };
-  }, [profile.id]);
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void loadTractorBookings();
+    });
+    return () => { active = false; clearInterval(interval); subscription.remove(); };
+  }, [profile.id, bookingsRetry]);
 
   useEffect(() => {
     let active = true;
@@ -253,7 +277,8 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
       if (!active || refreshing || AppState.currentState !== 'active') return;
       refreshing = true;
       try {
-        const requests = (await fetchWorkerRequests(profile.id, 'new')).filter((item) => item.request.serviceType === 'tractor');
+        const requests = (await fetchWorkerRequests(profile.id, 'new')).filter((item) => item.request.serviceType === 'tractor'
+          && item.responseStatus === 'pending' && item.request.status === 'open' && Date.parse(item.expiresAt) > Date.now());
         if (active) {
           setNewRequestCount(requests.length);
           setNewRequestPreview(requests[0] ?? null);
@@ -344,7 +369,7 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
           : '';
 
   return <View style={[styles.page, screen === 'earnings' && styles.earningsPage]}>
-    <ScrollView contentContainerStyle={[styles.content, styles.centeredContent]} showsVerticalScrollIndicator={false}>
+    <ScrollView contentContainerStyle={[styles.content, styles.centeredContent]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
       <View style={styles.header}>
         {screen !== 'home' && <Pressable style={styles.headerBack} onPress={() => requestNavigation(() => {
           setScreen((screen === 'edit' && !editFromHome) || screen === 'earnings' ? 'profile' : 'home');
@@ -369,12 +394,15 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
         newRequest={newRequestPreview}
         newRequestCount={newRequestCount}
         bookingsError={bookingsError}
+        bookingsLoading={bookingsLoading}
+        onRetryBookings={() => setBookingsRetry((value) => value + 1)}
         onOpenSchedule={() => setScreen('schedule')}
         onAddPhoneBooking={() => setScreen('phone-booking')}
         saving={saving}
         error={error}
         onToggleOnline={() => { void toggleOnline(); }}
         onOpenRequests={onOpenRequests}
+        onOpenBooking={onOpenBookings}
         onReviewRequest={openQuickAction}
       />}
       {screen === 'phone-booking' && <TractorManualSchedule
@@ -386,6 +414,10 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
       {screen === 'schedule' && <ScheduleContent
         profile={profile}
         bookings={[...tractorBookings, ...completedTractorBookings]}
+        bookingsLoading={bookingsLoading}
+        bookingsError={bookingsError}
+        onRetryBookings={() => setBookingsRetry((value) => value + 1)}
+        onOpenBooking={(requestId) => requestNavigation(() => onOpenBookings(requestId))}
         saving={saving}
         error={error}
         onDirtyChange={setScheduleDirty}
@@ -399,7 +431,7 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
             </ScrollView>
     <Modal transparent animationType="slide" visible={quickAction !== null} onRequestClose={() => { if (!responseSaving) setQuickAction(null); }}>
       <View style={styles.quickBackdrop}>
-        <View style={styles.quickSheet}>
+        <ScrollView style={styles.quickSheetScroll} contentContainerStyle={styles.quickSheet} keyboardShouldPersistTaps="handled">
           <Text style={styles.cardTitle}>{quickAction?.action === 'accept' ? 'Accept this offer?' : 'Why decline?'}</Text>
           {quickAction?.action === 'accept' && <>
             <Text style={styles.cardText}>{quickAction.request.farmer?.name ?? 'Farmer'} · {quickAction.request.request.workType}</Text>
@@ -419,7 +451,7 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
           ><Text style={styles.cardTitle}>{reason.label}</Text><Ionicons name="chevron-forward" size={18} color={colors.muted} /></NativePressable>)}
           {!!responseError && <Text style={styles.errorText} accessibilityRole="alert">{responseError}</Text>}
           <NativePressable style={styles.quickCancel} disabled={responseSaving} onPress={() => setQuickAction(null)} accessibilityRole="button"><Text style={styles.profileLinkText}>Go back</Text></NativePressable>
-        </View>
+        </ScrollView>
       </View>
     </Modal>
     <View style={roleNavigationStyles.tabBar} accessibilityRole="tablist">
@@ -446,7 +478,7 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
   </View>;
 }
 
-function HomeContent({ profile, todayBookings, todayPhoneBookings, upcomingBookings, newRequest, newRequestCount, bookingsError, onOpenSchedule, onAddPhoneBooking, saving, error, onToggleOnline, onOpenRequests, onReviewRequest }: {
+function HomeContent({ profile, todayBookings, todayPhoneBookings, upcomingBookings, newRequest, newRequestCount, bookingsError, bookingsLoading, onRetryBookings, onOpenSchedule, onAddPhoneBooking, saving, error, onToggleOnline, onOpenRequests, onOpenBooking, onReviewRequest }: {
   profile: UserProfile;
   todayBookings: BookingListItem[];
   todayPhoneBookings: TractorManualBlock[];
@@ -454,12 +486,15 @@ function HomeContent({ profile, todayBookings, todayPhoneBookings, upcomingBooki
   newRequest: WorkerRequest | null;
   newRequestCount: number;
   bookingsError: string;
+  bookingsLoading: boolean;
+  onRetryBookings: () => void;
   onOpenSchedule: () => void;
   onAddPhoneBooking: () => void;
   saving: boolean;
   error: string;
   onToggleOnline: () => void;
   onOpenRequests: () => void;
+  onOpenBooking: (requestId: string) => void;
   onReviewRequest: (request: WorkerRequest, action: 'accept' | 'decline') => void;
 }) {
   const bringsTractor = profile.tractorServiceMode === 'tractor_driver';
@@ -510,7 +545,7 @@ function HomeContent({ profile, todayBookings, todayPhoneBookings, upcomingBooki
         <View style={styles.heroIcon}><Ionicons name={currentJob ? 'time-outline' : 'calendar-outline'} size={23} color={colors.primary} /></View>
         <View style={styles.serviceCopy}>
           <Text style={styles.heroEyebrow}>{currentJob ? 'CURRENT BOOKING' : nextJob ? 'UP NEXT' : 'BOOKINGS'}</Text>
-          <Text style={[styles.heroTitle, !nextJob && styles.heroEmptyTitle]}>{nextJob ? (nextJob.app?.request.workType ?? nextJob.phone?.farmerName ?? 'Phone booking') : 'No upcoming jobs'}</Text>
+          <Text style={[styles.heroTitle, !nextJob && styles.heroEmptyTitle]}>{nextJob ? (nextJob.app?.request.workType ?? nextJob.phone?.farmerName ?? 'Phone booking') : bookingsLoading ? 'Loading bookings…' : bookingsError ? 'Bookings unavailable' : 'No upcoming jobs'}</Text>
         </View>
       </View>
       {nextJob ? <>
@@ -518,16 +553,18 @@ function HomeContent({ profile, todayBookings, todayPhoneBookings, upcomingBooki
           <Text style={styles.heroDetail}><Ionicons name="time-outline" size={16} color={colors.primary} />{'  '}{new Date(nextJob.startAt).toLocaleString('en-IN', {
             timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit',
           })}</Text>
-          <Text style={styles.heroDetail}><Ionicons name={nextJob.phone ? 'call-outline' : 'checkmark-circle-outline'} size={16} color={colors.primary} />{'  '}{nextJob.phone ? 'Phone booking' : 'Confirmed in app'} · {nextJob.duration} {nextJob.duration === 1 ? 'hour' : 'hours'}</Text>
+          <Text style={styles.heroDetail}><Ionicons name={nextJob.phone ? 'call-outline' : 'checkmark-circle-outline'} size={16} color={colors.primary} />{'  '}{nextJob.phone ? 'Phone booking' : 'Confirmed in app'} · {formatTractorDuration(nextJob.duration)}</Text>
           {nextJob.app && currentJob && Date.parse(nextJob.startAt) + nextJob.duration * 3600000 <= now
             && <Text style={styles.cardText}>Estimated end passed · Booking still open</Text>}
           {nextJob.app && <Text style={styles.heroPay}>₹{nextJob.app.request.payPerDay.toLocaleString('en-IN')} total</Text>}
         </View>
+        {nextJob.app && <Pressable style={styles.heroSecondary} onPress={() => onOpenBooking(nextJob.app!.request.id)} accessibilityRole="button"><Text style={styles.profileLinkText}>Open booking</Text><Ionicons name="chevron-forward" size={17} color={colors.primary} /></Pressable>}
         {nextJob.app && <Pressable style={styles.heroAction} disabled={openingDirections} onPress={() => { void openDirections(nextJob.app!); }} accessibilityRole="button" accessibilityLabel="Get directions to farm">
           {openingDirections ? <ActivityIndicator color="#FFFFFF" /> : <><Ionicons name="navigate-outline" size={20} color="#FFFFFF" /><Text style={styles.primaryButtonText}>Get directions</Text></>}
         </Pressable>}
       </> : <>
-        <Text style={styles.cardText}>Accepted jobs and phone bookings will appear here.</Text>
+        <Text style={styles.cardText}>{bookingsLoading ? 'Checking your latest jobs.' : bookingsError ? 'Could not load your bookings.' : 'Accepted jobs and phone bookings will appear here.'}</Text>
+        {!!bookingsError && !bookingsLoading && <BookingRetry onRetry={onRetryBookings} />}
         <Pressable style={styles.heroSecondary} onPress={onOpenSchedule} accessibilityRole="button"><Text style={styles.profileLinkText}>Open schedule</Text><Ionicons name="chevron-forward" size={17} color={colors.primary} /></Pressable>
       </>}
       {!!directionsError && <Text style={styles.errorText} accessibilityRole="alert">{directionsError}</Text>}
@@ -562,7 +599,7 @@ function HomeContent({ profile, todayBookings, todayPhoneBookings, upcomingBooki
       <Text style={styles.profileLinkText}>Add phone booking</Text>
     </Pressable>
     <View style={styles.sectionHeader}>
-      <View style={styles.serviceCopy}><Text style={styles.homeSectionTitle}>Today’s work</Text><Text style={styles.cardText}>{todayBookings.length + todayPhoneBookings.length} jobs{todayBookings.length ? ` · ₹${bookedToday.toLocaleString('en-IN')} app offers` : ''}</Text></View>
+      <View style={styles.serviceCopy}><Text style={styles.homeSectionTitle}>Today’s work</Text><Text style={styles.cardText}>{bookingsLoading ? 'Checking bookings…' : bookingsError ? 'Booking totals may be out of date' : `${todayBookings.length + todayPhoneBookings.length} jobs${todayBookings.length ? ` · ₹${bookedToday.toLocaleString('en-IN')} app offers` : ''}`}</Text></View>
       <Pressable style={styles.schedulePill} onPress={onOpenSchedule} accessibilityRole="button"><Ionicons name="calendar-outline" size={17} color={colors.primary} /><Text style={styles.profileLinkText}>Schedule</Text></Pressable>
     </View>
     {otherBookings.map((item) => item.request.startAt && <View key={item.request.id} style={styles.scheduleCard}>
@@ -572,19 +609,34 @@ function HomeContent({ profile, todayBookings, todayPhoneBookings, upcomingBooki
     </View>)}
     {otherPhoneBookings.map((block) => <View key={block.id} style={styles.scheduleCard}>
       <View style={styles.scheduleIcon}><Ionicons name="call-outline" size={19} color={colors.primary} /></View>
-      <View style={styles.scheduleCopy}><Text style={styles.cardTitle}>{block.farmerName}</Text><Text style={styles.cardText}>{tractorTimeLabel(block.startAt, block.durationHours)} · {block.durationHours} hours</Text></View>
+      <View style={styles.scheduleCopy}><Text style={styles.cardTitle}>{block.farmerName}</Text><Text style={styles.cardText}>{tractorTimeLabel(block.startAt, block.durationHours)} · {formatTractorDuration(block.durationHours)}</Text></View>
       <StatusBadge label="Phone booking" icon="call-outline" />
     </View>)}
     {!!(todayBookings.length + todayPhoneBookings.length) && !otherBookings.length && !otherPhoneBookings.length && <Text style={styles.cardText}>Today’s booking is shown above.</Text>}
     {!todayBookings.length && !todayPhoneBookings.length && <View style={styles.scheduleEmpty}>
-      <Text style={styles.cardText}>{bookingsError || `No ${bringsTractor ? 'tractor' : 'driver'} hours booked today. Future bookings are shown in Schedule.`}</Text>
+      <Text style={styles.cardText}>{bookingsLoading ? 'Loading today’s jobs…' : bookingsError ? 'Could not load today’s jobs.' : `No ${bringsTractor ? 'tractor' : 'driver'} hours booked today. Future bookings are shown in Schedule.`}</Text>
+    </View>}
+    {!!bookingsError && !!nextJob && !bookingsLoading && <View>
+      <Text style={styles.cardText} accessibilityRole="alert">Bookings could not be refreshed. Displayed jobs may be out of date.</Text>
+      <BookingRetry onRetry={onRetryBookings} />
     </View>}
   </>;
 }
 
-function ScheduleContent({ profile, bookings, saving, error, onCancel, onSave, onManualBlocksChange, onDirtyChange }: {
+function BookingRetry({ onRetry }: { onRetry: () => void }) {
+  return <Pressable style={styles.bookingRetry} onPress={onRetry} accessibilityRole="button" accessibilityLabel="Retry loading bookings">
+    <Ionicons name="refresh-outline" size={18} color={colors.primary} />
+    <Text style={styles.profileLinkText}>Try again</Text>
+  </Pressable>;
+}
+
+function ScheduleContent({ profile, bookings, bookingsLoading, bookingsError, onRetryBookings, onOpenBooking, saving, error, onCancel, onSave, onManualBlocksChange, onDirtyChange }: {
   profile: UserProfile;
   bookings: BookingListItem[];
+  bookingsLoading: boolean;
+  bookingsError: string;
+  onRetryBookings: () => void;
+  onOpenBooking: (requestId: string) => void;
   saving: boolean;
   error: string;
   onCancel: () => void;
@@ -651,7 +703,7 @@ function ScheduleContent({ profile, bookings, saving, error, onCancel, onSave, o
   <View style={styles.timelineCard}>
     <Text style={styles.sectionTitle}>Next 7 days</Text>
     <Text style={styles.cardText}>Select a date to see its jobs and availability.</Text>
-    <View style={styles.dayTabs}>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.dayTabs}>
       {dates.map((date, index) => <Pressable
         key={date}
         style={[styles.dayTab, availableDates.includes(date) && styles.dayTabAvailable, selectedDate === date && styles.dayTabSelected]}
@@ -666,7 +718,7 @@ function ScheduleContent({ profile, bookings, saving, error, onCancel, onSave, o
         <Text style={[styles.dayTabNumber, selectedDate === date && styles.dayTabTextSelected]}>{Number(date.slice(-2))}</Text>
         <Text style={[styles.dayTabStatus, availableDates.includes(date) && styles.dayTabStatusAvailable, selectedDate === date && styles.dayTabTextSelected]}>{date === today ? (profile.tractorOnline ? 'Live' : 'Off') : availableDates.includes(date) ? 'Free' : 'Off'}</Text>
       </Pressable>)}
-    </View>
+    </ScrollView>
   </View>
     <View style={styles.timelineCard}>
       <View style={styles.timelineHeading}>
@@ -679,10 +731,13 @@ function ScheduleContent({ profile, bookings, saving, error, onCancel, onSave, o
           <Text style={styles.cardTitle}>{job.app?.request.workType ?? job.phone?.farmerName ?? 'Phone booking'}</Text>
           <Text style={styles.timelineTime}>{tractorTimeLabel(job.startAt, job.duration)}</Text>
           <Text style={styles.cardText}>{job.phone ? 'Phone booking' : `${job.app?.farmer?.name || 'Farmer'} · ${job.app?.booking?.status === 'completed' ? 'Completed' : 'Confirmed'}`}</Text>
+          {job.app && <Text style={styles.scheduleOffer}>₹{job.app.request.payPerDay.toLocaleString('en-IN')}</Text>}
+          {job.app && <Pressable style={styles.bookingRetry} onPress={() => onOpenBooking(job.app!.request.id)} accessibilityRole="button"><Text style={styles.profileLinkText}>Open booking</Text></Pressable>}
         </View>
-        {job.app && <Text style={styles.scheduleOffer}>₹{job.app.request.payPerDay.toLocaleString('en-IN')}</Text>}
       </View>)}
-      {!dayJobs.length && <View style={styles.freeSlot}>
+      {bookingsLoading && <Text style={styles.cardText}>Loading scheduled jobs…</Text>}
+      {!!bookingsError && !bookingsLoading && <><Text style={styles.errorText} accessibilityRole="alert">Could not load scheduled jobs.</Text><BookingRetry onRetry={onRetryBookings} /></>}
+      {!bookingsLoading && !bookingsError && !dayJobs.length && <View style={styles.freeSlot}>
         <Text style={styles.freeSlotTitle}>No bookings yet</Text>
         <Text style={styles.cardText}>No jobs are scheduled for this date.</Text>
       </View>}
@@ -991,6 +1046,9 @@ function ServiceModeOption({ selected, onPress, title, description, icon }: { se
 
 const styles = StyleSheet.create({
   ...serviceHomeStyles,
+  header: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginBottom: 20 },
+  headerCopy: { flex: 1, minWidth: 0 },
+  bookingRetry: { minHeight: 44, alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8 },
   earningsPage: { backgroundColor: '#F5F8FE' },
   requestDetail: { color: colors.text, fontSize: 14, fontWeight: '600', marginTop: 3 },
   requestPay: { color: colors.primaryDark, fontSize: 16, fontWeight: '800' },
@@ -1000,6 +1058,7 @@ const styles = StyleSheet.create({
   quickDecline: { flex: 1, minHeight: 46, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface, borderRadius: 24, borderWidth: 1, borderColor: colors.border },
   quickBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(20, 35, 55, 0.45)' },
   quickSheet: { backgroundColor: colors.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 22, paddingBottom: 28, gap: 10 },
+  quickSheetScroll: { flexGrow: 0, maxHeight: '90%', backgroundColor: colors.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24 },
   quickReason: { minHeight: 48, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderWidth: 1, borderColor: colors.border, borderRadius: 14 },
   quickCancel: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   serviceCopy: { flex: 1, minWidth: 0 },
@@ -1018,8 +1077,8 @@ const styles = StyleSheet.create({
   countPill: { color: colors.primaryDark, backgroundColor: colors.primarySoft, paddingHorizontal: 10, paddingVertical: 5, borderRadius: radii.pill, fontSize: 12, fontWeight: '800' },
   disclosureRow: { minHeight: 48, marginVertical: 3, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderWidth: 1, borderColor: colors.border, borderRadius: radii.lg, backgroundColor: colors.surface },
   scheduleEmpty: { padding: 13, marginBottom: 12, borderRadius: 18, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
-  dayTabs: { flexDirection: 'row', gap: 3, marginTop: 10 },
-  dayTab: { flex: 1, minWidth: 0, minHeight: 62, alignItems: 'center', justifyContent: 'center', paddingVertical: 5, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  dayTabs: { flexDirection: 'row', flexGrow: 1, gap: 5, marginTop: 10 },
+  dayTab: { flex: 1, minWidth: 44, minHeight: 62, alignItems: 'center', justifyContent: 'center', paddingVertical: 5, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   dayTabAvailable: { borderColor: colors.success, backgroundColor: colors.successSoft },
   dayTabSelected: { borderColor: colors.primary, backgroundColor: colors.primary },
   dayTabText: { color: colors.text, fontSize: 10, fontWeight: '700' },
