@@ -1,7 +1,7 @@
-import { ActivityIndicator, Animated, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Animated, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import type { ComponentProps, ReactNode } from 'react';
 import type { StyleProp, ViewStyle } from 'react-native';
 import Text from './AppText';
@@ -32,22 +32,43 @@ export function ScreenContainer({ children }: { children: ReactNode }) {
   </ScrollView>;
 }
 
-/** A short, consistent entrance motion for every shared screen container. */
+// Keep one motion preference subscription for all controls on a screen.
+let reducedMotion = false;
+const motionListeners = new Set<() => void>();
+let stopMotionSubscription: (() => void) | undefined;
+function updateReducedMotion(value: boolean) {
+  if (reducedMotion === value) return;
+  reducedMotion = value;
+  motionListeners.forEach((listener) => listener());
+}
+function subscribeReducedMotion(listener: () => void) {
+  motionListeners.add(listener);
+  if (motionListeners.size === 1) {
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.matchMedia) {
+      const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+      const change = () => updateReducedMotion(media.matches);
+      change();
+      media.addEventListener('change', change);
+      stopMotionSubscription = () => media.removeEventListener('change', change);
+    } else {
+      let active = true;
+      void AccessibilityInfo.isReduceMotionEnabled().then((value) => { if (active) updateReducedMotion(value); });
+      const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', updateReducedMotion);
+      stopMotionSubscription = () => { active = false; subscription.remove(); };
+    }
+  }
+  return () => {
+    motionListeners.delete(listener);
+    if (!motionListeners.size) { stopMotionSubscription?.(); stopMotionSubscription = undefined; }
+  };
+}
+function useReducedMotion() {
+  return useSyncExternalStore(subscribeReducedMotion, () => reducedMotion, () => false);
+}
+
+/** Screen content stays in its final position while data loads. */
 export function ScreenReveal({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
-  const opacity = useRef(new Animated.Value(0)).current;
-  const offset = useRef(new Animated.Value(8)).current;
-  const usesNativeDriver = Platform.OS !== 'web';
-
-  useEffect(() => {
-    const animation = Animated.parallel([
-      Animated.timing(opacity, { toValue: 1, duration: 220, useNativeDriver: usesNativeDriver }),
-      Animated.timing(offset, { toValue: 0, duration: 220, useNativeDriver: usesNativeDriver }),
-    ]);
-    animation.start();
-    return () => animation.stop();
-  }, [offset, opacity, usesNativeDriver]);
-
-  return <Animated.View style={[{ opacity, transform: [{ translateY: offset }] }, style]}>{children}</Animated.View>;
+  return <View style={style}>{children}</View>;
 }
 
 export function ScreenHeader({ title, subtitle, onBack, backLabel = 'Back' }: {
@@ -211,9 +232,9 @@ export function IconButton({ icon, label, onPress, tone = 'default', disabled = 
 }
 
 const motionLayoutKeys = [
-  'alignSelf', 'alignItems', 'alignContent', 'justifyContent', 'flex', 'flexGrow', 'flexShrink', 'flexBasis',
+  'alignSelf', 'flex', 'flexGrow', 'flexShrink', 'flexBasis',
   'width', 'height', 'minWidth', 'minHeight', 'maxWidth', 'maxHeight', 'aspectRatio',
-  'position', 'top', 'right', 'bottom', 'left', 'zIndex', 'overflow',
+  'position', 'top', 'right', 'bottom', 'left', 'zIndex',
   'margin', 'marginTop', 'marginRight', 'marginBottom', 'marginLeft', 'marginHorizontal', 'marginVertical',
 ] as const;
 
@@ -228,16 +249,31 @@ function getMotionLayoutStyle(style: ComponentProps<typeof Pressable>['style']):
   return layout;
 }
 
+function getMotionContentStyle(style: ComponentProps<typeof Pressable>['style'], state: { pressed: boolean }): ViewStyle | undefined {
+  const resolved = typeof style === 'function' ? style(state) : style;
+  const flattened = StyleSheet.flatten(resolved) as Record<string, unknown> | undefined;
+  if (!flattened) return undefined;
+  const content = { ...flattened };
+  for (const key of motionLayoutKeys) delete content[key];
+  return content as ViewStyle;
+}
+
 export function MotionPressable({ disabled = false, onPressIn, onPressOut, style, ...props }: ComponentProps<typeof Pressable>) {
   const scale = useRef(new Animated.Value(1)).current;
+  const reduceMotion = useReducedMotion();
+  useEffect(() => {
+    if (reduceMotion) { scale.stopAnimation(); scale.setValue(1); }
+    return () => scale.stopAnimation();
+  }, [reduceMotion, scale]);
   const animateTo = (value: number) => {
+    if (reduceMotion) return;
     Animated.spring(scale, { toValue: value, friction: 8, tension: 180, useNativeDriver: Platform.OS !== 'web' }).start();
   };
   return <Animated.View style={[getMotionLayoutStyle(style), { transform: [{ scale }] }]}>
     <Pressable
       {...props}
       disabled={disabled}
-      style={(state) => [typeof style === 'function' ? style(state) : style, styles.motionPressableChild]}
+      style={(state) => [getMotionContentStyle(style, state), styles.motionPressableChild]}
       onPressIn={(event) => {
         if (!disabled) animateTo(0.97);
         onPressIn?.(event);
@@ -352,7 +388,7 @@ const styles = StyleSheet.create({
   iconButtonDanger: { borderColor: colors.dangerSoft, backgroundColor: colors.dangerSoft },
   disabled: { opacity: 0.55 },
   pressed: { transform: [{ scale: 0.98 }] },
-  motionPressableChild: { alignSelf: 'stretch' },
+  motionPressableChild: { alignSelf: 'stretch', flexGrow: 1 },
   statusBadge: { minHeight: 28, maxWidth: '100%', flexShrink: 1, flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 5, paddingHorizontal: 9, paddingVertical: 5, borderRadius: radii.pill, borderWidth: 1 },
   statusBadgeText: { flexShrink: 1, fontSize: 11, lineHeight: 15, fontWeight: '800' },
   statusInfo: { borderColor: colors.primarySoft, backgroundColor: colors.primarySoft },

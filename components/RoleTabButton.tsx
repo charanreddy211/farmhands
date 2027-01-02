@@ -24,7 +24,8 @@ export default function RoleTabButton({ label, icon, selected, onPress, badgeCou
   const styles = roleNavigationStyles;
   const { fontScale } = useWindowDimensions();
   return <Pressable style={styles.tabButton} onPress={onPress} disabled={disabled} accessibilityRole="tab"
-    accessibilityLabel={badgeCount > 0 ? `${label}, ${badgeCount} new` : label} accessibilityState={{ selected, disabled }}>
+    accessibilityLabel={badgeCount > 0 ? `${label}, ${badgeCount} new` : label} accessibilityState={{ selected, disabled }}
+    aria-selected={selected} aria-disabled={disabled}>
     <View style={styles.tabIconWrap}>
       <Ionicons name={icon} size={22} color={selected ? colors.primary : colors.muted} />
       {badgeCount > 0 && <View style={styles.tabBadge}><Text style={styles.tabBadgeText}>{badgeCount > 9 ? '9+' : badgeCount}</Text></View>}

@@ -16,8 +16,14 @@ const chrome = process.env.CHROME_PATH || [
 ].find(p => fs.existsSync(p));
 if (!chrome) throw new Error('Set CHROME_PATH to a Chromium browser executable.');
 const webPort = 8091;
+const reviewDirectory = process.env.UI_REVIEW_DIR;
 const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const roles = ['farmer', 'labour', 'tractor', 'sprayer'];
+const defaultSprayProfile = { id: 'sprayer', name: 'Spray Test', area: 'Akloor, Telangana, India',
+  serviceRadiusKm: 20, ratePerAcre: 500, serviceRates: { drone: 500, petrolPump: 350 },
+  rating: null, reviewCount: 0, equipment: 'Drone; Petrol pump', available: true };
+let sprayProfile = { ...defaultSprayProfile };
+let lastSprayBooking = null;
 function profile(role) {
   const tractor = role === 'tractor';
   return {
@@ -60,13 +66,32 @@ function fixture(req, res) {
     else if (route === '/auth/verify-otp') {
       const selected = roles[Number(body.phone) - 9000000001];
       if (!selected) { res.statusCode = 400; result = { message: 'Unknown fixture' }; }
-      else result = { user: { id: selected, phone: body.phone }, token: selected };
+      else {
+        if (selected === 'sprayer') sprayProfile = { ...defaultSprayProfile };
+        result = { user: { id: selected, phone: body.phone }, token: selected };
+      }
     } else if (/^\/users\/(farmer|labour|tractor|sprayer)$/.test(route)) result = profile(route.split('/').pop());
-    else if (route === '/spray/operator-home') result = { profile: { id: 'sprayer', name: 'Spray Test',
-      area: 'Akloor, Telangana, India', serviceRadiusKm: 20, ratePerAcre: 500,
-      rating: null, reviewCount: 0, equipment: 'Drone', available: true }, bookings: [] };
+    else if (route === '/spray/operator-home') result = { profile: sprayProfile, bookings: [] };
+    else if (route === '/spray/operator-profile' && req.method === 'PUT') {
+      sprayProfile = { ...sprayProfile, ...body };
+      result = sprayProfile;
+    }
     else if (route === '/spray/operator-profile') result = null;
-    else if (route === '/spray/operators') result = { operators: [] };
+    else if (route === '/spray/operators') result = { operators: [defaultSprayProfile] };
+    else if (route === '/spray/operators/sprayer') result = defaultSprayProfile;
+    else if (route === '/spray/operators/sprayer/slots') {
+      const date = url.searchParams.get('date');
+      const minutes = Number(url.searchParams.get('durationMinutes') || 60);
+      const startAt = new Date(date + 'T10:00:00+05:30');
+      result = { slots: [{ id: startAt.toISOString(), startAt: startAt.toISOString(),
+        endAt: new Date(startAt.getTime() + minutes * 60000).toISOString(), available: true }] };
+    }
+    else if (route === '/spray/bookings' && req.method === 'POST') {
+      lastSprayBooking = body;
+      result = { id: 'test-booking', operatorId: 'sprayer', serviceType: body.serviceType,
+        ratePerAcre: body.expectedRatePerAcre, areaAcres: body.areaAcres, crop: body.crop,
+        location: body.location, startAt: body.slotId, endAt: new Date(Date.parse(body.slotId) + 3600000).toISOString(), status: 'pending' };
+    }
     else if (route === '/spray/bookings') result = { bookings: [] };
     else if (route === '/workers') result = { workers: [], total: 0, availableCount: 0, availablePeopleCount: 0, page: 1, pageSize: 20, hasMore: false };
     else if (route === '/requests/options') result = { workTypes: ['Seed sowing'], crops: ['Paddy'], farms: profile(role).farms };
@@ -136,7 +161,8 @@ async function main() {
     if (!fs.existsSync(portFile)) throw new Error('Browser exited: ' + browser.exitCode);
     const [port, wsPath] = fs.readFileSync(portFile, 'utf8').trim().split(/\r?\n/);
     cdp = await connect('ws://127.0.0.1:' + port + wsPath);
-    for (const width of [320, 390]) for (const role of roles) {
+    for (const width of process.env.SMOKE_WIDTH ? [Number(process.env.SMOKE_WIDTH)] : [320, 390, 768])
+      for (const role of process.env.SMOKE_ROLE ? [process.env.SMOKE_ROLE] : roles) {
       const { browserContextId } = await cdp.send('Target.createBrowserContext');
       try {
         const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank', browserContextId });
@@ -147,10 +173,28 @@ async function main() {
           if (out.exceptionDetails) throw new Error(out.exceptionDetails.text);
           return out.result.value;
         };
+        const capture = async name => {
+          if (!reviewDirectory || width !== 390) return;
+          fs.mkdirSync(reviewDirectory, { recursive: true });
+          const image = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
+          fs.writeFileSync(path.join(reviewDirectory, role + '-' + name + '.png'), Buffer.from(image.data, 'base64'));
+        };
+        const checkLayout = async name => {
+          const metrics = await evaluate(`(() => {
+            const nav = [...document.querySelectorAll('[role="tablist"]')].find(el => {
+              const box = el.getBoundingClientRect(); return box.width && box.height && box.bottom <= innerHeight + 2
+                && [...el.querySelectorAll('[role="tab"]')].some(tab => tab.getAttribute('aria-label') === 'Profile');
+            });
+            const selected = nav ? [...nav.querySelectorAll('[role="tab"][aria-selected="true"]')].length : null;
+            return { width: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth, selected, nav: selected === 0 ? nav.outerHTML.slice(0, 1200) : undefined };
+          })()`);
+          assert.ok(metrics.scroll <= metrics.width + 2, role + ' overflow on ' + name + ': ' + JSON.stringify(metrics));
+          if (metrics.selected !== null) assert.equal(metrics.selected, 1, role + ' selected navigation on ' + name + ': ' + JSON.stringify(metrics));
+        };
         const click = async label => {
           const ok = await evaluate(`(() => {
             const label = ${JSON.stringify(label)};
-            const candidates = [...document.querySelectorAll('[role="tab"],[role="button"],button,[data-testid]')];
+            const candidates = [...document.querySelectorAll('[role="tab"],[role="button"],[role="radio"],[role="checkbox"],button,[data-testid]')];
             const el = candidates.find(e => (e.getAttribute('aria-label') === label || e.textContent.trim() === label) && e.getClientRects().length);
             if (!el) return false; el.click(); return true;
           })()`);
@@ -172,6 +216,10 @@ async function main() {
         await click('Verify');
         const expected = role === 'farmer' ? 'Find' : 'Ready to work?';
         await until(() => evaluate(`document.body.innerText.includes(${JSON.stringify(expected)})`), 60000);
+        await until(() => evaluate(`!!document.querySelector('[role="tab"][aria-label="Profile"]')`), 60000);
+        await sleep(300);
+        await checkLayout('home');
+        await capture('home');
         if (role === 'farmer') {
           for (const service of ['Tractors', 'Spraying', 'Farm workers']) {
             try {
@@ -182,6 +230,33 @@ async function main() {
             const heading = { Tractors: 'Find tractors', Spraying: 'Find spray operators', 'Farm workers': 'Find workers' }[service];
             await until(() => evaluate(`document.body.textContent.includes(${JSON.stringify(heading)})`), 15000);
             console.log('PASS', role, service, width + 'px');
+            const filterLabel = { Tractors: 'Open tractor filters', Spraying: 'Open spraying filters', 'Farm workers': 'Open filters' }[service];
+            await until(async () => { try { await click(filterLabel); return true; } catch { return false; } }, 15000);
+            await until(() => evaluate(`document.body.innerText.includes('Rating')`), 15000);
+            await sleep(400);
+            await capture('filters-' + service.replaceAll(' ', '-'));
+            await click('Close filters');
+            await checkLayout(service + ' filters');
+            if (service === 'Spraying') {
+              await until(async () => { try { await click('View free times for Spray Test'); return true; } catch { return false; } }, 20000);
+              await until(async () => { try { await click('Petrol pump · ₹350 / acre'); return true; } catch { return false; } }, 20000);
+              await until(async () => {
+                const label = await evaluate(`document.querySelector('[role="radio"][aria-label$=" IST"]')?.getAttribute('aria-label')`);
+                if (!label) return false;
+                await click(label);
+                return true;
+              }, 20000);
+              await fill('input[aria-label="Area in acres"]', '5');
+              await fill('input[aria-label="Crop"]', 'Paddy');
+              await click('Review request');
+              await until(() => evaluate("document.body.innerText.includes('₹1,750')"));
+              await click('Send request');
+              await until(() => evaluate("document.body.innerText.includes('Your request was sent')"));
+              assert.equal(lastSprayBooking.serviceType, 'petrolPump');
+              assert.equal(lastSprayBooking.expectedRatePerAcre, 350);
+              await click('Done');
+              console.log('PASS farmer petrol pump quote and request', width + 'px');
+            }
           }
         }
         const labels = role === 'farmer' ? ['Bookings', 'Updates', 'Profile'] : ['Requests', 'Bookings', 'Profile', 'Home'];
@@ -193,8 +268,59 @@ async function main() {
           }
           await click(label);
           await sleep(500);
+          await checkLayout(label);
+          await capture(label.toLowerCase());
+          if (label === 'Bookings' || label === 'Requests') {
+            const buckets = label === 'Bookings'
+              ? role === 'labour' || role === 'tractor' ? ['Upcoming', 'Past'] : ['Upcoming', 'Pending', 'Past']
+              : ['Awaiting', 'Past'];
+            for (const bucket of [...buckets, buckets[0]]) {
+              const selected = await evaluate(`(() => {
+                const bucket = ${JSON.stringify(bucket)};
+                const tab = [...document.querySelectorAll('[role="tab"]')].find(el =>
+                  el.textContent.trim().startsWith(bucket) && el.getClientRects().length);
+                if (!tab) return false;
+                tab.click();
+                return true;
+              })()`);
+              assert.ok(selected, role + ' missing ' + label + ' bucket ' + bucket);
+              await until(() => evaluate(`[...document.querySelectorAll('[role="tab"]')].some(el =>
+                el.textContent.trim().startsWith(${JSON.stringify(bucket)}) && el.getAttribute('aria-selected') === 'true')`), 5000);
+            }
+            console.log('PASS', role, label, 'bucket navigation', width + 'px');
+          }
           const metrics = await evaluate(`({width:document.documentElement.clientWidth, scroll:document.documentElement.scrollWidth, text:document.body.innerText.slice(0,100)})`);
           assert.ok(metrics.scroll <= metrics.width + 2, role + ' horizontal overflow on ' + label + ': ' + JSON.stringify(metrics));
+          if (label === 'Profile' && role !== 'sprayer') {
+            const edit = role === 'labour' ? 'Edit work profile' : 'Edit profile';
+            await until(async () => { try { await click(edit); return true; } catch { return false; } }, 15000);
+            const back = role === 'labour' ? 'Back to profile' : role === 'tractor' ? 'Back to profile' : 'Cancel profile edit';
+            await until(async () => { try { await click(back); return true; } catch { return false; } }, 15000);
+            await until(() => evaluate(`!!document.querySelector('[role="tab"][aria-label="Profile"][aria-selected="true"]')`), 15000);
+            console.log('PASS', role, 'profile edit and return', width + 'px');
+          }
+          if (role === 'sprayer' && label === 'Profile') {
+            await until(() => evaluate(`['Account details', 'Spray service', 'Account & support'].every(s => document.body.innerText.includes(s))`));
+            await click('Edit profile');
+            await until(() => evaluate(`document.body.innerText.includes('First name') && document.body.innerText.includes('Save details')`));
+            await click('Cancel');
+            await until(() => evaluate(`document.body.innerText.includes('Account details') && document.body.innerText.includes('Spray service')`));
+            await click('Edit spray service');
+            await until(() => evaluate(`!!document.querySelector('input[aria-label="Drone rate per acre"]') && !!document.querySelector('input[aria-label="Petrol pump rate per acre"]')`));
+            await click('Cancel');
+            await until(() => evaluate(`document.body.innerText.includes('Spray service')`));
+            await click('Edit spray service');
+            await until(() => evaluate(`!!document.querySelector('input[aria-label="Drone rate per acre"]')`));
+            await evaluate(`(() => {const el = document.querySelector('input[aria-label="Drone rate per acre"]'); el.focus(); el.select();})()`);
+            await send('Input.insertText', { text: '650' });
+            await click('Save changes');
+            await until(() => evaluate(`document.body.innerText.includes('Spray service updated.') && document.body.innerText.includes('650')`));
+            assert.equal(sprayProfile.ratePerAcre, 650);
+            assert.equal(sprayProfile.serviceRates.drone, 650);
+            assert.equal(sprayProfile.serviceRates.petrolPump, 350);
+            assert.equal(sprayProfile.serviceRadiusKm, 20);
+            console.log('PASS', role, 'inline service cancel and save', width + 'px');
+          }
           console.log('PASS', role, label, metrics.width + 'px');
         }
       } finally { await cdp.send('Target.disposeBrowserContext', { browserContextId }); }

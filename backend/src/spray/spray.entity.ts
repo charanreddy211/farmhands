@@ -1,5 +1,6 @@
 import { Check, Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryColumn, PrimaryGeneratedColumn } from 'typeorm';
 import { User } from '../users/user.entity';
+import type { SprayServiceRates, SprayServiceType } from './spray-pricing';
 
 @Entity('spray_operator_profiles')
 export class SprayOperatorProfile {
@@ -22,6 +23,9 @@ export class SprayOperatorProfile {
   @Column({ type: 'varchar', length: 160 })
   equipment!: string;
 
+  @Column({ type: 'jsonb' })
+  serviceRates!: SprayServiceRates;
+
   @Column({ type: 'boolean', default: false })
   available!: boolean;
 }
@@ -33,6 +37,7 @@ export class SprayOperatorProfile {
 @Index('UQ_spray_booking_idempotency', ['farmerId', 'idempotencyKey'], { unique: true })
 @Index('IDX_spray_booking_pending_expiry', ['expiresAt'], { where: '"status" = \'pending\'' })
 @Check('CHK_spray_booking_status', '"status" IN (\'pending\', \'confirmed\', \'declined\', \'expired\', \'cancelled\')')
+@Check('CHK_spray_booking_service_type', '"serviceType" IN (\'drone\', \'petrolPump\')')
 export class SprayBooking {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
@@ -74,6 +79,10 @@ export class SprayBooking {
 
   @Column({ type: 'integer' })
   ratePerAcre!: number;
+
+  // Historical bookings may have no known service type.
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  serviceType!: SprayServiceType | null;
 
   @Column({ type: 'varchar', length: 20, default: 'pending' })
   status!: 'pending' | 'confirmed' | 'declined' | 'expired' | 'cancelled';

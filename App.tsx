@@ -23,6 +23,7 @@ import BookingsScreen from './components/BookingsScreen';
 import AlertsScreen from './components/AlertsScreen';
 import MyWorkersScreen from './components/MyWorkersScreen';
 import ProfileScreen from './components/ProfileScreen';
+import RoleTabButton, { roleNavigationStyles } from './components/RoleTabButton';
 import RateWorkerFlowScreen from './components/RateWorkerFlowScreen';
 import ReviewsScreen from './components/ReviewsScreen';
 import OnboardingScreen from './components/OnboardingScreen';
@@ -169,6 +170,7 @@ export default function App() {
   const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
   const [tractorFlowOpen, setTractorFlowOpen] = useState(false);
   const [spraySetupOpen, setSpraySetupOpen] = useState(false);
+  const [sprayAccountEditOpen, setSprayAccountEditOpen] = useState(false);
   const [sprayFlowSelection, setSprayFlowSelection] = useState<SprayFlowSelection | null>(null);
   const [sprayBookingsOpen, setSprayBookingsOpen] = useState(false);
   const [sprayBookingSelection, setSprayBookingSelection] = useState<{ bucket: SprayBookingBucket; id?: string }>({ bucket: 'upcoming' });
@@ -437,6 +439,7 @@ export default function App() {
     setSprayFlowSelection(null);
     setSprayBookingsOpen(false);
     setSprayInitialTab('home');
+    setSprayAccountEditOpen(false);
     setTractorFlowSelection(null);
     setLabourRequestsOpen(false);
     setLabourBookingsOpen(false);
@@ -470,6 +473,7 @@ export default function App() {
         setAccountSettingsOpen(false);
         return true;
       }
+      if (sprayAccountEditOpen) { setSprayAccountEditOpen(false); setSprayInitialTab('profile'); return true; }
       if (sprayBookingsOpen) { setSprayBookingsOpen(false); return true; }
       if (spraySetupOpen) { setSpraySetupOpen(false); return true; }
       if (tractorFlowOpen) {
@@ -492,7 +496,7 @@ export default function App() {
       return false;
     });
     return () => subscription.remove();
-  }, [accountSettingsOpen, networkTab, profileOpen, ratingTarget, returningToWorkSelection, supportScreen, tractorFlowOpen, sprayBookingsOpen, spraySetupOpen]);
+  }, [accountSettingsOpen, networkTab, profileOpen, ratingTarget, returningToWorkSelection, supportScreen, tractorFlowOpen, sprayBookingsOpen, spraySetupOpen, sprayAccountEditOpen]);
 
   function openPushDestination(data: Record<string, unknown>, role: ActiveRole) {
     setPushNavigationVersion((version) => version + 1);
@@ -794,6 +798,7 @@ export default function App() {
   useEffect(() => {
     if (!userId) {
       setProfile(null);
+    setSprayAccountEditOpen(false);
       setProfileError('');
       setProfileLoading(false);
       return;
@@ -907,6 +912,7 @@ export default function App() {
           await saveSprayOperatorProfile({
             serviceRadiusKm: sprayer.serviceRadiusKm,
             ratePerAcre: sprayer.ratePerAcre, equipment: sprayer.equipment, available: false,
+            ...(sprayer.serviceRates ? { serviceRates: sprayer.serviceRates } : {}),
           }, createIdempotencyKey('spray.logout'));
         }
       } catch (error: unknown) {
@@ -1084,9 +1090,20 @@ export default function App() {
         onChoose={chooseActiveRole}
         onAdd={profile.roles.length < 3 ? () => { setActiveRole(profile.roles[0]); setReturningToWorkSelection(true); } : undefined}
         onSignOut={() => { void signOut(); }}
-      /> : accountSettingsOpen && userId ? <AccountSettingsScreen userId={userId} onBack={() => setAccountSettingsOpen(false)} onDeleted={signOut}             /> : selectedRole === 'sprayer' && userId ? <SprayOperatorHome
+      /> : accountSettingsOpen && userId ? <AccountSettingsScreen userId={userId} onBack={() => setAccountSettingsOpen(false)} onDeleted={signOut}             /> : selectedRole === 'sprayer' && userId ? supportScreen === 'help' ? <HelpSupportScreen userId={userId} onBack={closeSupport} /> : sprayAccountEditOpen ? <ProfileScreen
+        userId={userId}
+        phone={userPhone ?? ''}
+        editOnly
+        onBack={() => { setSprayAccountEditOpen(false); setSprayInitialTab('profile'); }}
+        onProfileChange={setProfile}
+        onSignOut={signOut}
+      /> : <SprayOperatorHome
         key={`spray-home-${userId}-${pushNavigationVersion}`}
         initialTab={sprayInitialTab}
+        accountProfile={profile}
+        onEditAccount={() => { setSprayInitialTab('profile'); setSprayAccountEditOpen(true); }}
+        onOpenHelpSupport={() => { setSprayInitialTab('profile'); setSupportScreen('help'); }}
+        onOpenAccountSettings={() => { setSprayInitialTab('profile'); setAccountSettingsOpen(true); }}
         onSwitchRole={hasMultipleRoles ? openRoleChooser : undefined}
         onAddProfile={(profile?.roles.length ?? 0) < 3 ? () => { setSprayInitialTab('profile'); setReturningToWorkSelection(true); } : undefined}
         onSignOut={() => { void signOut(); }}
@@ -1228,7 +1245,7 @@ export default function App() {
           farmerId={userId}
           onBack={() => setRatingTarget(null)}
           onSubmitted={() => setRatingTarget(null)}
-        /> : supportScreen === null && profileOpen && userId ? <ProfileScreen
+        /> : supportScreen === null && profileOpen && userId ? <View style={{ flex: 1 }}><ProfileScreen
           key={`farmer-profile-${userId}-${dataRefreshNonce}`}
           userId={userId}
           phone={userPhone ?? ''}
@@ -1252,7 +1269,14 @@ export default function App() {
           onOpenReportSupport={() => openReport({ userId: null, name: 'Farmhands support', role: 'farmer' })}
           onOpenAccountSettings={() => setAccountSettingsOpen(true)}
           onSwitchRole={openRoleChooser}
-        /> : supportScreen === null && !accountSettingsOpen ? <>
+        />
+          <View style={roleNavigationStyles.tabBar} accessibilityRole="tablist">
+            <RoleTabButton label="Find" icon="search-outline" selected={false} onPress={() => { setProfileOpen(false); resetNetworkTab('find'); }} />
+            <RoleTabButton label="Bookings" icon="reader-outline" selected={false} onPress={() => { setProfileOpen(false); setInitialBookingBucket('upcoming'); navigateNetworkTab('bookings'); }} />
+            <RoleTabButton label="Updates" icon="notifications-outline" selected={false} badgeCount={farmerAlertCount} onPress={() => { setProfileOpen(false); navigateNetworkTab('alerts'); }} />
+            <RoleTabButton label="Profile" icon="person-outline" selected onPress={() => undefined} />
+          </View>
+        </View> : supportScreen === null && !accountSettingsOpen ? <>
           {networkTab === 'find' && <FindWorkersScreen
             key={`find-${userId}-${dataRefreshNonce}`}
             farmerId={userId ?? ''}

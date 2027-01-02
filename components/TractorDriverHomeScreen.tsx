@@ -1,7 +1,7 @@
 import { serviceHomeStyles } from './servicePresentation';
 import DetailRow from './ServiceDetailRow';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, BackHandler, Linking, Modal, Platform, Pressable as NativePressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, AppState, BackHandler, Linking, Modal, Platform, Pressable as NativePressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import Text from './AppText';
@@ -17,6 +17,7 @@ import TractorTimeSlots from './TractorTimeSlots';
 import TractorManualSchedule from './TractorManualSchedule';
 import type { TractorManualBlock } from '../api/profile';
 import { formatTractorDuration } from '../api/tractor-duration';
+import ProfileIdentityCard from './ProfileIdentityCard';
 
 const Pressable = MotionPressable;
 
@@ -80,6 +81,8 @@ function scheduleDayLabel(dateKey: string): string {
 
 export default function TractorDriverHomeScreen({ profile, initialScreen = 'home', onProfileChange, onOpenBookings, onOpenRequests, onOpenHelpSupport, onSwitchRole, onSignOut }: Props) {
   const [screen, setScreen] = useState<DriverScreen>(initialScreen);
+  const screenScroll = useRef<ScrollView>(null);
+  useEffect(() => { screenScroll.current?.scrollTo({ y: 0, animated: false }); }, [screen]);
   const [scheduleDirty, setScheduleDirty] = useState(false);
   const [discardScheduleVisible, setDiscardScheduleVisible] = useState(false);
   const pendingNavigation = useRef<(() => void) | null>(null);
@@ -369,7 +372,7 @@ export default function TractorDriverHomeScreen({ profile, initialScreen = 'home
           : '';
 
   return <View style={[styles.page, screen === 'earnings' && styles.earningsPage]}>
-    <ScrollView contentContainerStyle={[styles.content, styles.centeredContent]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+    <ScrollView ref={screenScroll} contentContainerStyle={[styles.content, styles.centeredContent]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
       <View style={styles.header}>
         {screen !== 'home' && <Pressable style={styles.headerBack} onPress={() => requestNavigation(() => {
           setScreen((screen === 'edit' && !editFromHome) || screen === 'earnings' ? 'profile' : 'home');
@@ -497,6 +500,8 @@ function HomeContent({ profile, todayBookings, todayPhoneBookings, upcomingBooki
   onOpenBooking: (requestId: string) => void;
   onReviewRequest: (request: WorkerRequest, action: 'accept' | 'decline') => void;
 }) {
+  const { width, fontScale } = useWindowDimensions();
+  const compact = width / Math.max(1, fontScale) < 360;
   const bringsTractor = profile.tractorServiceMode === 'tractor_driver';
   const [openingDirections, setOpeningDirections] = useState(false);
   const [directionsError, setDirectionsError] = useState('');
@@ -584,9 +589,9 @@ function HomeContent({ profile, todayBookings, todayPhoneBookings, upcomingBooki
       <Text style={styles.requestPay}>₹{newRequest.request.payPerDay.toLocaleString('en-IN')} total</Text>
       <Text style={styles.cardText}>{typeof newRequest.distanceKm === 'number'
         ? `${newRequest.distanceKm.toFixed(1)} km${newRequest.distanceIsApproximate ? ' approx.' : ' driving'}` : newRequest.request.area}</Text>
-      <View style={styles.quickActions}>
-        <NativePressable style={styles.quickAccept} onPress={() => onReviewRequest(newRequest, 'accept')} accessibilityRole="button"><Text style={styles.primaryButtonText}>Accept</Text></NativePressable>
-        <NativePressable style={styles.quickDecline} onPress={() => onReviewRequest(newRequest, 'decline')} accessibilityRole="button"><Text style={styles.profileLinkText}>Decline</Text></NativePressable>
+      <View style={[styles.quickActions, compact && styles.verticalActions]}>
+        <NativePressable style={[styles.quickAccept, compact && styles.fullAction]} onPress={() => onReviewRequest(newRequest, 'accept')} accessibilityRole="button"><Text style={styles.primaryButtonText}>Accept</Text></NativePressable>
+        <NativePressable style={[styles.quickDecline, compact && styles.fullAction]} onPress={() => onReviewRequest(newRequest, 'decline')} accessibilityRole="button"><Text style={styles.profileLinkText}>Decline</Text></NativePressable>
       </View>
     </View>}
     <NativePressable testID="tractor-online-toggle" style={[styles.availabilityCard, styles.onlineToggleCard, profile.tractorOnline && styles.onlineCard, profile.tractorInRepair && styles.repairAvailabilityCard]} onPress={onToggleOnline} disabled={saving || profile.tractorInRepair} accessibilityRole="switch" accessibilityLabel="Online for offers" accessibilityState={{ checked: profile.tractorOnline, disabled: saving || profile.tractorInRepair, busy: saving }}>
@@ -644,6 +649,10 @@ function ScheduleContent({ profile, bookings, bookingsLoading, bookingsError, on
   onManualBlocksChange: (blocks: TractorManualBlock[]) => void;
   onSave: (settings: Pick<UpdateProfileInput, 'tractorOnlineStartTime' | 'tractorOnlineEndTime' | 'tractorAvailableDates' | 'tractorTravelBufferMinutes' | 'tractorInRepair'>) => void;
 }) {
+  const { fontScale } = useWindowDimensions();
+  const [dateWidth, setDateWidth] = useState(0);
+  const minDayWidth = Math.max(52, 52 * fontScale);
+  const dayColumns = Math.max(1, Math.min(7, Math.floor((dateWidth + 5) / (minDayWidth + 5))));
   const bringsTractor = profile.tractorServiceMode === 'tractor_driver';
   const [selectedDate, setSelectedDate] = useState(farmDateKey(new Date()));
   const [startTime, setStartTime] = useState(profile.tractorOnlineStartTime);
@@ -703,10 +712,11 @@ function ScheduleContent({ profile, bookings, bookingsLoading, bookingsError, on
   <View style={styles.timelineCard}>
     <Text style={styles.sectionTitle}>Next 7 days</Text>
     <Text style={styles.cardText}>Select a date to see its jobs and availability.</Text>
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.dayTabs}>
+    <View style={styles.dayTabs} onLayout={(event) => setDateWidth(event.nativeEvent.layout.width)}>
       {dates.map((date, index) => <Pressable
         key={date}
-        style={[styles.dayTab, availableDates.includes(date) && styles.dayTabAvailable, selectedDate === date && styles.dayTabSelected]}
+        style={[styles.dayTab, { flex: 0, width: Math.max(44, (dateWidth - 5 * (dayColumns - 1)) / dayColumns) },
+          availableDates.includes(date) && styles.dayTabAvailable, selectedDate === date && styles.dayTabSelected]}
         onPress={() => setSelectedDate(date)}
         accessibilityRole="button"
         accessibilityLabel={`${scheduleDayLabel(date)}, ${date === today ? 'today' : availableDates.includes(date) ? 'available' : 'off'}`}
@@ -718,7 +728,7 @@ function ScheduleContent({ profile, bookings, bookingsLoading, bookingsError, on
         <Text style={[styles.dayTabNumber, selectedDate === date && styles.dayTabTextSelected]}>{Number(date.slice(-2))}</Text>
         <Text style={[styles.dayTabStatus, availableDates.includes(date) && styles.dayTabStatusAvailable, selectedDate === date && styles.dayTabTextSelected]}>{date === today ? (profile.tractorOnline ? 'Live' : 'Off') : availableDates.includes(date) ? 'Free' : 'Off'}</Text>
       </Pressable>)}
-    </ScrollView>
+    </View>
   </View>
     <View style={styles.timelineCard}>
       <View style={styles.timelineHeading}>
@@ -845,7 +855,8 @@ function ProfileContent({ profile, rateLabel, onOpenEarnings, onOpenHelpSupport,
   const attachmentSummary = showFullDetails || profile.tractorAttachments.length <= 2 ? profile.tractorAttachments.join(', ') : profile.tractorAttachments.slice(0, 2).join(', ') + ' +' + (profile.tractorAttachments.length - 2);
   const locationSummary = showFullDetails || address.length <= 36 ? address : address.slice(0, 36).trimEnd() + '…';
   return <>
-    <View style={styles.profileHero}><View style={styles.avatar}><Text style={styles.avatarText}>{profile.firstName.charAt(0).toUpperCase() || 'D'}</Text></View><Text style={styles.profileName}>{`${profile.firstName} ${profile.lastName}`.trim() || 'Driver'}</Text></View>
+    <ProfileIdentityCard name={`${profile.firstName} ${profile.lastName}`.trim() || 'Driver'} role="TRACTOR DRIVER"
+      imageUrl={profile.profileImageUrl} createdAt={profile.createdAt} />
     <View style={styles.detailCard}><DetailRow icon="account-outline" label="Service mode" value={bringsTractor ? 'Tractor + driver' : 'Driver only'} />{bringsTractor && <><DetailRow icon="tractor-variant" label="Tractor" value={`${profile.tractorBrand || 'Not set'}${profile.tractorModel ? ` ${profile.tractorModel}` : ''}${profile.tractorHorsepower ? ` · ${profile.tractorHorsepower}` : ''}`} /><DetailRow icon="tools" label="Attachments" value={attachmentSummary || 'None added'} /></>}<DetailRow icon="wallet-outline" label="Rate" value={rateLabel} /><DetailRow icon="map-marker-outline" label="Work location" value={locationSummary || 'Not set'} /><DetailRow icon="map-marker-outline" label="Travel up to" value={`${profile.tractorTravelRadius ?? '—'} km`} />{canExpandDetails && <Pressable onPress={() => setShowFullDetails(!showFullDetails)} accessibilityRole="button" accessibilityState={{ expanded: showFullDetails }}><Text style={styles.profileLinkText}>{showFullDetails ? 'Show less' : 'Show full details'}</Text></Pressable>}</View>
     <Pressable style={styles.availabilityCard} onPress={onOpenEarnings} accessibilityRole="button"><Text style={styles.sectionTitle}>Earnings</Text><Ionicons name="chevron-forward" size={21} color={colors.muted} /></Pressable>
     {!!onSwitchRole && <Pressable style={styles.availabilityCard} onPress={onSwitchRole} accessibilityRole="button"><View style={styles.serviceCopy}><Text style={styles.sectionTitle}>{profile.roles.length > 1 ? 'Switch profile' : 'Add another profile'}</Text><Text style={styles.cardText}>{profile.roles.length > 1 ? 'Choose farmer or farm worker' : 'Add a farmer or farm worker profile'}</Text></View><Ionicons name="chevron-forward" size={21} color={colors.muted} /></Pressable>}
@@ -973,7 +984,7 @@ function EditProfileContent({ profile, serviceOnly, onCancel, onSaved }: { profi
     </>}
     <Text style={styles.fieldLabel}>Rate unit</Text>
     <View style={styles.rateTabs} accessibilityRole="tablist">
-      {(['hour', 'acre', 'day'] as const).map((value) => <Pressable key={value} style={[styles.rateTab, rateType === value && styles.rateTabSelected]} onPress={() => setRateType(value)} accessibilityRole="tab" accessibilityState={{ selected: rateType === value }}>
+      {(['hour', 'acre', 'day'] as const).map((value) => <Pressable key={value} style={[styles.rateTab, rateType === value && styles.rateTabSelected]} onPress={() => setRateType(value)} accessibilityRole="tab" aria-selected={rateType === value} accessibilityState={{ selected: rateType === value }}>
         <Text style={[styles.rateTabText, rateType === value && styles.rateTabTextSelected]}>Per {value}</Text>
       </Pressable>)}
     </View>
@@ -1054,6 +1065,8 @@ const styles = StyleSheet.create({
   requestPay: { color: colors.primaryDark, fontSize: 16, fontWeight: '800' },
   homeSectionTitle: { color: colors.text, fontSize: 20, fontWeight: '800' },
   quickActions: { flexDirection: 'row', gap: 10, marginTop: 8 },
+  verticalActions: { flexDirection: 'column' },
+  fullAction: { flex: 0 },
   quickAccept: { flex: 1, minHeight: 46, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primary, borderRadius: 24 },
   quickDecline: { flex: 1, minHeight: 46, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface, borderRadius: 24, borderWidth: 1, borderColor: colors.border },
   quickBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(20, 35, 55, 0.45)' },
@@ -1077,7 +1090,7 @@ const styles = StyleSheet.create({
   countPill: { color: colors.primaryDark, backgroundColor: colors.primarySoft, paddingHorizontal: 10, paddingVertical: 5, borderRadius: radii.pill, fontSize: 12, fontWeight: '800' },
   disclosureRow: { minHeight: 48, marginVertical: 3, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderWidth: 1, borderColor: colors.border, borderRadius: radii.lg, backgroundColor: colors.surface },
   scheduleEmpty: { padding: 13, marginBottom: 12, borderRadius: 18, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
-  dayTabs: { flexDirection: 'row', flexGrow: 1, gap: 5, marginTop: 10 },
+  dayTabs: { flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginTop: 10 },
   dayTab: { flex: 1, minWidth: 44, minHeight: 62, alignItems: 'center', justifyContent: 'center', paddingVertical: 5, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   dayTabAvailable: { borderColor: colors.success, backgroundColor: colors.successSoft },
   dayTabSelected: { borderColor: colors.primary, backgroundColor: colors.primary },
@@ -1110,7 +1123,7 @@ const styles = StyleSheet.create({
   rateTabSelected: { backgroundColor: colors.primary },
   rateTabText: { color: colors.muted, fontSize: 12, fontWeight: '700' },
   rateTabTextSelected: { color: '#FFFFFF' },
-  bufferOption: { minHeight: 34, width: '31%', minWidth: 80, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10, borderRadius: 17, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  bufferOption: { minHeight: 44, width: '31%', minWidth: 80, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10, borderRadius: 17, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   bufferOptionSelected: { borderColor: colors.primary, backgroundColor: colors.primary },
   serviceModeOptions: { gap: 8, marginBottom: 8 },
   serviceModeOption: { minHeight: 68, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: 17, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },

@@ -12,6 +12,7 @@ import { createIdempotencyKey } from '../api/requests';
 import { colors, radii, controls } from '../theme';
 import { serviceResultStyles as profileStyles } from './servicePresentation';
 import SpraySchedulePicker from './SpraySchedulePicker';
+import { selectedSprayRate, sprayServiceLabel, sprayServiceRates, type SprayServiceRate, type SprayServiceType } from './sprayServiceRates';
 
 export type SprayFlowSelection = {
   scheduledDate?: string;
@@ -45,6 +46,9 @@ export default function SprayFarmerFlow({ onExit, onBooked, initialSelection, ho
   const [step, setStep] = useState<Step>(initialSelection?.initialWorkerId ? initialSelection.initialStep ?? 'profile' : 'list');
   const [operatorId, setOperatorId] = useState(initialSelection?.initialWorkerId ?? '');
   const [operator, setOperator] = useState<SprayOperator | null>(null);
+  const [serviceType, setServiceType] = useState<SprayServiceType | null>(null);
+  const rates = operator ? sprayServiceRates(operator) : [];
+  const selectedRate = selectedSprayRate(rates, serviceType);
   const [profileError, setProfileError] = useState('');
   const [profileRetry, setProfileRetry] = useState(0);
   const [date, setDate] = useState(validDate(initialSelection?.scheduledDate) && initialSelection.scheduledDate >= sprayToday() ? initialSelection.scheduledDate : sprayToday());
@@ -70,11 +74,14 @@ export default function SprayFarmerFlow({ onExit, onBooked, initialSelection, ho
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [booking, setBooking] = useState<SprayBooking | null>(null);
+  const bookedServiceType = (booking as (SprayBooking & { serviceType?: SprayServiceType }) | null)?.serviceType
+    ?? selectedRate?.serviceType;
   const inFlight = useRef(false);
   const mutation = useRef<{ fingerprint: string; key: string } | null>(null);
   const foreground = useSprayForeground();
 
   useEffect(() => {
+    setServiceType(null);
     setOperator(null);
     if (!operatorId) return;
     const controller = new AbortController();
@@ -122,6 +129,7 @@ export default function SprayFarmerFlow({ onExit, onBooked, initialSelection, ho
   });
 
   function selectOperator(item: SprayOperator, target: 'profile' | 'time' = 'profile') {
+    setServiceType(null);
     setOperator(item);
     setOperatorId(item.id);
     setSlot(null);
@@ -130,6 +138,7 @@ export default function SprayFarmerFlow({ onExit, onBooked, initialSelection, ho
   function review() {
     if (!slot || slotsLoading) { setError('Choose an available time.'); return; }
     if (!operator?.available) { setError('This operator is currently unavailable.'); return; }
+    if (!selectedRate) { setError('Choose a spray service with an available rate.'); return; }
     if (!location) { setError('Select a farm location from the suggestions.'); return; }
     const acres = Number(area);
     if (!Number.isFinite(acres) || acres < 0.01 || acres > 100000 || Math.abs(acres * 100 - Math.round(acres * 100)) > 0.000001) {
@@ -140,9 +149,11 @@ export default function SprayFarmerFlow({ onExit, onBooked, initialSelection, ho
     setStep('review');
   }
   async function confirm() {
-    if (inFlight.current || !slot || !location || !operator) return;
-    const input: SprayBookingInput = {
+    if (inFlight.current || !slot || !location || !operator || !operator.available || !selectedRate) return;
+    const input: SprayBookingInput & { serviceType?: SprayServiceType; expectedRatePerAcre: number } = {
       operatorId: operator.id, slotId: slot.id, durationMinutes, areaAcres: Number(area),
+      expectedRatePerAcre: selectedRate.ratePerAcre,
+      ...(selectedRate.serviceType ? { serviceType: selectedRate.serviceType } : {}),
       location: { address: location.address, latitude: location.latitude, longitude: location.longitude },
       crop: crop.trim(),
     };
@@ -158,10 +169,19 @@ export default function SprayFarmerFlow({ onExit, onBooked, initialSelection, ho
       onBooked?.(result);
     } catch (err: unknown) {
       if (err instanceof ApiError && err.status === 409) {
-        setSlot(null);
-        setSlotRetry((n) => n + 1);
-        setStep('time');
-        setError('That time is no longer available. Choose another time.');
+        const priceChanged = /(?:rate|price|quote|pricing).*?(?:chang|updat|mismatch|different)/i.test(err.message);
+        if (priceChanged) {
+          setServiceType(null);
+          setProfileRetry((n) => n + 1);
+          setSlotRetry((n) => n + 1);
+          setStep('time');
+          setError('The spray rate has changed. We’re refreshing the rates. Review the updated price before sending your request.');
+        } else {
+          setSlot(null);
+          setSlotRetry((n) => n + 1);
+          setStep('time');
+          setError('This request is no longer available. Check the available times and try again.');
+        }
       } else {
         setError(userFacingError(err, 'Could not confirm your booking. Retry to check the same request.'));
       }
@@ -181,12 +201,12 @@ export default function SprayFarmerFlow({ onExit, onBooked, initialSelection, ho
         <SprayHeading>Search location</SprayHeading>
         <SprayMuted>{location?.address ?? 'Save your location in your profile to find nearby operators.'}</SprayMuted>
         <SprayHeading>Search radius</SprayHeading>
-        <View style={styles.wrap}>{[5, 10, 20, 30].map((km) => <MotionPressable key={km} accessibilityRole="radio" accessibilityState={{ checked: radius === km }}
+        <View style={styles.wrap}>{[5, 10, 20, 30].map((km) => <MotionPressable key={km} accessibilityRole="radio" aria-checked={radius === km} accessibilityState={{ checked: radius === km }}
           onPress={() => setRadius(km)} style={[styles.chip, radius === km && styles.selected]}><Text style={styles.chipText}>{km} km</Text></MotionPressable>)}</View>
         <SprayHeading>Preferred date</SprayHeading>
-        <View style={styles.wrap}>{(showAllDates ? dates : [...new Set([...dates.slice(0, 4), date])].sort()).map((day) => <MotionPressable key={day} accessibilityRole="radio" accessibilityState={{ checked: date === day }}
+        <View style={styles.wrap}>{(showAllDates ? dates : [...new Set([...dates.slice(0, 4), date])].sort()).map((day) => <MotionPressable key={day} accessibilityRole="radio" aria-checked={date === day} accessibilityState={{ checked: date === day }}
           onPress={() => setDate(day)} style={[styles.chip, date === day && styles.selected]}><Text style={styles.chipText}>{sprayDateLabel(day)}</Text></MotionPressable>)}</View>
-        <MotionPressable style={styles.dateLink} accessibilityRole="button" accessibilityState={{ expanded: showAllDates }} onPress={() => setShowAllDates(!showAllDates)}>
+        <MotionPressable style={styles.dateLink} accessibilityRole="button" aria-expanded={showAllDates} accessibilityState={{ expanded: showAllDates }} onPress={() => setShowAllDates(!showAllDates)}>
           <Text style={styles.dateLinkText}>{showAllDates ? 'Show fewer dates' : 'More dates'}</Text>
           <Ionicons name={showAllDates ? 'chevron-up' : 'chevron-down'} size={17} color={colors.primary} />
         </MotionPressable>
@@ -215,15 +235,19 @@ export default function SprayFarmerFlow({ onExit, onBooked, initialSelection, ho
         <SprayRow label="Rating" value={operator.rating === null ? 'New operator' : `${operator.rating.toFixed(1)} / 5 · ${operator.reviewCount} reviews`} />
         <SprayRow label="Equipment" value={operator.equipment} />
         <SprayRow label="Service radius" value={`${operator.serviceRadiusKm} km`} />
-        <SprayRow label="Rate" value={`${sprayMoney(operator.ratePerAcre)} / acre`} />
+        {rates.map((rate) => <SprayRow key={rate.serviceType ?? 'legacy'} label={sprayServiceLabel(rate.serviceType)}
+          value={`${sprayMoney(rate.ratePerAcre)} / acre`} />)}
+        {!rates.length && <SprayMuted>Rates unavailable.</SprayMuted>}
         </View>
-        <PrimaryButton label="Choose time" disabled={!operator.available} onPress={() => { setStep('time'); setError(''); }} />
+        <PrimaryButton label="Choose time" disabled={!operator.available || !rates.length} onPress={() => { setStep('time'); setError(''); }} />
       </>}
     </>}
     {step === 'time' && <View style={styles.formStack}>
       {!operator && !profileError && <EmptyState loading title="Loading" message="Loading operator profile." />}
       {!!profileError && <InlineNotice tone="danger"><Text>{profileError}</Text>
         <SecondaryButton label="Retry operator profile" onPress={() => setProfileRetry((n) => n + 1)} /></InlineNotice>}
+      {operator && !profileError && <SprayServiceChoice rates={rates} selected={selectedRate}
+        onSelect={(type) => { setServiceType(type); setError(''); }} />}
       <SpraySchedulePicker dates={dates} date={date} duration={durationChoice} customMinutes={customMinutes}
         validDuration={validDuration} slots={currentSlots} selected={slot} loading={slotsLoading} error={slotsError}
         onDate={(day) => { if (day !== date) setSlots([]); setDate(day); setSlot(null); setError(''); }}
@@ -239,17 +263,19 @@ export default function SprayFarmerFlow({ onExit, onBooked, initialSelection, ho
       <SprayMuted>Using saved location · {location?.address ?? 'Location unavailable'}</SprayMuted>
       {operator && !operator.available && <InlineNotice tone="danger"><Text>This operator is currently unavailable.</Text></InlineNotice>}
       {!!error && <InlineNotice tone="danger"><Text>{error}</Text></InlineNotice>}
-      <PrimaryButton label="Review request" onPress={review} disabled={!operator?.available || !slot || slotsLoading || Boolean(slotsError) || Boolean(profileError)} />
+      <PrimaryButton label="Review request" onPress={review} disabled={!operator?.available || !selectedRate || !slot || slotsLoading || Boolean(slotsError) || Boolean(profileError)} />
     </View>}
-    {step === 'review' && operator && slot && location && <SprayCard>
+    {step === 'review' && operator && slot && location && selectedRate && <SprayCard>
       <SprayHeading>Request details</SprayHeading>
       <SprayRow label="Operator" value={operator.name} />
+      <SprayRow label="Service" value={sprayServiceLabel(selectedRate.serviceType)} />
+      <SprayRow label="Rate" value={`${sprayMoney(selectedRate.ratePerAcre)} / acre`} />
       <SprayRow label="Date" value={sprayDateLabel(date)} />
       <SprayRow label="Time" value={`${sprayTimeLabel(slot.startAt)} – ${sprayTimeLabel(slot.endAt)}`} />
       <SprayRow label="Farm" value={location.address} />
       <SprayRow label="Crop" value={crop.trim()} />
       <SprayRow label="Area" value={`${area} acres`} />
-      <SprayRow label="Estimated total" value={sprayMoney(Number(area) * operator.ratePerAcre)} />
+      <SprayRow label="Estimated total" value={sprayMoney(Number(area) * selectedRate.ratePerAcre)} />
       <SprayMuted>Sending holds this time while the operator decides. The request expires after 15 minutes or at the start time.</SprayMuted>
       {!!error && <InlineNotice tone="danger"><Text>{error}</Text></InlineNotice>}
       <PrimaryButton label="Send request" loading={saving} onPress={() => { void confirm(); }} />
@@ -260,9 +286,37 @@ export default function SprayFarmerFlow({ onExit, onBooked, initialSelection, ho
       <SprayHeading>{booking?.status === 'pending' ? 'Your request was sent' : booking?.status === 'confirmed' ? 'Your booking is confirmed' : 'Request status updated'}</SprayHeading>
       {booking?.status === 'pending' && <><SprayMuted>The operator will accept or decline your request. Check spray bookings for updates.</SprayMuted><SprayRequestExpiry booking={booking} /></>}
       {booking && <><SprayRow label="Reference" value={booking.id} /><SprayRow label="Time" value={`${new Date(booking.startAt).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })} · ${sprayTimeLabel(booking.startAt)} – ${sprayTimeLabel(booking.endAt)}`} /></>}
+      {booking && <SprayRow label="Service" value={sprayServiceLabel(bookedServiceType)} />}
       <PrimaryButton label="Done" onPress={onExit} />
     </SprayCard>}
   </ScreenContainer>;
+}
+
+function SprayServiceChoice({ rates, selected, onSelect }: {
+  rates: SprayServiceRate[];
+  selected?: SprayServiceRate;
+  onSelect: (type: SprayServiceType) => void;
+}) {
+  return <SprayCard>
+    <SprayHeading>Spray service</SprayHeading>
+    {!rates.length && <SprayMuted>Rates are unavailable for this operator.</SprayMuted>}
+    {rates.length === 1 && <SprayRow label={sprayServiceLabel(rates[0].serviceType)}
+      value={`${sprayMoney(rates[0].ratePerAcre)} / acre`} />}
+    {rates.length > 1 && <>
+      <SprayMuted>Choose a service to see the request total.</SprayMuted>
+      <View style={styles.wrap} accessibilityRole="radiogroup">
+        {rates.map((rate) => {
+          const checked = selected?.serviceType === rate.serviceType;
+          return <MotionPressable key={rate.serviceType} accessibilityRole="radio"
+            aria-checked={checked} accessibilityState={{ checked }} disabled={!rate.serviceType}
+            onPress={() => { if (rate.serviceType) onSelect(rate.serviceType); }}
+            style={[styles.chip, checked && styles.selected]}>
+            <Text style={styles.chipText}>{sprayServiceLabel(rate.serviceType)} · {sprayMoney(rate.ratePerAcre)} / acre</Text>
+          </MotionPressable>;
+        })}
+      </View>
+    </>}
+  </SprayCard>;
 }
 
 const styles = StyleSheet.create({

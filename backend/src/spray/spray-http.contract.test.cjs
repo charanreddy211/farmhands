@@ -18,6 +18,7 @@ test('spray routes enforce sessions, DTO validation and actor identity', async (
   const token = createSessionToken(farmerId, 0);
   const calls = [];
   const service = {
+    saveProfile: async (actorId, input) => ({ actorId, input }),
     book: async (actorId, key, input) => {
       calls.push({ actorId, key, input });
       if (key === 'conflict') throw new ConflictException('Slot booked');
@@ -52,12 +53,23 @@ test('spray routes enforce sessions, DTO validation and actor identity', async (
     assert.equal((await request('/bookings', { method: 'POST', body: input, auth: 'invalid' })).status, 401);
     assert.equal((await request('/bookings', { method: 'POST', body: { ...input, farmerId: randomUUID() } })).status, 400);
     assert.equal((await request('/bookings', { method: 'POST', body: { ...input, areaAcres: -1 } })).status, 400);
+    assert.equal((await request('/bookings', { method: 'POST', body: { ...input, serviceType: 'other' } })).status, 400);
+    assert.equal((await request('/bookings', { method: 'POST', body: { ...input, expectedRatePerAcre: 0 } })).status, 400);
+    assert.equal((await request('/bookings', { method: 'POST', body: { ...input, expectedRatePerAcre: '500' } })).status, 400);
     assert.equal((await request('/bookings', { method: 'POST', body: { ...input,
       location: { ...input.location, latitude: 100 } } })).status, 400);
     assert.equal(calls.length, 0, 'Invalid requests must not reach the service');
     assert.equal((await request('/bookings', { method: 'POST', body: input })).status, 201);
     assert.deepEqual(JSON.parse(JSON.stringify(calls[0])), { actorId: farmerId, key: 'test-key', input });
     assert.equal((await request('/bookings', { method: 'POST', body: input, key: 'conflict' })).status, 409);
+    const quoted = await request('/bookings', { method: 'POST', body: { ...input, serviceType: 'drone', expectedRatePerAcre: 500 } });
+    assert.equal(quoted.status, 201);
+    assert.equal(calls.at(-1).input.expectedRatePerAcre, 500);
+    assert.equal((await request('/operator-profile', { method: 'PUT',
+      body: { available: true, serviceRates: { drone: 500, petrolPump: 800 } } })).status, 200);
+    for (const serviceRates of [{ drone: -1 }, { drone: 500, other: 800 }, null]) {
+      assert.equal((await request('/operator-profile', { method: 'PUT', body: { available: true, serviceRates } })).status, 400);
+    }
     const slots = await request('/operators/' + operatorId + '/slots?date=2030-01-10');
     assert.deepEqual(await slots.json(), { id: operatorId, date: '2030-01-10', slots: [] });
     const cancelled = await request('/bookings/' + operatorId + '/cancel', { method: 'POST' });

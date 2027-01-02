@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Keyboard, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import AppTextInput from './AppTextInput';
@@ -109,7 +109,8 @@ export default function WorkRequestForm({
   const [error, setError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [createdRequest, setCreatedRequest] = useState<LabourRequest | null>(null);
-  const submitIdempotencyKey = useRef<string | null>(null);
+  const submitIdempotencyKey = useRef<{ fingerprint: string; key: string } | null>(null);
+  const submitLock = useRef(false);
   const [workOptions, setWorkOptions] = useState(FALLBACK_WORK_TYPES);
   const [cropOptions, setCropOptions] = useState(FALLBACK_CROPS);
   const [optionsLoading, setOptionsLoading] = useState(true);
@@ -197,15 +198,14 @@ export default function WorkRequestForm({
   }
 
   async function submitRequest() {
-    if (!validateDetails()) return;
+    if (submitLock.current || !validateDetails()) return;
+    submitLock.current = true;
     const work = effectiveWorkType.trim();
     const selectedCrop = effectiveCrop.trim();
     const farmArea = area.trim();
     setSubmitting(true);
     try {
-      const idempotencyKey = submitIdempotencyKey.current
-        ?? (submitIdempotencyKey.current = createIdempotencyKey('request-create'));
-      const request = await createRequest({
+      const input = {
         title: `${selectedCrop} ${work}`,
         workType: work,
         crop: selectedCrop,
@@ -217,13 +217,19 @@ export default function WorkRequestForm({
         payPerDay,
         farmerId,
         workerIds: selectedWorkers.map((worker) => worker.id),
-      }, idempotencyKey);
+      };
+      const fingerprint = JSON.stringify(input);
+      if (submitIdempotencyKey.current?.fingerprint !== fingerprint) {
+        submitIdempotencyKey.current = { fingerprint, key: createIdempotencyKey('request-create') };
+      }
+      const request = await createRequest(input, submitIdempotencyKey.current.key);
       setCreatedRequest(request);
       submitIdempotencyKey.current = null;
       await onRequestCreated();
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : 'Could not send the request. Please try again.');
     } finally {
+      submitLock.current = false;
       setSubmitting(false);
     }
   }
@@ -278,7 +284,8 @@ export default function WorkRequestForm({
         <View style={styles.reviewHeader}>
           <Pressable
             style={styles.backButton}
-            onPress={() => { setError(''); setStep('details'); }}
+            onPress={() => { if (!submitLock.current) { setError(''); setStep('details'); } }}
+            disabled={submitting}
             accessibilityRole="button"
             accessibilityLabel="Edit request details"
           >
@@ -390,19 +397,19 @@ export default function WorkRequestForm({
         <Text style={styles.fieldLabel}>Number of workers</Text>
         <Text style={styles.fieldHint}>Choose how many people you need. You can invite extra groups so the first {selectedCapacity > 1 ? 'workers' : 'worker'} can reply.</Text>
         <View style={styles.choiceRow}>
-          {Array.from({ length: Math.min(selectedCapacity, 6) }, (_, index) => String(index + 1)).map((option) => <Pressable key={option} style={({ pressed }) => [styles.choice, people === option && styles.choiceSelected, pressed && styles.choicePressed]} onPress={() => { setPeople(option); clearFieldError('people'); }} accessibilityRole="radio" accessibilityLabel={`${option} ${option === '1' ? 'person' : 'people'}`} accessibilityState={{ selected: people === option }}>
+          {Array.from({ length: Math.min(selectedCapacity, 6) }, (_, index) => String(index + 1)).map((option) => <Pressable key={option} style={({ pressed }) => [styles.choice, people === option && styles.choiceSelected, pressed && styles.choicePressed]} onPress={() => { setPeople(option); clearFieldError('people'); }} accessibilityRole="radio" accessibilityLabel={`${option} ${option === '1' ? 'person' : 'people'}`} aria-checked={people === option} accessibilityState={{ checked: people === option }}>
             <Text style={[styles.choiceText, people === option && styles.choiceTextSelected]}>{option}</Text>
           </Pressable>)}
-          {selectedCapacity > 6 && <Pressable style={({ pressed }) => [styles.choice, people === String(selectedCapacity) && styles.choiceSelected, pressed && styles.choicePressed]} onPress={() => { setPeople(String(selectedCapacity)); clearFieldError('people'); }} accessibilityRole="radio" accessibilityState={{ selected: people === String(selectedCapacity) }}>
+          {selectedCapacity > 6 && <Pressable style={({ pressed }) => [styles.choice, people === String(selectedCapacity) && styles.choiceSelected, pressed && styles.choicePressed]} onPress={() => { setPeople(String(selectedCapacity)); clearFieldError('people'); }} accessibilityRole="radio" aria-checked={people === String(selectedCapacity)} accessibilityState={{ checked: people === String(selectedCapacity) }}>
             <Text style={[styles.choiceText, people === String(selectedCapacity) && styles.choiceTextSelected]}>All {selectedCapacity}</Text>
           </Pressable>}
         </View>
         <Text style={styles.fieldLabel}>Daily pay for each worker</Text>
         <View style={styles.choiceRow}>
-          {PAY_OPTIONS.map((option) => <Pressable key={option} style={({ pressed }) => [styles.choice, pay === option && styles.choiceSelected, pressed && styles.choicePressed]} onPress={() => { setPay(option); clearFieldError('pay'); }} accessibilityRole="radio" accessibilityState={{ selected: pay === option }}>
+          {PAY_OPTIONS.map((option) => <Pressable key={option} style={({ pressed }) => [styles.choice, pay === option && styles.choiceSelected, pressed && styles.choicePressed]} onPress={() => { setPay(option); clearFieldError('pay'); }} accessibilityRole="radio" aria-checked={pay === option} accessibilityState={{ checked: pay === option }}>
             <Text style={[styles.choiceText, pay === option && styles.choiceTextSelected]}>₹{option}</Text>
           </Pressable>)}
-          <Pressable style={({ pressed }) => [styles.choice, pay === 'other' && styles.choiceSelected, pressed && styles.choicePressed]} onPress={() => { setPay('other'); clearFieldError('pay'); }} accessibilityRole="radio" accessibilityState={{ selected: pay === 'other' }}>
+          <Pressable style={({ pressed }) => [styles.choice, pay === 'other' && styles.choiceSelected, pressed && styles.choicePressed]} onPress={() => { setPay('other'); clearFieldError('pay'); }} accessibilityRole="radio" aria-checked={pay === 'other'} accessibilityState={{ checked: pay === 'other' }}>
             <Text style={[styles.choiceText, pay === 'other' && styles.choiceTextSelected]}>Other amount</Text>
           </Pressable>
         </View>
@@ -419,7 +426,7 @@ export default function WorkRequestForm({
       {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
     </ScrollView>
     <View style={styles.footer}>
-        <Pressable testID="work-request-review" style={({ pressed }) => [styles.primaryButton, pressed && styles.buttonPressed]} onPress={() => { if (validateDetails()) setStep('review'); }} accessibilityRole="button">
+        <Pressable testID="work-request-review" style={({ pressed }) => [styles.primaryButton, pressed && styles.buttonPressed]} onPress={() => { if (validateDetails()) { Keyboard.dismiss(); setStep('review'); } }} accessibilityRole="button">
         <Text style={styles.primaryButtonText}>Review request</Text>
       </Pressable>
     </View>
@@ -472,10 +479,12 @@ function SuccessSummaryRow({ icon, label, value, last = false }: {
   value: string;
   last?: boolean;
 }) {
-  return <View style={[styles.successSummaryRow, !last && styles.successSummaryRowBorder]}>
+  const { width, fontScale } = useWindowDimensions();
+  const stacked = fontScale > 1.2 || (width < 400 && value.length > 28);
+  return <View style={[styles.successSummaryRow, !last && styles.successSummaryRowBorder, stacked && styles.stackedSummary]}>
     <View style={styles.successSummaryIcon}><Icon name={icon} size={16} color={colors.primary} /></View>
     <Text style={styles.summaryLabel}>{label}</Text>
-    <Text style={styles.summaryValue} numberOfLines={2}>{value}</Text>
+    <Text style={[styles.summaryValue, stacked && styles.stackedValue]}>{value}</Text>
   </View>;
 }
 
@@ -484,16 +493,20 @@ function ReviewRow({ icon, label, value }: {
   label: string;
   value: string;
 }) {
+  const { width, fontScale } = useWindowDimensions();
+  const stacked = fontScale > 1.2 || (width < 400 && value.length > 28);
   return <View style={styles.reviewRowDivider}>
-    <View style={styles.reviewRow}>
+    <View style={[styles.reviewRow, stacked && styles.stackedSummary]}>
       <Icon name={icon} size={19} color={colors.muted} />
       <Text style={styles.reviewLabel}>{label}</Text>
-      <Text style={styles.reviewValue}>{value}</Text>
+      <Text style={[styles.reviewValue, stacked && styles.stackedValue]}>{value}</Text>
     </View>
   </View>;
 }
 
 const styles = StyleSheet.create({
+  stackedSummary: { flexDirection: 'column', alignItems: 'flex-start', justifyContent: 'center', gap: 5, paddingVertical: 10 },
+  stackedValue: { flex: 0, maxWidth: '100%', textAlign: 'left' },
   page: { flex: 1, backgroundColor: 'transparent' },
   content: { width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: spacing.md, paddingTop: spacing.sm, paddingBottom: spacing.lg },
   successContent: { flexGrow: 1, paddingBottom: 30 },

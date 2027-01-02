@@ -5,7 +5,7 @@ import Text from './AppText';
 import { EmptyState, InlineNotice, MotionPressable, PrimaryButton, ScreenContainer, ScreenHeader, SecondaryButton } from './ui';
 import { serviceBookingStyles as bookingStyles } from './servicePresentation';
 import { SprayBookingBadge, SprayCard, SprayHeading, SprayMuted, SprayRequestExpiry, SprayRow, sprayMoney, sprayTimeLabel, useSprayForeground, useSprayPendingTick } from './SprayUI';
-import { cancelSprayBooking, fetchFarmerSprayBookings, fetchSprayOperator, type SprayBooking } from '../api/spray';
+import { cancelSprayBooking, fetchFarmerSprayBookings, fetchSprayOperator, sprayServiceName, type SprayBooking } from '../api/spray';
 import { userFacingError } from '../api/http';
 import { createIdempotencyKey } from '../api/requests';
 import { groupSprayBookings, type SprayBookingBucket } from './useFarmerSprayBookings';
@@ -100,13 +100,14 @@ export default function SprayBookings({ onBack, onOpenFind, initialBucket = 'upc
           <View style={bookingStyles.nameAndBadge}><Text style={bookingStyles.personName}>{booking.operatorName ?? names[booking.operatorId] ?? 'Spray operator'}</Text>
             <SprayBookingBadge booking={booking} /></View>
           <Text style={bookingStyles.cardMeta}>{booking.crop} · {booking.areaAcres} acres</Text>
+          {sprayServiceName(booking.serviceType) && <Text style={bookingStyles.cardMeta}>{sprayServiceName(booking.serviceType)}</Text>}
           <Text style={bookingStyles.cardMeta}>{new Date(booking.startAt).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' })} · {sprayTimeLabel(booking.startAt)}</Text>
         </View>
       </View>
       <SprayRequestExpiry booking={booking} />
       <SprayBookingContact booking={booking} viewer="farmer" />
       {booking.ratePerAcre != null && <Text style={bookingStyles.personName}>{sprayMoney(booking.ratePerAcre * booking.areaAcres)} total</Text>}
-      <MotionPressable accessibilityRole="button" accessibilityState={{ expanded: expandedId === booking.id }}
+      <MotionPressable style={styles.detailToggle} accessibilityRole="button" aria-expanded={expandedId === booking.id} accessibilityState={{ expanded: expandedId === booking.id }}
         onPress={() => setExpandedId(expandedId === booking.id ? null : booking.id)}>
         <Text style={bookingStyles.tabTextSelected}>{expandedId === booking.id ? 'Hide details' : 'View details'}</Text>
       </MotionPressable>
@@ -122,6 +123,7 @@ export default function SprayBookings({ onBack, onOpenFind, initialBucket = 'upc
     <ScreenHeader title="Spray bookings" subtitle="View and manage your farm bookings." onBack={onBack} />
     <View style={[bookingStyles.tabs, { marginHorizontal: 0 }, (width < 360 || fontScale > 1.3) && styles.verticalTabs]} accessibilityRole="tablist">
       {(['upcoming', 'pending', 'past'] as const).map((value) => <TabPressable key={value} accessibilityRole="tab"
+        aria-selected={bucket === value}
         accessibilityState={{ selected: bucket === value }} onPress={() => setBucket(value)}
         style={[bookingStyles.tab, (width < 360 || fontScale > 1.3) && styles.verticalTab, bucket === value && bookingStyles.tabSelected]}>
         <Text style={bucket === value ? bookingStyles.tabTextSelected : bookingStyles.tabText}>{value.charAt(0).toUpperCase() + value.slice(1)}</Text>
@@ -144,6 +146,7 @@ export default function SprayBookings({ onBack, onOpenFind, initialBucket = 'upc
 }
 
 const styles = StyleSheet.create({
+  detailToggle: { minHeight: 48, justifyContent: 'center', alignSelf: 'flex-start', paddingHorizontal: 8 },
   verticalTabs: { flexDirection: 'column' },
-  verticalTab: { flex: 0, flexBasis: 'auto', minHeight: 44, paddingHorizontal: 12 },
+  verticalTab: { flex: 0, flexBasis: 'auto', minHeight: 48, paddingHorizontal: 12, justifyContent: 'space-between' },
 });

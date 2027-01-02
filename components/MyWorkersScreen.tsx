@@ -112,6 +112,7 @@ export default function MyWorkersScreen({ farmerId, onBack, onStartRequest }: Pr
         style={({ pressed }) => [styles.filter, !freeTodayOnly && styles.filterSelected, pressed && styles.pressed]}
         onPress={() => setFreeTodayOnly(false)}
         accessibilityRole="tab"
+        aria-selected={!freeTodayOnly}
         accessibilityState={{ selected: !freeTodayOnly }}
       ><Text style={[styles.filterText, !freeTodayOnly && styles.filterTextSelected]}>All</Text></Pressable>
       <Pressable
@@ -119,6 +120,8 @@ export default function MyWorkersScreen({ farmerId, onBack, onStartRequest }: Pr
         onPress={() => setFreeTodayOnly(true)}
         disabled={!freeTodayAvailable}
         accessibilityRole="tab"
+        aria-selected={freeTodayOnly}
+        aria-disabled={!freeTodayAvailable}
         accessibilityState={{ selected: freeTodayOnly, disabled: !freeTodayAvailable }}
       ><Text style={[styles.filterText, freeTodayOnly && styles.filterTextSelected, !freeTodayAvailable && styles.disabledText]}>Free today</Text></Pressable>
     </View>

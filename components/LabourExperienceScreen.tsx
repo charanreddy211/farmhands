@@ -14,6 +14,7 @@ import { appHeaderButton, colors, radii, shadows, spacing } from '../theme';
 import LogoutConfirmModal from './LogoutConfirmModal';
 import { FieldError, MotionPressable, PrimaryButton as SharedPrimaryButton } from './ui';
 import PhotoSourceDialog from './PhotoSourceDialog';
+import ProfileIdentityCard from './ProfileIdentityCard';
 
 const Pressable = MotionPressable;
 
@@ -106,6 +107,11 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
   const weekColumns = fontScale > 1.3 || width < 300 ? 2 : 4;
   const firstScreen = profile.onboardingComplete && isProfileComplete(profile) ? initialScreen ?? 'home' : 'setup';
   const [screen, setScreen] = useState<Screen | 'setup'>(firstScreen);
+  const screenScroll = useRef<ScrollView>(null);
+  const compactProfileMetrics = width / Math.max(1, fontScale) < 360;
+  useEffect(() => {
+    screenScroll.current?.scrollTo({ y: 0, animated: false });
+  }, [screen]);
   const screenHistory = useRef<Array<Screen | 'setup'>>([]);
   const [name, setName] = useState(`${profile.firstName} ${profile.lastName}`.trim());
   const [area, setArea] = useState(profile.labourLocationSet ? profile.labourArea : profile.homeAddress || profile.labourArea);
@@ -676,7 +682,7 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
           ? editingExistingProfile ? 'Update your work profile.' : 'Add your details so nearby farmers can find you.'
           : 'Update your work profile.';
   return <View style={styles.page}>
-    <ScrollView contentContainerStyle={[styles.content, styles.footerSafeContent, screen === 'profile' && styles.profileContent]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+    <ScrollView ref={screenScroll} contentContainerStyle={[styles.content, styles.footerSafeContent, screen === 'profile' && styles.profileContent]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
       {screen === 'profile' ? <View style={styles.profileHeadingRow}>
         <Pressable style={styles.profileHeaderButton} onPress={goBack} accessibilityRole="button" accessibilityLabel="Back to worker home">
           <Icon name="chevron-back" size={22} color={colors.primary} />
@@ -724,11 +730,11 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
           <Icon name="close" size={18} color={colors.muted} />
         </Pressable>
         {!!error && <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>}
-        <View style={styles.newRequestActions}>
-          <Pressable style={styles.newRequestAccept} onPress={() => { void acceptNewRequest(); }} disabled={quickResponding} accessibilityRole="button">
+        <View style={[styles.newRequestActions, compactProfileMetrics && styles.stackedRequestActions]}>
+          <Pressable style={[styles.newRequestAccept, compactProfileMetrics && styles.fullRequestAction]} onPress={() => { void acceptNewRequest(); }} disabled={quickResponding} accessibilityRole="button">
             <Text style={styles.newRequestButtonText}>{quickResponding ? 'Saving…' : 'Accept'}</Text>
           </Pressable>
-          <Pressable style={styles.newRequestDecline} onPress={() => { setError(''); setQuickAction('decline'); }} disabled={quickResponding} accessibilityRole="button">
+          <Pressable style={[styles.newRequestDecline, compactProfileMetrics && styles.fullRequestAction]} onPress={() => { setError(''); setQuickAction('decline'); }} disabled={quickResponding} accessibilityRole="button">
             <Text style={styles.newRequestDeclineText}>Decline</Text>
           </Pressable>
         </View>
@@ -996,8 +1002,8 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
       </>}
 
       {screen === 'profile' && <>
-        <View style={styles.workerHeroCard}>
-          <Pressable style={styles.workerAvatarPressable} onPress={() => setPhotoSourceOpen(true)} disabled={profileImageSaving} accessibilityRole="button" accessibilityLabel="Change profile photo">
+        <ProfileIdentityCard name={`${profile.firstName} ${profile.lastName}`.trim()} role="FARM WORKER" createdAt={profile.createdAt}
+          avatar={<Pressable style={styles.workerAvatarPressable} onPress={() => setPhotoSourceOpen(true)} disabled={profileImageSaving} accessibilityRole="button" accessibilityLabel="Change profile photo">
             <LinearGradient colors={['#2563EB', '#60A5FA', '#4F46E5']} style={styles.workerAvatarGradient}>
               <View style={styles.workerAvatarInner}>
                 {profile.profileImageUrl
@@ -1008,16 +1014,13 @@ export default function LabourExperienceScreen({ userId, profile, initialScreen,
             <View style={styles.workerCameraBadge}>
               {profileImageSaving ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Icon name="camera-outline" size={14} color="#FFFFFF" />}
             </View>
-          </Pressable>
-          <View style={styles.workerIdentity}>
-            <Text style={styles.profileName}>{`${profile.firstName} ${profile.lastName}`.trim()}</Text>
-            <View style={styles.roleBadge}><Text style={styles.roleBadgeText}>FARM WORKER</Text></View>
-          </View>
-          <View style={styles.profileMetricRow}>
+          </Pressable>} />
+        <View style={styles.workerHeroCard}>
+          <View style={[styles.profileMetricRow, compactProfileMetrics && styles.profileMetricStack]}>
             <View style={styles.profileMetric}><Text style={styles.profileMetricValue}>{selectedDates.size}</Text><Text style={styles.profileMetricLabel}>available days</Text></View>
-            <View style={styles.metricDot} />
+            {!compactProfileMetrics && <View style={styles.metricDot} />}
             <View style={styles.profileMetric}><Text style={styles.profileMetricValue}>{profile.labourSkills.length}</Text><Text style={styles.profileMetricLabel}>skills</Text></View>
-            <View style={styles.metricDot} />
+            {!compactProfileMetrics && <View style={styles.metricDot} />}
             <View style={styles.profileMetric}><Text style={styles.profileMetricValue}>{groupLoading || groupError ? '—' : groupCapacity}</Text><Text style={styles.profileMetricLabel}>group size</Text></View>
           </View>
         </View>
@@ -1350,7 +1353,7 @@ function OptionChip({ label, selected, onPress }: { label: string; selected: boo
     style={[styles.optionChip, selected && styles.optionChipSelected]}
     onPress={onPress}
     accessibilityRole="radio"
-    accessibilityState={{ selected }}
+    accessibilityState={{ checked: selected }}
   >
     <Icon name={selected ? 'checkmark-circle' : 'ellipse-outline'} size={17} color={selected ? colors.primary : colors.muted} />
     <Text style={[styles.optionChipText, selected && styles.optionChipTextSelected]}>{label}</Text>
@@ -1429,6 +1432,8 @@ const styles = StyleSheet.create({
   newRequestButton: { minHeight: 44, width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 22, backgroundColor: colors.primary },
   newRequestButtonText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
   newRequestActions: { width: '100%', flexDirection: 'row', gap: 8 },
+  stackedRequestActions: { flexDirection: 'column' },
+  fullRequestAction: { flex: 0 },
   newRequestAccept: { minHeight: 48, flex: 1, alignItems: 'center', justifyContent: 'center', borderRadius: 21, backgroundColor: colors.primary },
   newRequestDecline: { minHeight: 48, flex: 1, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border, borderRadius: 21, backgroundColor: colors.surface },
   newRequestDeclineText: { color: colors.text, fontSize: 15, fontWeight: '700' },
@@ -1487,7 +1492,7 @@ const styles = StyleSheet.create({
   monthHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 24, gap: 8 },
   monthTitle: { color: colors.text, fontSize: 22, fontWeight: '700' },
   monthControls: { flexDirection: 'row', gap: 10 },
-  monthButton: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 21, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  monthButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   // Keep exactly seven non-shrinking columns. Without an explicit grid width and
   // flex basis, React Native Web can shrink selected Pressables to their text
   // width, which renders available dates as thin vertical bars on mobile.
@@ -1516,9 +1521,9 @@ const styles = StyleSheet.create({
   outlineChip: { minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, borderRadius: 23, borderWidth: 1, borderColor: '#CBD5E1' },
   outlineChipText: { color: colors.text, fontSize: 14, fontWeight: '600' },
   workerHeroCard: { alignItems: 'center', padding: 18, marginBottom: 14, borderRadius: 24, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, shadowColor: colors.primary, shadowOpacity: 0.06, shadowRadius: 16, shadowOffset: { width: 0, height: 4 }, elevation: 2 },
-  workerAvatarPressable: { width: 104, height: 104, position: 'relative', marginBottom: 12 },
-  workerAvatarGradient: { width: 104, height: 104, alignItems: 'center', justifyContent: 'center', padding: 4, borderRadius: 52, shadowColor: colors.primary, shadowOpacity: 0.2, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 4 },
-  workerAvatarInner: { width: 96, height: 96, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderRadius: 48, borderWidth: 3, borderColor: colors.surface, backgroundColor: colors.primarySoft },
+  workerAvatarPressable: { width: 72, height: 72, position: 'relative' },
+  workerAvatarGradient: { width: 72, height: 72, alignItems: 'center', justifyContent: 'center', padding: 3, borderRadius: 36 },
+  workerAvatarInner: { width: 66, height: 66, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderRadius: 33, borderWidth: 2, borderColor: colors.surface, backgroundColor: colors.primarySoft },
   workerAvatarImage: { width: '100%', height: '100%' },
   workerAvatarText: { color: colors.primary, fontSize: 34, fontWeight: '800' },
   workerCameraBadge: { position: 'absolute', right: 2, bottom: 1, width: 27, height: 27, alignItems: 'center', justifyContent: 'center', borderRadius: 14, borderWidth: 2, borderColor: colors.surface, backgroundColor: colors.primary },
@@ -1529,7 +1534,8 @@ const styles = StyleSheet.create({
   profileMetricRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 13, marginTop: 12 },
   profileMetric: { alignItems: 'center' },
   profileMetricValue: { color: colors.primary, fontSize: 15, fontWeight: '800' },
-  profileMetricLabel: { color: colors.muted, fontSize: 9, marginTop: 1 },
+  profileMetricLabel: { color: colors.muted, fontSize: 13, marginTop: 1 },
+  profileMetricStack: { flexDirection: 'column', alignItems: 'stretch', gap: 8 },
   metricDot: { width: 4, height: 4, borderRadius: 2, backgroundColor: '#CBD5E1' },
   profileSectionCard: { padding: 16, marginBottom: 14, borderWidth: 1, borderColor: colors.border, borderRadius: radii.xl, backgroundColor: colors.surface, ...shadows.card },
   sectionHeadingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12 },

@@ -55,19 +55,19 @@ export default function SpraySchedulePicker(props: Props) {
       <View style={styles.dateStrip} onLayout={(event) => setStripWidth(event.nativeEvent.layout.width)}>{props.dates.slice(0, visibleDays).map((day, index) => {
         const d = new Date(`${day}T00:00:00Z`);
         const selected = day === props.date;
-        return <Pressable key={day} accessibilityRole="button" accessibilityLabel={sprayDateLabel(day)} accessibilityState={{ selected }}
+        return <Pressable key={day} accessibilityRole="radio" accessibilityLabel={sprayDateLabel(day)} aria-checked={selected} accessibilityState={{ checked: selected }}
           onPress={() => { props.onDate(day); setShowTimes(false); }} style={[styles.day, selected && styles.active]}>
           <Text style={[styles.dayName, selected && styles.white]}>{index === 0 ? 'Today' : d.toLocaleDateString('en-IN', { weekday: 'short', timeZone: 'UTC' })}</Text>
           <Text style={[styles.dayNumber, selected && styles.white]}>{d.getUTCDate()}</Text>
         </Pressable>;
       })}</View>
       {selectedDateOutsideStrip && <Text style={styles.hint}>Selected · {sprayDateLabel(props.date)}</Text>}
-      <Pressable style={styles.link} accessibilityRole="button" accessibilityState={{ expanded: showDates }} onPress={() => setShowDates(!showDates)}>
+      <Pressable style={styles.link} accessibilityRole="button" aria-expanded={showDates} accessibilityState={{ expanded: showDates }} onPress={() => setShowDates(!showDates)}>
         <Text style={styles.linkText}>{showDates ? 'Show fewer dates' : 'More dates'}</Text>
         <Ionicons name={showDates ? 'chevron-up' : 'chevron-down'} size={17} color={colors.primary} />
       </Pressable>
-      {showDates && <View style={styles.wrap}>{props.dates.slice(visibleDays).map((day) => <Pressable key={day} accessibilityRole="button"
-        accessibilityState={{ selected: props.date === day }} onPress={() => { props.onDate(day); setShowTimes(false); }}
+      {showDates && <View style={styles.wrap}>{props.dates.slice(visibleDays).map((day) => <Pressable key={day} accessibilityRole="radio"
+        aria-checked={props.date === day} accessibilityState={{ checked: props.date === day }} onPress={() => { props.onDate(day); setShowTimes(false); }}
         style={[styles.extraDay, props.date === day && styles.active]}><Text style={[styles.smallText, props.date === day && styles.white]}>{sprayDateLabel(day)}</Text></Pressable>)}</View>}
     </View>
     <View style={styles.sectionDivider}>
@@ -78,13 +78,13 @@ export default function SpraySchedulePicker(props: Props) {
       <View style={styles.wrap} accessibilityRole="radiogroup">{visibleDurations.map((value) => {
         const selected = props.duration === value;
         const label = value === 'custom' ? 'Custom' : value % 60 === 0 ? `${value / 60} hr` : `${value} min`;
-        return <Pressable key={value} accessibilityRole="radio" accessibilityState={{ checked: selected }}
+        return <Pressable key={value} accessibilityRole="radio" aria-checked={selected} accessibilityState={{ checked: selected }}
           onPress={() => { props.onDuration(value); setShowTimes(false); }} style={[styles.duration, selected && styles.active]}>
           {selected && <Ionicons name="checkmark" size={16} color="#FFFFFF" />}
           <Text style={[styles.smallText, selected && styles.white]}>{label}</Text>
         </Pressable>;
       })}</View>
-      <Pressable style={styles.link} accessibilityRole="button" accessibilityState={{ expanded: showDurations }} onPress={() => setShowDurations(!showDurations)}>
+      <Pressable style={styles.link} accessibilityRole="button" aria-expanded={showDurations} accessibilityState={{ expanded: showDurations }} onPress={() => setShowDurations(!showDurations)}>
         <Text style={styles.linkText}>{showDurations ? 'Fewer durations' : 'More durations'}</Text>
         <Ionicons name={showDurations ? 'chevron-up' : 'chevron-down'} size={17} color={colors.primary} />
       </Pressable>
@@ -117,14 +117,14 @@ export default function SpraySchedulePicker(props: Props) {
           <Text style={styles.hint}>{available.length} free {available.length === 1 ? 'time' : 'times'}</Text>
           <View style={styles.wrap} accessibilityRole="radiogroup">{(showTimes ? available : available.slice(0, 4)).map((slot) => {
             const selected = props.selected?.id === slot.id;
-            return <Pressable key={slot.id} accessibilityRole="radio" accessibilityLabel={`${sprayTimeLabel(slot.startAt)} to ${sprayTimeLabel(slot.endAt)} IST`} accessibilityState={{ checked: selected }} onPress={() => { props.onSlot(slot); setEditingTime(false); }}
+            return <Pressable key={slot.id} accessibilityRole="radio" accessibilityLabel={`${sprayTimeLabel(slot.startAt)} to ${sprayTimeLabel(slot.endAt)} IST`} aria-checked={selected} accessibilityState={{ checked: selected }} onPress={() => { props.onSlot(slot); setEditingTime(false); }}
               style={[styles.time, wideTimes && styles.fullWidth, selected && styles.timeSelected]}>
               {selected && <Ionicons name="checkmark-circle" size={18} color={colors.primary} style={styles.check} />}
               <Text style={[styles.timeText, selected && styles.primary]}>{sprayTimeLabel(slot.startAt)}</Text>
               <Text style={[styles.hint, selected && styles.primary]}>Until {sprayTimeLabel(slot.endAt)}</Text>
             </Pressable>;
           })}</View>
-          {available.length > 4 && <Pressable style={styles.link} accessibilityRole="button" accessibilityState={{ expanded: showTimes }} onPress={() => setShowTimes(!showTimes)}>
+          {available.length > 4 && <Pressable style={styles.link} accessibilityRole="button" aria-expanded={showTimes} accessibilityState={{ expanded: showTimes }} onPress={() => setShowTimes(!showTimes)}>
             <Text style={styles.linkText}>{showTimes ? 'Show fewer times' : 'Show all free times'}</Text>
             <Ionicons name={showTimes ? 'chevron-up' : 'chevron-down'} size={17} color={colors.primary} />
           </Pressable>}
