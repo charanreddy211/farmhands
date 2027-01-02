@@ -420,7 +420,7 @@ export default function OnboardingScreen({ userId, profile, initialStep, onProfi
       <AppTextInput style={styles.input} value={lastName} onChangeText={setLastName} placeholder="Last name (optional)" autoComplete="family-name" />
       <Text style={styles.helperText}>Farmers will see your name alongside your tractor details.</Text>
       <Text style={styles.fieldLabel}>HOW DO YOU CHARGE?</Text>
-      <View style={styles.rateTabs} accessibilityRole="tablist">{RATE_OPTIONS.map((item) => <Pressable key={item.key} style={[styles.rateTab, rateType === item.key && styles.rateTabSelected]} onPress={() => { clearFieldError('rateType'); setRateType(item.key); }} accessibilityRole="tab" accessibilityState={{ selected: rateType === item.key }}><Text style={[styles.rateTabText, rateType === item.key && styles.rateTabTextSelected]}>{item.label}</Text></Pressable>)}</View>
+      <View style={styles.rateTabs} accessibilityRole="tablist">{RATE_OPTIONS.map((item) => <Pressable key={item.key} style={[styles.rateTab, rateType === item.key && styles.rateTabSelected]} onPress={() => { clearFieldError('rateType'); setRateType(item.key); }} accessibilityRole="tab" aria-selected={rateType === item.key} accessibilityState={{ selected: rateType === item.key }}><Text style={[styles.rateTabText, rateType === item.key && styles.rateTabTextSelected]}>{item.label}</Text></Pressable>)}</View>
       <FieldError message={fieldError?.field === 'rateType' ? fieldError.message : undefined} />
       <Text style={styles.fieldLabel}>RATE AMOUNT</Text>
       <Text style={styles.rateUnit}>{`Currency: ₹ · Per ${rateType}`}</Text>

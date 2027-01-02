@@ -10,7 +10,8 @@ const { NotificationOutbox } = require('../notifications/notification-outbox.ent
 const { WorkerReview } = require('../workers/worker-review.entity');
 const { SprayBooking, SprayOperatorProfile } = require('./spray.entity');
 const { SprayService } = require('./spray.service');
-const { SaveSprayProfileDto } = require('./spray.dto');
+const { CreateSprayBookingDto, SaveSprayProfileDto } = require('./spray.dto');
+const { legacySprayRates } = require('./spray-pricing');
 const { plainToInstance } = require('class-transformer');
 const { validateSync } = require('class-validator');
 const { currentFarmDate } = require('../common/farm-time');
@@ -21,6 +22,31 @@ test('spray profile accepts the saved account location without requiring an area
   assert.deepEqual(validateSync(plainToInstance(SaveSprayProfileDto, { ...input, area: 'Akloor, Telangana, India' })), []);
   assert.ok(validateSync(plainToInstance(SaveSprayProfileDto, { ...input, area: 'x'.repeat(161) }))
     .some((error) => error.property === 'area'));
+});
+
+test('legacy equipment preserves both advertised services and defaults unknown equipment to drone', () => {
+  assert.deepEqual(legacySprayRates(700, 'Drone and Petrol Pump'), { drone: 700, petrolPump: 700 });
+  assert.deepEqual(legacySprayRates(700, 'PETROL PUMP'), { petrolPump: 700 });
+  assert.deepEqual(legacySprayRates(700, 'Drone'), { drone: 700 });
+  assert.deepEqual(legacySprayRates(700, 'Drone — petrol'), { drone: 700 });
+  assert.deepEqual(legacySprayRates(700, 'Petrol model'), { drone: 700 });
+  assert.deepEqual(legacySprayRates(700, 'petrolPump'), { petrolPump: 700 });
+  assert.deepEqual(legacySprayRates(700, 'Unspecified equipment'), { drone: 700 });
+});
+
+test('service rate DTO validates nested prices and accepts new and legacy profiles', () => {
+  const base = { serviceRadiusKm: 25, available: true };
+  const errors = (input) => validateSync(plainToInstance(SaveSprayProfileDto, { ...base, ...input }),
+    { whitelist: true, forbidNonWhitelisted: true });
+  assert.deepEqual(errors({ serviceRates: { drone: 500, petrolPump: 800 } }), []);
+  assert.deepEqual(errors({ ratePerAcre: 500, equipment: 'Drone and Pump' }), []);
+  for (const serviceRates of [{}, null, [], { drone: 0 }, { petrolPump: 1.5 },
+    { drone: 100001 }, { drone: '500' }, { unknown: 500 }, { drone: null }]) {
+    assert.ok(errors({ serviceRates }).length, JSON.stringify(serviceRates));
+  }
+  assert.deepEqual(errors({}), []); // Availability-only updates use the existing profile.
+  assert.ok(validateSync(plainToInstance(CreateSprayBookingDto, { serviceType: 'tractor' }))
+    .some((error) => error.property === 'serviceType'));
 });
 
 function fixture() {
@@ -38,11 +64,20 @@ function fixture() {
     const matches = (row, where) => Object.entries(where || {}).every(([key, value]) => row[key] === value);
     const repo = {
       findOneBy: async (where) => rows.get(entity).find((row) => matches(row, where)) ?? null,
-      findOne: async ({ where }) => rows.get(entity).find((row) => matches(row, where)) ?? null,
+      findOne: async ({ where, relations }) => {
+        const row = rows.get(entity).find((entry) => matches(entry, where));
+        if (!row) return null;
+        return entity === SprayOperatorProfile && relations?.user
+          ? { ...row, user: rows.get(User).find((user) => user.id === row.userId) } : row;
+      },
       find: async ({ where } = {}) => rows.get(entity).filter((row) => matches(row, where)),
       create: (value) => ({ ...value }),
       save: async (value) => {
         if (!value.id && entity !== SprayOperatorProfile) value.id = randomUUID();
+        if (entity === SprayOperatorProfile) {
+          const index = rows.get(entity).findIndex((row) => row.userId === value.userId);
+          if (index >= 0) { rows.get(entity)[index] = value; return value; }
+        }
         if (!rows.get(entity).includes(value)) rows.get(entity).push(value);
         return value;
       },
@@ -87,6 +122,74 @@ function fixture() {
   return { service, farmer, operator, other, profile, rows, slot, date, input };
 }
 const status = (code) => (error) => error.getStatus() === code;
+
+test('separate service rates are exposed and the selected price is snapshotted', async () => {
+  const { service, farmer, operator, profile, input, rows } = fixture();
+  profile.serviceRates = { drone: 500, petrolPump: 850 };
+  const advertised = await service.getOperator(operator.id);
+  assert.deepEqual(advertised.serviceRates, profile.serviceRates);
+  await assert.rejects(service.book(farmer.id, 'missing-type', input), status(400));
+  await assert.rejects(service.book(farmer.id, 'invalid-type', { ...input, serviceType: 'other' }), status(400));
+  const selected = { ...input, serviceType: 'petrolPump' };
+  const booking = await service.book(farmer.id, 'pump-price', selected);
+  assert.equal(booking.serviceType, 'petrolPump');
+  assert.equal(booking.ratePerAcre, 850);
+  assert.equal(rows.get(SprayBooking)[0].ratePerAcre, 850);
+  profile.serviceRates = { drone: 600, petrolPump: 950 };
+  assert.equal((await service.book(farmer.id, 'pump-price', selected)).ratePerAcre, 850);
+  assert.equal((await service.farmerBookings(farmer.id)).bookings[0].ratePerAcre, 850);
+  await assert.rejects(service.book(farmer.id, 'pump-price', { ...input, serviceType: 'drone' }), status(409));
+});
+
+test('legacy combined equipment retains both rates and unavailable services are rejected', async () => {
+  const { service, farmer, operator, profile, input } = fixture();
+  profile.equipment = 'Drone and Pump';
+  assert.deepEqual((await service.getOperator(operator.id)).serviceRates, { drone: 700, petrolPump: 700 });
+  await assert.rejects(service.book(farmer.id, 'ambiguous', input), status(400));
+  const booking = await service.book(farmer.id, 'legacy-pump', { ...input, serviceType: 'petrolPump' });
+  assert.equal(booking.ratePerAcre, 700);
+  profile.serviceRates = { drone: 600 };
+  await assert.rejects(service.book(farmer.id, 'not-offered', { ...input, serviceType: 'petrolPump' }), status(400));
+});
+
+test('saving separate rates derives legacy fields and validates direct service calls', async () => {
+  const { service, operator } = fixture();
+  const saved = await service.saveProfile(operator.id, {
+    serviceRadiusKm: 20, available: true, serviceRates: { drone: 500, petrolPump: 800 },
+  });
+  assert.deepEqual(saved.serviceRates, { drone: 500, petrolPump: 800 });
+  assert.equal(saved.ratePerAcre, 500);
+  assert.match(saved.equipment, /Drone.*Pump/i);
+  await assert.rejects(service.saveProfile(operator.id, {
+    serviceRadiusKm: 20, available: true, serviceRates: { drone: -1 },
+  }), status(400));
+});
+
+test('legacy availability saves preserve distinct rates and ambiguous edits are rejected', async () => {
+  const { service, operator } = fixture();
+  const rates = { drone: 500, petrolPump: 800 };
+  const saved = await service.saveProfile(operator.id, { serviceRadiusKm: 20, available: true, serviceRates: rates });
+  assert.deepEqual((await service.saveProfile(operator.id, { available: false })).serviceRates, rates);
+  const legacy = { available: true, serviceRadiusKm: 25, ratePerAcre: saved.ratePerAcre, equipment: saved.equipment };
+  assert.deepEqual((await service.saveProfile(operator.id, legacy)).serviceRates, rates);
+  await assert.rejects(service.saveProfile(operator.id, { ...legacy, ratePerAcre: 600 }), status(409));
+  await assert.rejects(service.saveProfile(operator.id, { ...legacy, equipment: 'Drone' }), status(409));
+  assert.deepEqual((await service.getOperator(operator.id)).serviceRates, rates);
+});
+
+test('expected rate protects the quote within the booking transaction', async () => {
+  const { service, farmer, profile, input, rows } = fixture();
+  profile.serviceRates = { drone: 500, petrolPump: 800 };
+  const selected = { ...input, serviceType: 'petrolPump', expectedRatePerAcre: 700 };
+  await assert.rejects(service.book(farmer.id, 'stale-quote', selected), status(409));
+  assert.equal(rows.get(SprayBooking).length, 0);
+  const current = { ...selected, expectedRatePerAcre: 800 };
+  const booked = await service.book(farmer.id, 'current-quote', current);
+  assert.equal(booked.ratePerAcre, 800);
+  profile.serviceRates = { drone: 500, petrolPump: 900 };
+  assert.equal((await service.book(farmer.id, 'current-quote', current)).ratePerAcre, 800);
+  await assert.rejects(service.book(farmer.id, 'current-quote', { ...current, expectedRatePerAcre: 900 }), status(409));
+});
 
 test('only confirmed participants receive each other’s phone in their own booking lists', async () => {
   const { service, farmer, operator, input } = fixture();

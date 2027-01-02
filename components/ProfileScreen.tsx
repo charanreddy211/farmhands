@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Image, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Image, Platform, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Text from './AppText';
 import AppTextInput from './AppTextInput';
@@ -13,6 +13,7 @@ import { appHeaderButton, colors, radii, shadows, spacing } from '../theme';
 import LogoutConfirmModal from './LogoutConfirmModal';
 import { FieldError, MotionPressable } from './ui';
 import PhotoSourceDialog from './PhotoSourceDialog';
+import ProfileIdentityCard from './ProfileIdentityCard';
 
 const Pressable = MotionPressable;
 
@@ -22,13 +23,14 @@ type Props = {
   onBack: () => void;
   onProfileChange: (profile: UserProfile) => void;
   onSignOut: () => Promise<void>;
-  onOpenBookings: () => void;
-  onOpenSavedWorkers: () => void;
-  onOpenReviews: () => void;
-  onOpenHelpSupport: () => void;
-  onOpenReportSupport: () => void;
-  onOpenAccountSettings: () => void;
+  onOpenBookings?: () => void;
+  onOpenSavedWorkers?: () => void;
+  onOpenReviews?: () => void;
+  onOpenHelpSupport?: () => void;
+  onOpenReportSupport?: () => void;
+  onOpenAccountSettings?: () => void;
   onSwitchRole?: () => void;
+  editOnly?: boolean;
 };
 
 type FarmerActivity = {
@@ -42,7 +44,9 @@ function Icon({ name, size = 18, color = colors.primary }: { name: keyof typeof 
   return <Ionicons name={name} size={size} color={color} />;
 }
 
-export default function ProfileScreen({ userId, phone, onBack, onProfileChange, onSignOut, onOpenBookings, onOpenSavedWorkers, onOpenReviews, onOpenHelpSupport, onOpenReportSupport, onOpenAccountSettings, onSwitchRole }: Props) {
+export default function ProfileScreen({ userId, phone, onBack, onProfileChange, onSignOut, onOpenBookings, onOpenSavedWorkers, onOpenReviews, onOpenHelpSupport, onOpenReportSupport, onOpenAccountSettings, onSwitchRole, editOnly = false }: Props) {
+  const { width, fontScale } = useWindowDimensions();
+  const stackFields = width < 380 || fontScale > 1.2;
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [draft, setDraft] = useState<ProfileDetails | null>(null);
   const [loading, setLoading] = useState(true);
@@ -78,6 +82,7 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
   }, [userId, onProfileChange]);
 
   useEffect(() => {
+    if (editOnly) return;
     let active = true;
     setActivity(null);
     setActivityLoading(true);
@@ -101,7 +106,7 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
       })
       .finally(() => { if (active) setActivityLoading(false); });
     return () => { active = false; };
-  }, [userId, activityReloadKey]);
+  }, [userId, activityReloadKey, editOnly]);
 
   function beginProfileEdit() {
     if (!profile) return;
@@ -132,6 +137,10 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
     setFieldErrors({});
     setEditingProfile(true);
   }
+
+  useEffect(() => {
+    if (editOnly && profile) beginProfileEdit();
+  }, [editOnly, profile?.id]);
 
   async function chooseProfileImage(source: 'camera' | 'library') {
     setError('');
@@ -209,6 +218,7 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
       setEditingProfile(false);
       setDraft(null);
       setSelectedImage(null);
+      if (editOnly) onBack();
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : 'Your profile or photo could not be saved.');
     } finally {
@@ -251,7 +261,7 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
           onPress={onBack}
           style={({ pressed }) => [styles.headerIconButton, pressed && styles.pressed]}
           accessibilityRole="button"
-          accessibilityLabel="Back to farmer app"
+          accessibilityLabel="Back to profile"
           hitSlop={6}
         >
           <Icon name="chevron-back" size={21} color={colors.primary} />
@@ -262,6 +272,7 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
         {profile && <Pressable
           onPress={() => {
             if (editingProfile) {
+              if (editOnly) { onBack(); return; }
               setEditingProfile(false);
               setDraft(null);
               setSelectedImage(null);
@@ -294,22 +305,14 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
     </View>}
 
     {!loading && profile && <>
-      <View style={styles.heroCard}>
-        {editingProfile
+      <ProfileIdentityCard name={name} role={editOnly && profile.roles.includes('sprayer') ? 'SPRAY OPERATOR' : profile.roles.includes('farmer') ? 'FARMER' : 'MEMBER'} createdAt={profile.createdAt}
+        avatar={editingProfile
           ? <Pressable onPress={() => setPhotoSourceOpen(true)} accessibilityRole="button" accessibilityLabel="Choose profile photo" accessibilityHint="Choose a camera or gallery photo">{avatarContent}</Pressable>
-          : avatarContent}
-        <View style={styles.identityCopy}>
-          <Text style={styles.personName} accessibilityRole="header">{name || 'Your name'}</Text>
-          <View style={styles.memberRow}>
-            <View style={styles.roleBadge}><Text style={styles.roleText}>{profile.roles.includes('farmer') ? 'FARMER' : 'MEMBER'}</Text></View>
-          </View>
-          <Text style={styles.memberSince}>Member since {formatMemberSince(profile.createdAt)}</Text>
-        </View>
-      </View>
+          : avatarContent} />
 
       {editingProfile && draft ? <View style={styles.card}>
         <Text style={styles.cardHeading} accessibilityRole="header">Edit profile</Text>
-        <View style={styles.formRow}>
+        <View style={[styles.formRow, stackFields && styles.stackedRow]}>
           <Field label="First name" value={draft.firstName} onChangeText={(firstName) => { setDraft({ ...draft, firstName }); setFieldErrors((current) => ({ ...current, firstName: undefined })); }} error={fieldErrors.firstName} />
           <Field label="Last name" value={draft.lastName} onChangeText={(lastName) => { setDraft({ ...draft, lastName }); setFieldErrors((current) => ({ ...current, lastName: undefined })); }} error={fieldErrors.lastName} />
         </View>
@@ -339,29 +342,29 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
         />
         <FieldError>{fieldErrors.homeAddress}</FieldError>
         <Field label="Email" value={draft.email ?? ''} onChangeText={(email) => setDraft({ ...draft, email })} keyboardType="email-address" autoCapitalize="none" />
-        <Text style={styles.fieldLabel}>I am a</Text>
+        {!editOnly && <><Text style={styles.fieldLabel}>I am a</Text>
         <View style={styles.roleChoices}>
           {(['farmer', 'labour'] as const).map((role) => {
             const selected = draft.roles.includes(role);
-            return <Pressable key={role} accessibilityRole="checkbox" accessibilityState={{ checked: selected }} style={({ pressed }) => [styles.roleChoice, selected && styles.roleChoiceSelected, pressed && styles.pressed]} onPress={() => { setFieldErrors((current) => ({ ...current, roles: undefined })); setDraft({ ...draft, roles: selected ? draft.roles.filter((item) => item !== role) : [...draft.roles, role] }); }}>
+            return <Pressable key={role} accessibilityRole="checkbox" aria-checked={selected} accessibilityState={{ checked: selected }} style={({ pressed }) => [styles.roleChoice, selected && styles.roleChoiceSelected, pressed && styles.pressed]} onPress={() => { setFieldErrors((current) => ({ ...current, roles: undefined })); setDraft({ ...draft, roles: selected ? draft.roles.filter((item) => item !== role) : [...draft.roles, role] }); }}>
               <Icon name={selected ? 'checkbox' : 'square-outline'} size={16} color={selected ? colors.primary : colors.muted} />
               <Text style={styles.roleChoiceText}>{role === 'labour' ? 'Farm Worker' : 'Farmer'}</Text>
             </Pressable>;
           })}
         </View>
-        <FieldError>{fieldErrors.roles}</FieldError>
+        <FieldError>{fieldErrors.roles}</FieldError></>}
         <View style={styles.formActions}>
-          <Pressable style={styles.cancelButton} accessibilityRole="button" onPress={() => { setEditingProfile(false); setDraft(null); setSelectedImage(null); setError(''); }}><Text style={styles.cancelText}>Cancel</Text></Pressable>
+          <Pressable style={styles.cancelButton} accessibilityRole="button" onPress={() => { if (editOnly) { onBack(); return; } setEditingProfile(false); setDraft(null); setSelectedImage(null); setError(''); }}><Text style={styles.cancelText}>Cancel</Text></Pressable>
           <Pressable style={[styles.saveButton, saving && styles.disabled]} disabled={saving} onPress={saveProfile} accessibilityRole="button" accessibilityLabel="Save profile details">
             {saving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.saveText}>Save details</Text>}
           </Pressable>
         </View>
         {!!error && <Text style={styles.errorText}>{error}</Text>}
-      </View> : <>
-        <View style={styles.statsRow}>
-          <StatCard icon="calendar-outline" label="Bookings" value={activityLoading ? '…' : activity ? String(activity.bookings) : '—'} onPress={onOpenBookings} />
-          <StatCard icon="people-outline" label="Workers hired" value={activityLoading ? '…' : activity ? String(activity.workersHired) : '—'} onPress={onOpenBookings} />
-          <StatCard icon="bookmark-outline" label="Saved" value={activityLoading ? '…' : activity ? String(activity.savedWorkers) : '—'} onPress={onOpenSavedWorkers} />
+      </View> : !editOnly && <>
+        <View style={[styles.statsRow, stackFields && styles.stackedRow]}>
+          <StatCard stacked={stackFields} icon="calendar-outline" label="Bookings" value={activityLoading ? '…' : activity ? String(activity.bookings) : '—'} onPress={onOpenBookings} />
+          <StatCard stacked={stackFields} icon="people-outline" label="Workers hired" value={activityLoading ? '…' : activity ? String(activity.workersHired) : '—'} onPress={onOpenBookings} />
+          <StatCard stacked={stackFields} icon="bookmark-outline" label="Saved" value={activityLoading ? '…' : activity ? String(activity.savedWorkers) : '—'} onPress={onOpenSavedWorkers} />
         </View>
 
         <View style={styles.card}>
@@ -398,22 +401,22 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
             onPress={onSwitchRole}
             accessibilityLabel={profile.roles.length > 1 ? 'Switch profile' : 'Add another profile'}
           />}
-          <ProfileActionRow
+          {onOpenSavedWorkers && <ProfileActionRow
             icon="heart"
             title="Saved workers"
             subtitle="Quick access to trusted farmhands"
             meta={activityLoading ? '…' : `${activity?.savedWorkers ?? 0} saved`}
             onPress={onOpenSavedWorkers}
             accessibilityLabel="Open my workers"
-          />
+          />}
 
-          <ProfileActionRow icon="star" title="My reviews" subtitle="See what workers say about you" onPress={onOpenReviews} accessibilityLabel="Open my reviews" />
+          {onOpenReviews && <ProfileActionRow icon="star" title="My reviews" subtitle="See what workers say about you" onPress={onOpenReviews} accessibilityLabel="Open my reviews" />}
 
-          <ProfileActionRow icon="help-circle" title="Help & support" subtitle="Get answers or contact Farmhands" onPress={onOpenHelpSupport} accessibilityLabel="Open help and support" />
+          {onOpenHelpSupport && <ProfileActionRow icon="help-circle" title="Help & support" subtitle="Get answers or contact Farmhands" onPress={onOpenHelpSupport} accessibilityLabel="Open help and support" />}
 
-          <ProfileActionRow icon="flag-outline" title="Report a problem" subtitle="Tell us about an issue or unsafe experience" onPress={onOpenReportSupport} accessibilityLabel="Report a problem" tone="danger" />
+          {onOpenReportSupport && <ProfileActionRow icon="flag-outline" title="Report a problem" subtitle="Tell us about an issue or unsafe experience" onPress={onOpenReportSupport} accessibilityLabel="Report a problem" tone="danger" />}
 
-          <ProfileActionRow icon="settings-outline" title="Privacy & settings" subtitle="Notifications, policies, and account deletion" onPress={onOpenAccountSettings} accessibilityLabel="Open privacy and settings" />
+          {onOpenAccountSettings && <ProfileActionRow icon="settings-outline" title="Privacy & settings" subtitle="Notifications, policies, and account deletion" onPress={onOpenAccountSettings} accessibilityLabel="Open privacy and settings" />}
         </View>
 
         <View style={styles.card}>
@@ -446,7 +449,7 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
       </>}
     </>}
 
-    <View style={styles.accountActions}>
+    {!editOnly && <View style={styles.accountActions}>
       {!!signOutError && <Text style={styles.signOutError}>{signOutError}</Text>}
       <Pressable
         style={({ pressed }) => [styles.signOutButton, signingOut && styles.disabled, pressed && !signingOut && styles.pressed]}
@@ -458,7 +461,7 @@ export default function ProfileScreen({ userId, phone, onBack, onProfileChange, 
         <Icon name="log-out-outline" size={19} color={colors.primary} />
         <Text style={styles.signOutText}>{signingOut ? 'Signing out…' : 'Log out'}</Text>
       </Pressable>
-    </View>
+    </View>}
     <LogoutConfirmModal
       visible={confirmSignOut}
       loading={signingOut}
@@ -497,13 +500,6 @@ function Field({ label, value, onChangeText, placeholder, multiline, keyboardTyp
   /><FieldError>{error}</FieldError></View>;
 }
 
-function formatMemberSince(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? 'recently'
-    : date.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
-}
-
 function summarizeFarmerActivity(buckets: BookingListItem[][], savedWorkers: number): FarmerActivity {
   const bookings = buckets.flat().filter((item): item is BookingListItem & {
     booking: NonNullable<BookingListItem['booking']>;
@@ -526,20 +522,22 @@ function summarizeFarmerActivity(buckets: BookingListItem[][], savedWorkers: num
   };
 }
 
-function StatCard({ icon, label, value, onPress }: {
+export function StatCard({ icon, label, value, onPress, stacked = false }: {
   icon: keyof typeof Ionicons.glyphMap;
   label: string;
   value: string;
-  onPress: () => void;
+  onPress?: () => void;
+  stacked?: boolean;
 }) {
-  return <Pressable style={({ pressed }) => [styles.statCard, pressed && styles.pressed]} onPress={onPress} accessibilityRole="button" accessibilityLabel={`${value} ${label}`}>
+  return <Pressable disabled={!onPress} style={({ pressed }) => [styles.statCard, stacked && styles.statRowCard, pressed && styles.pressed]} onPress={onPress} accessibilityRole="button" accessibilityLabel={`${value} ${label}`}>
     <View style={styles.statIcon}><Icon name={icon} size={17} /></View>
-    <Text style={styles.statValue}>{value}</Text>
+    {!stacked && <Text style={styles.statValue}>{value}</Text>}
     <Text style={styles.statLabel}>{label}</Text>
+    {stacked && <Text style={styles.statValue}>{value}</Text>}
   </Pressable>;
 }
 
-function ProfileActionRow({ icon, title, subtitle, meta, tone = 'primary', onPress, accessibilityLabel }: {
+export function ProfileActionRow({ icon, title, subtitle, meta, tone = 'primary', onPress, accessibilityLabel }: {
   icon: keyof typeof Ionicons.glyphMap;
   title: string;
   subtitle: string;
@@ -569,17 +567,20 @@ function ProfileActionRow({ icon, title, subtitle, meta, tone = 'primary', onPre
   </Pressable>;
 }
 
-function AccountRow({ icon, label, value, trailing, multiline = false }: {
+export function AccountRow({ icon, label, value, trailing, multiline = false }: {
   icon: keyof typeof Ionicons.glyphMap;
   label: string;
   value: string;
   trailing?: ReactNode;
   multiline?: boolean;
 }) {
+  const { width, fontScale } = useWindowDimensions();
+  const stacked = width < 380 || fontScale > 1.2;
   return <View style={styles.accountRow}>
     <View style={styles.accountIcon}><Icon name={icon} size={19} /></View>
-    <View style={styles.accountCopy}><Text style={styles.accountLabel}>{label}</Text><Text style={styles.accountValue} numberOfLines={multiline ? undefined : 2}>{value}</Text></View>
-    {trailing}
+    <View style={styles.accountCopy}><Text style={styles.accountLabel}>{label}</Text><Text style={styles.accountValue} numberOfLines={multiline || stacked ? undefined : 2}>{value}</Text>
+      {stacked && trailing}</View>
+    {!stacked && trailing}
   </View>;
 }
 
@@ -588,8 +589,8 @@ const styles = StyleSheet.create({
   content: { width: '100%', maxWidth: 560, alignSelf: 'center', paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.xxl },
   headingRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.md },
   headerSlot: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  headerEditSlot: { minWidth: 84, height: 44, alignItems: 'flex-end', justifyContent: 'center' },
-  heading: { flex: 1, color: colors.text, fontSize: 26, lineHeight: 33, fontWeight: '800', letterSpacing: -0.5 },
+  headerEditSlot: { minWidth: 44, minHeight: 44, alignItems: 'flex-end', justifyContent: 'center' },
+  heading: { flex: 1, minWidth: 0, color: colors.text, fontSize: 26, lineHeight: 33, fontWeight: '800', letterSpacing: -0.5 },
   headerIconButton: { ...appHeaderButton },
   headerEditButton: { ...appHeaderButton, minWidth: 84, flexDirection: 'row', gap: 6, paddingHorizontal: 12, backgroundColor: colors.primarySoft },
   headerEditText: { color: colors.primary, fontSize: 13, fontWeight: '800' },
@@ -623,6 +624,8 @@ const styles = StyleSheet.create({
   verifiedDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#10B981' },
   verifiedProfileText: { color: colors.success, fontSize: 12, fontWeight: '600' },
   statsRow: { flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.lg },
+  stackedRow: { flexDirection: 'column' },
+  statRowCard: { flex: 0, minHeight: 54, flexDirection: 'row', justifyContent: 'flex-start', gap: spacing.sm, paddingHorizontal: spacing.md },
   statCard: { flex: 1, minWidth: 0, minHeight: 92, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, paddingVertical: spacing.sm, borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, ...shadows.card },
   statIcon: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: colors.primarySoft, marginBottom: 5 },
   statValue: { color: colors.text, fontSize: 22, fontWeight: '800' },

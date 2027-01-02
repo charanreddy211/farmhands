@@ -17,6 +17,7 @@ import type { SprayFlowSelection } from './SprayFarmerFlow';
 import { autocompletePlaces, fetchPlaceDetails, PlaceDetails } from '../api/places';
 import { fetchWorkers, saveWorkerSearchAlert, FarmerAlert, WorkerProfile, WorkerSearchParams, WorkerSearchResponse } from '../api/workers';
 import { tractorBookingConfig } from '../api/tractor-booking-config';
+import { formatTractorDuration } from '../api/tractor-duration';
 import { appHeaderButton, colors, shadows } from '../theme';
 import { MotionPressable, PrimaryButton as SharedPrimaryButton } from './ui';
 import { RequestErrorState } from './RequestState';
@@ -181,6 +182,7 @@ export default function FindWorkersScreen({
   onInitialWorkerRequestConsumed,
 }: Props) {
   const { width, fontScale } = useWindowDimensions();
+  const calendarList = width < 380 || fontScale > 1.2;
   const compactRadius = width >= 360 && fontScale <= 1.2;
   const stackServiceTabs = width < 340 || fontScale > 1.3;
   const showServiceIcons = width >= 400 && fontScale <= 1.2;
@@ -850,25 +852,27 @@ export default function FindWorkersScreen({
             <MonthButton label="Next month" icon="chevron-forward" onPress={() => setCalendarMonth((month) => new Date(month.getFullYear(), month.getMonth() + 1, 1))} />
           </View>
         </View>
-        <View style={styles.calendarGrid}>
-          {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((day, index) => <Text key={`${day}-${index}`} style={styles.weekday}>{day}</Text>)}
+        <View style={calendarList ? styles.calendarList : styles.calendarGrid}>
+          {!calendarList && ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((day, index) => <Text key={`${day}-${index}`} style={styles.weekday}>{day}</Text>)}
           {calendarDays.map((date, index) => {
+            if (calendarList && !date) return null;
             if (!date) return <View key={`empty-${index}`} style={styles.calendarCell} />;
             const key = dateKey(date);
+            if (calendarList && key < today && key.slice(0, 7) === today.slice(0, 7)) return null;
             const disabled = key < today || (key === today && !sameDaySearchAvailable);
             const selected = key >= from && key <= to;
             const availability = availabilityByDate.get(key);
-            return <View key={key} style={styles.calendarCell}>
+            return <View key={key} style={calendarList ? styles.calendarListCell : styles.calendarCell}>
               <Pressable
-                style={[styles.calendarCellButton, selected && styles.calendarDaySelected, disabled && styles.calendarDayPast]}
+                style={[styles.calendarCellButton, calendarList && styles.calendarListButton, selected && styles.calendarDaySelected, disabled && styles.calendarDayPast]}
                 onPress={() => chooseCalendarDate(date)}
                 disabled={disabled}
                 accessibilityRole="button"
                 accessibilityLabel={`${date.toLocaleDateString('en-IN', { dateStyle: 'full' })}${serviceType === 'spray' ? '' : availability ? `, ${availability.peopleCount} people free` : ', no available workers'}`}
                 accessibilityState={{ selected, disabled }}
               >
-                <Text style={[styles.calendarDayText, selected && styles.calendarDayTextSelected, disabled && styles.calendarDayTextPast]}>{date.getDate()}</Text>
-                {serviceType !== 'spray' && !!availability && <Text numberOfLines={1} style={[styles.calendarDayCapacity, selected && styles.calendarDayCapacitySelected]}>
+                <Text style={[styles.calendarDayText, selected && styles.calendarDayTextSelected, disabled && styles.calendarDayTextPast]}>{calendarList ? date.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'short' }) : date.getDate()}</Text>
+                {serviceType !== 'spray' && !!availability && <Text numberOfLines={calendarList ? undefined : 1} style={[styles.calendarDayCapacity, calendarList && styles.calendarListCapacity, selected && styles.calendarDayCapacitySelected]}>
                   {availability.peopleCount} {availability.peopleCount === 1 ? 'person' : 'people'}
                 </Text>}
               </Pressable>
@@ -1047,6 +1051,7 @@ export default function FindWorkersScreen({
             testID="find-service-labour"
             accessibilityRole="tab"
             accessibilityLabel="Farm workers"
+            aria-selected={serviceType === 'labour'}
             accessibilityState={{ selected: serviceType === 'labour' }}
           >
             {showServiceIcons && <Icon name="people-outline" size={18} color={serviceType === 'labour' ? colors.primary : colors.muted} />}
@@ -1058,6 +1063,7 @@ export default function FindWorkersScreen({
             testID="find-service-tractor"
             accessibilityRole="tab"
             accessibilityLabel="Tractors"
+            aria-selected={serviceType === 'tractor'}
             accessibilityState={{ selected: serviceType === 'tractor' }}
           >
             {showServiceIcons && <MaterialCommunityIcons name="tractor" size={19} color={serviceType === 'tractor' ? colors.primary : colors.muted} />}
@@ -1069,6 +1075,7 @@ export default function FindWorkersScreen({
             testID="find-service-spray"
             accessibilityRole="tab"
             accessibilityLabel="Spraying"
+            aria-selected={serviceType === 'spray'}
             accessibilityState={{ selected: serviceType === 'spray' }}
           >
             {showServiceIcons && <MaterialCommunityIcons name="quadcopter" size={19} color={serviceType === 'spray' ? colors.primary : colors.muted} />}
@@ -1084,8 +1091,9 @@ export default function FindWorkersScreen({
             onPress={() => chooseQuickDate(today)}
             testID="find-date-today"
             disabled={!sameDaySearchAvailable}
-            accessibilityRole="button"
-            accessibilityState={{ selected: from === today && to === today, disabled: !sameDaySearchAvailable }}
+            accessibilityRole="radio"
+            aria-checked={from === today && to === today}
+            accessibilityState={{ checked: from === today && to === today, disabled: !sameDaySearchAvailable }}
           >
             <Text style={[styles.pillText, from === today && to === today && styles.pillActiveText]}>Today</Text>
           </Pressable>
@@ -1093,8 +1101,9 @@ export default function FindWorkersScreen({
             style={[styles.pill, styles.dateOption, from === tomorrow && to === tomorrow && styles.pillActive]}
             onPress={() => chooseQuickDate(tomorrow)}
             testID="find-date-tomorrow"
-            accessibilityRole="button"
-            accessibilityState={{ selected: from === tomorrow && to === tomorrow }}
+            accessibilityRole="radio"
+            aria-checked={from === tomorrow && to === tomorrow}
+            accessibilityState={{ checked: from === tomorrow && to === tomorrow }}
           >
             <Text style={[styles.pillText, from === tomorrow && to === tomorrow && styles.pillActiveText]}>Tomorrow</Text>
           </Pressable>
@@ -1109,6 +1118,7 @@ export default function FindWorkersScreen({
             <Text style={[styles.pillText, isCustomDateRange && styles.pillActiveText]}>Dates</Text>
           </Pressable>
         </View>
+        {isCustomDateRange && <Text style={styles.selectedDateLabel} accessibilityLiveRegion="polite">Selected dates · {rangeLabel(from, to)}</Text>}
       </View>
 
       <View style={styles.distancePanel}>
@@ -1120,7 +1130,7 @@ export default function FindWorkersScreen({
               setOriginError('');
             }} accessibilityRole="button" accessibilityLabel={location ? `Search location: ${originLabel || 'selected location'}` : 'Choose a farm or location'}>
               <Icon name="location-outline" size={16} color={colors.primary} />
-              <Text style={styles.originButtonText} numberOfLines={1}>{location ? `From ${originLabel || 'selected location'}` : 'Choose a farm or location'}</Text>
+              <Text style={styles.originButtonText}>{location ? `From ${originLabel || 'selected location'}` : 'Choose a farm or location'}</Text>
               <Icon name="chevron-down" size={15} color={colors.muted} />
             </Pressable>
         </View>
@@ -1131,8 +1141,9 @@ export default function FindWorkersScreen({
               style={[styles.distanceChip, !compactRadius && styles.distanceChipWrap, distance === range && styles.distanceChipSelected]}
               onPress={() => { void selectDistance(range); }}
               testID={`find-radius-${range}`}
-              accessibilityRole="button"
-              accessibilityState={{ selected: distance === range }}
+              accessibilityRole="radio"
+              aria-checked={distance === range}
+              accessibilityState={{ checked: distance === range }}
               accessibilityLabel={serviceType === 'spray' ? `${range} kilometres` : `${range} kilometres, ${countForRange(range)} ${serviceType === 'tractor' ? 'tractor services' : 'workers'} available`}
             >
               <Text style={[styles.distanceChipTitle, distance === range && styles.distanceChipTextSelected]}>{range} km</Text>
@@ -1168,7 +1179,7 @@ export default function FindWorkersScreen({
           accessibilityRole="button"
           accessibilityLabel="Remove duration filter and return to default duration"
         >
-          <Text style={styles.activeTractorFilterText}>{tractorDurationHours} {tractorDurationHours === 1 ? 'hour' : 'hours'}</Text>
+          <Text style={styles.activeTractorFilterText}>{formatTractorDuration(tractorDurationHours)}</Text>
           <Icon name="close-circle" size={16} color={colors.primary} />
         </Pressable>}
       </View>}
@@ -1301,7 +1312,7 @@ export default function FindWorkersScreen({
           disabled={offlineResults || loading}
           accessibilityRole="checkbox"
           accessibilityLabel="Select all available groups"
-          accessibilityState={{ checked: allAvailableWorkersSelected, disabled: offlineResults || loading }}
+          aria-checked={allAvailableWorkersSelected} accessibilityState={{ checked: allAvailableWorkersSelected, disabled: offlineResults || loading }}
         >
           <Text style={styles.selectAllText}>Select all available groups</Text>
           <View style={[styles.selectionBox, allAvailableWorkersSelected && styles.selectionBoxSelected, (offlineResults || loading) && styles.selectionBoxDisabled]}>
@@ -1372,7 +1383,7 @@ export default function FindWorkersScreen({
               disabled={selectionDisabled}
               accessibilityRole="checkbox"
               accessibilityLabel={`Select ${worker.name}`}
-              accessibilityState={{ checked: selected, disabled: selectionDisabled }}
+              aria-checked={selected} accessibilityState={{ checked: selected, disabled: selectionDisabled }}
             >
               <View style={[styles.selectionBox, selected && styles.selectionBoxSelected, selectionDisabled && styles.selectionBoxDisabled]}>
                 {selected && <Icon name="checkmark" size={20} color="#FFFFFF" />}
@@ -1481,9 +1492,9 @@ export default function FindWorkersScreen({
               <FilterSection title="Work duration">
                 <FilterPill label="Any free time" selected={tractorDurationHours === 0}
                   onPress={() => { setTractorDurationHours(0); setSelectedWorkersById({}); setResult(null); setAlertSaved(false); }} />
-                {tractorBookingConfig.durationHours.map((hours) => <FilterPill
+                {[...tractorBookingConfig.durationHours].sort((a, b) => a - b).map((hours) => <FilterPill
                   key={hours}
-                  label={`${hours} ${hours === 1 ? 'hour' : 'hours'}`}
+                  label={formatTractorDuration(hours)}
                   selected={tractorDurationHours === hours}
                   onPress={() => { setTractorDurationHours(hours); setSelectedWorkersById({}); setResult(null); setAlertSaved(false); }}
                 />)}
@@ -1502,7 +1513,7 @@ export default function FindWorkersScreen({
               onPress={() => setWorkedWithMe((current) => !current)}
               accessibilityRole="switch"
               accessibilityLabel="Only workers I have reviewed"
-              accessibilityState={{ checked: workedWithMe }}
+              aria-checked={workedWithMe} accessibilityState={{ checked: workedWithMe }}
             >
               <Text style={styles.workedWithText}>Only workers I have reviewed</Text>
               <View style={[styles.switchTrack, workedWithMe && styles.switchTrackOn]}>
@@ -1534,8 +1545,9 @@ export default function FindWorkersScreen({
                   setMoreDistancesOpen(false);
                   void selectDistance(range);
                 }}
-                accessibilityRole="button"
-                accessibilityState={{ selected: distance === range }}
+                accessibilityRole="radio"
+                aria-checked={distance === range}
+                accessibilityState={{ checked: distance === range }}
               >
                 <Text style={[styles.distanceChipTitle, distance === range && styles.distanceChipTextSelected]}>{range} km</Text>
                 <Text style={[styles.distanceChipCount, distance === range && styles.distanceChipTextSelected]}>{countForRange(range)} {serviceType === 'tractor' ? 'available' : 'free'}</Text>
@@ -1561,7 +1573,7 @@ export default function FindWorkersScreen({
               const selected = originFarmId === farm.id;
               return <Pressable key={farm.id} style={[styles.originFarmOption, selected && styles.distanceChipSelected]}
                 onPress={() => chooseSprayFarm({ ...farm, latitude: farm.latitude as number, longitude: farm.longitude as number })}
-                accessibilityRole="radio" accessibilityLabel={`${farm.name}, ${farm.address}`} accessibilityState={{ checked: selected }}>
+                accessibilityRole="radio" accessibilityLabel={`${farm.name}, ${farm.address}`} aria-checked={selected} accessibilityState={{ checked: selected }}>
                 <View style={styles.originFarmCopy}>
                   <Text style={styles.originFarmName}>{farm.name}</Text>
                   <Text style={styles.mutedText}>{farm.address}</Text>
@@ -1631,7 +1643,7 @@ function FilterSection({ title, children }: { title: string; children: React.Rea
 }
 
 function FilterPill({ label, selected, disabled, onPress }: { label: string; selected: boolean; disabled?: boolean; onPress: () => void }) {
-  return <Pressable style={[styles.filterPill, selected && styles.filterPillSelected, disabled && styles.filterPillDisabled]} onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityState={{ selected, disabled }}>
+  return <Pressable style={[styles.filterPill, selected && styles.filterPillSelected, disabled && styles.filterPillDisabled]} onPress={onPress} disabled={disabled} accessibilityRole="radio" aria-checked={selected} accessibilityState={{ checked: selected, disabled }}>
     <Text style={[styles.filterPillText, selected && styles.filterPillTextSelected, disabled && styles.filterPillTextDisabled]}>{label}</Text>
   </Pressable>;
 }
@@ -1683,10 +1695,11 @@ const styles = StyleSheet.create({
   dateOptions: { flexDirection: 'row', gap: 8 },
   dateOptionsStacked: { flexDirection: 'column' },
   dateOption: { flex: 1, paddingHorizontal: 8 },
+  selectedDateLabel: { color: colors.muted, fontSize: 14, marginTop: 8 },
   distancePanel: { padding: 10, marginBottom: 9, borderRadius: 18, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, shadowColor: '#193B70', shadowOpacity: 0.05, shadowRadius: 14, shadowOffset: { width: 0, height: 5 }, elevation: 2 },
   distancePanelHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 8, marginBottom: 4 },
   distancePanelTitle: { color: colors.text, fontSize: 15, fontWeight: '800' },
-  originButton: { flexShrink: 1, maxWidth: 260, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 4 },
+  originButton: { flexShrink: 1, maxWidth: '100%', minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 4 },
   originButtonText: { flexShrink: 1, color: colors.muted, fontSize: 13, fontWeight: '600' },
   distanceChips: { flexDirection: 'row', gap: 6 },
   distanceChipsWrap: { flexWrap: 'wrap' },
@@ -1784,6 +1797,10 @@ const styles = StyleSheet.create({
   // Keep seven fixed columns. Percentage-only flex items can shrink on
   // React Native Web, making selected calendar cells collapse to narrow bars.
   calendarGrid: { width: '100%', alignSelf: 'stretch', flexDirection: 'row', flexWrap: 'wrap', marginBottom: 20 },
+  calendarList: { gap: 6, marginBottom: 20 },
+  calendarListCell: { width: '100%' },
+  calendarListButton: { minHeight: 48, paddingHorizontal: 12, paddingVertical: 8, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 6, borderRadius: 14, backgroundColor: colors.surfaceMuted },
+  calendarListCapacity: { width: 'auto', fontSize: 13, lineHeight: 19 },
   weekday: { width: '14.285714%', flexBasis: '14.285714%', flexGrow: 0, flexShrink: 0, height: 40, color: colors.muted, fontSize: 14, fontWeight: '700', textAlign: 'center', textAlignVertical: 'center' },
   calendarCell: { width: '14.285714%', flexBasis: '14.285714%', flexGrow: 0, flexShrink: 0, minHeight: 58, alignItems: 'stretch', justifyContent: 'center' },
   calendarCellButton: { width: '100%', alignSelf: 'stretch', minHeight: 58, paddingHorizontal: 2, alignItems: 'center', justifyContent: 'center', borderRadius: 25 },

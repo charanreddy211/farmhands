@@ -2,12 +2,18 @@ import { API_URL } from './config';
 import { fetchWithTimeout, readResponse } from './http';
 
 export type SprayLocation = { address: string; latitude: number; longitude: number; areaName?: string };
+export type SprayServiceType = 'drone' | 'petrolPump';
+export type SprayServiceRates = Partial<Record<SprayServiceType, number>>;
+export function sprayServiceName(type?: SprayServiceType): string | undefined {
+  return type === 'drone' ? 'Drone' : type === 'petrolPump' ? 'Petrol pump' : undefined;
+}
 export type SprayOperator = {
   id: string;
   name: string;
   area: string;
   serviceRadiusKm: number;
   ratePerAcre: number;
+  serviceRates?: SprayServiceRates;
   rating: number | null;
   reviewCount: number;
   equipment: string;
@@ -18,6 +24,8 @@ export type SprayBookingInput = {
   operatorId: string;
   slotId: string;
   durationMinutes?: number;
+  serviceType?: SprayServiceType;
+  expectedRatePerAcre?: number;
   areaAcres: number;
   location: SprayLocation;
   crop: string;
@@ -41,8 +49,10 @@ export type SprayBooking = {
   crop: string;
   notes?: string;
   ratePerAcre?: number;
+  serviceType?: SprayServiceType;
 };
 export type SprayOperatorInput = Pick<SprayOperator, 'serviceRadiusKm' | 'ratePerAcre' | 'equipment' | 'available'> & {
+  serviceRates?: SprayServiceRates;
   /** Compatibility with older API versions. The server uses the account location. */
   area?: string;
 };

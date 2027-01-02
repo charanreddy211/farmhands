@@ -1,6 +1,6 @@
 import { serviceBookingStyles } from './servicePresentation';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Image, Linking, Modal, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, AppState, Image, Linking, Modal, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import Text from './AppText';
 import { Ionicons } from '@expo/vector-icons';
 import {
@@ -28,6 +28,7 @@ import BookingDetailsDisclosure from './BookingDetailsDisclosure';
 import { useFarmerSprayBookings, type SprayBookingBucket } from './useFarmerSprayBookings';
 import SprayBookingContact from './SprayBookingContact';
 import { SprayBookingBadge, sprayMoney, sprayTimeLabel } from './SprayUI';
+import { sprayServiceName } from '../api/spray';
 import RoleTabButton, { roleNavigationStyles } from './RoleTabButton';
 
 const Pressable = MotionPressable;
@@ -136,6 +137,8 @@ export default function BookingsScreen({
   onReportUser,
   onOpenSprayBookings,
 }: Props) {
+  const { width, fontScale } = useWindowDimensions();
+  const stackedTabs = width < 360 || fontScale > 1.2;
   const spray = useFarmerSprayBookings();
   const [bucket, setBucket] = useState<BookingBucket>(initialBucket);
   const [items, setItems] = useState<Record<BookingBucket, BookingListItem[]>>({
@@ -156,7 +159,8 @@ export default function BookingsScreen({
   const [error, setError] = useState('');
   const refreshInProgress = useRef(false);
   const focusedBooking = useRef<string | null>(null);
-  const cancelIdempotencyKey = useRef<string | null>(null);
+  const cancelIdempotencyKey = useRef<{ fingerprint: string; key: string } | null>(null);
+  const cancellationLock = useRef(false);
   const activeBucket = isBookingBucket(bucket) ? bucket : 'upcoming';
   const activeItems = items[activeBucket];
   const visibleItems = Array.isArray(activeItems) ? activeItems : [];
@@ -283,12 +287,18 @@ export default function BookingsScreen({
   }
 
   async function submitCancellation() {
-    if (!selectedItem || !cancelReason) return;
+    if (!selectedItem || !cancelReason || cancellationLock.current) return;
+    cancellationLock.current = true;
     setSaving(true);
     setError('');
     try {
-      const idempotencyKey = cancelIdempotencyKey.current
-        ?? (cancelIdempotencyKey.current = createIdempotencyKey(selectedItem.type === 'booking' ? 'booking-cancel' : 'request-cancel'));
+      const fingerprint = JSON.stringify([selectedItem.type, selectedItem.request.id, selectedItem.booking?.workerId, cancelReason]);
+      if (cancelIdempotencyKey.current?.fingerprint !== fingerprint) {
+        cancelIdempotencyKey.current = {
+          fingerprint, key: createIdempotencyKey(selectedItem.type === 'booking' ? 'booking-cancel' : 'request-cancel'),
+        };
+      }
+      const idempotencyKey = cancelIdempotencyKey.current.key;
       if (selectedItem.type === 'booking' && selectedItem.booking) {
         await cancelBooking(selectedItem.request.id, selectedItem.booking.workerId, farmerId, cancelReason, idempotencyKey);
       } else {
@@ -303,6 +313,7 @@ export default function BookingsScreen({
     } catch (cancelError) {
       setError(cancelError instanceof Error ? cancelError.message : 'Could not cancel this booking.');
     } finally {
+      cancellationLock.current = false;
       setSaving(false);
     }
   }
@@ -378,12 +389,13 @@ export default function BookingsScreen({
     </View>
 
     {!selectedItem ? <>
-      <View style={styles.tabs} accessibilityRole="tablist">
+      <View style={[styles.tabs, stackedTabs && styles.verticalTabs]} accessibilityRole="tablist">
         {buckets.map((value) => <Pressable
           key={value}
-          style={[styles.tab, activeBucket === value && styles.tabSelected]}
+          style={[styles.tab, stackedTabs && styles.verticalTab, activeBucket === value && styles.tabSelected]}
           onPress={() => { setBucket(value); setError(''); }}
           accessibilityRole="tab"
+          aria-selected={activeBucket === value}
           accessibilityState={{ selected: activeBucket === value }}
         >
           <Text style={[styles.tabText, activeBucket === value && styles.tabTextSelected]}>
@@ -403,6 +415,7 @@ export default function BookingsScreen({
             <View style={serviceBookingStyles.cardCopy}>
               <View style={serviceBookingStyles.nameAndBadge}><Text style={serviceBookingStyles.personName}>{booking.operatorName ?? 'Spray service'}</Text><SprayBookingBadge booking={booking} /></View>
               <Text style={serviceBookingStyles.cardMeta}>{booking.crop} · {booking.areaAcres} acres</Text>
+              {sprayServiceName(booking.serviceType) && <Text style={serviceBookingStyles.cardMeta}>{sprayServiceName(booking.serviceType)}</Text>}
               <Text style={serviceBookingStyles.cardMeta}>{new Date(booking.startAt).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' })} · {sprayTimeLabel(booking.startAt)} – {sprayTimeLabel(booking.endAt)}</Text>
               {booking.ratePerAcre != null && <Text style={serviceBookingStyles.cardMeta}>{sprayMoney(booking.ratePerAcre * booking.areaAcres)} total</Text>}
             </View>
@@ -558,9 +571,9 @@ export default function BookingsScreen({
       </View>
     </ScrollView>}
 
-    <Modal transparent animationType="slide" visible={cancelOpen} onRequestClose={() => setCancelOpen(false)}>
+    <Modal transparent animationType="slide" visible={cancelOpen} onRequestClose={() => { if (!cancellationLock.current) setCancelOpen(false); }}>
       <View style={styles.modalBackdrop}>
-        <View style={styles.modalSheet}>
+        <ScrollView style={styles.modalScroll} contentContainerStyle={styles.modalSheet} keyboardShouldPersistTaps="handled">
           <Text style={styles.modalTitle}>{selectedItem?.type === 'booking' ? 'Cancel this booking?' : (selectedItem?.request.confirmedPeople ?? 0) > 0 ? 'Stop waiting for replies?' : 'Cancel this request?'}</Text>
           <Text style={styles.modalCopy}>{selectedType === 'request' && (selectedItem?.request.confirmedPeople ?? 0) > 0
             ? 'Unanswered invitations will close. Your confirmed bookings will stay active.'
@@ -571,8 +584,10 @@ export default function BookingsScreen({
             key={reason.value}
             style={[styles.reasonOption, cancelReason === reason.value && styles.reasonOptionSelected]}
             onPress={() => setCancelReason(reason.value)}
+            disabled={saving}
             accessibilityRole="radio"
-            accessibilityState={{ selected: cancelReason === reason.value }}
+            aria-checked={cancelReason === reason.value}
+            accessibilityState={{ checked: cancelReason === reason.value, disabled: saving }}
           >
             <Text style={styles.reasonText}>{reason.label}</Text>
             <View style={[styles.radio, cancelReason === reason.value && styles.radioSelected]}>{cancelReason === reason.value && <View style={styles.radioDot} />}</View>
@@ -583,8 +598,8 @@ export default function BookingsScreen({
             onPress={() => { void submitCancellation(); }}
             disabled={!cancelReason || saving}
           />
-          <SecondaryButton label={selectedType === 'booking' ? 'Keep booking' : 'Keep request'} onPress={() => setCancelOpen(false)} />
-        </View>
+          <SecondaryButton label={selectedType === 'booking' ? 'Keep booking' : 'Keep request'} disabled={saving} onPress={() => { if (!cancellationLock.current) setCancelOpen(false); }} />
+        </ScrollView>
       </View>
     </Modal>
   </View>;
@@ -672,10 +687,12 @@ function DetailRow({ icon, label, value, last = false }: {
   value: string;
   last?: boolean;
 }) {
-  return <View style={[styles.detailRow, last && styles.detailRowLast]}>
+  const { width, fontScale } = useWindowDimensions();
+  const stacked = fontScale > 1.2 || (width < 400 && value.length > 28);
+  return <View style={[styles.detailRow, stacked && styles.stackedDetail, last && styles.detailRowLast]}>
     <Icon name={icon} color={colors.text} />
     <Text style={styles.detailLabel}>{label}</Text>
-    <Text style={styles.detailValue}>{value}</Text>
+    <Text style={[styles.detailValue, stacked && styles.stackedDetailValue]}>{value}</Text>
   </View>;
 }
 
@@ -700,6 +717,10 @@ function SecondaryButton({ label, icon, danger, onPress, disabled = false }: {
 
 const styles = StyleSheet.create({
   ...serviceBookingStyles,
+  verticalTabs: { flexDirection: 'column', marginHorizontal: spacing.xl },
+  verticalTab: { flex: 0, flexBasis: 'auto', minHeight: 44 },
+  stackedDetail: { flexDirection: 'column', alignItems: 'stretch', paddingVertical: 10, gap: 4 },
+  stackedDetailValue: { flex: 0, maxWidth: '100%', textAlign: 'left' },
   page: { flex: 1, backgroundColor: 'transparent' },
   header: { ...appHeader },
   backButton: { ...appHeaderButton },
@@ -776,6 +797,7 @@ const styles = StyleSheet.create({
   alertCountError: { color: colors.danger, fontSize: 12, textAlign: 'center', paddingHorizontal: 12, paddingVertical: 5 },
   bottomTabSelected: { color: colors.primary },
   modalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(17, 26, 46, 0.48)' },
+  modalScroll: { flexGrow: 0, maxHeight: '90%' },
   modalSheet: { gap: 12, padding: 20, paddingBottom: 30, borderTopLeftRadius: 28, borderTopRightRadius: 28, backgroundColor: colors.background },
   modalTitle: { color: colors.text, fontSize: 24, lineHeight: 30, fontWeight: '800' },
   modalCopy: { color: colors.muted, fontSize: 15, lineHeight: 22, marginBottom: 4 },

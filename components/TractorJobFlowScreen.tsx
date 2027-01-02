@@ -476,8 +476,8 @@ export default function TractorJobFlowScreen({
               key={range}
               style={[styles.radiusChip, searchRadiusKm === range && styles.radiusChipSelected]}
               onPress={() => setSearchRadiusKm(range)}
-              accessibilityRole="button"
-              accessibilityState={{ selected: searchRadiusKm === range }}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: searchRadiusKm === range }}
               accessibilityLabel={`${range} kilometres search radius`}
             >
               <Text style={[styles.radiusChipText, searchRadiusKm === range && styles.radiusChipTextSelected]}>{range} km</Text>
@@ -656,7 +656,7 @@ function Screen({ onBack, title, subtitle, progress, footer, children }: { onBac
   const { height, fontScale } = useWindowDimensions();
   const scrollFooter = height < 500 || fontScale >= 1.5;
   return <View style={styles.page}>
-    <ScreenContainer>
+    <ScreenContainer key={title}>
       <ScreenHeader onBack={onBack} title={title} subtitle={subtitle} />
       {progress && <ServiceProgress label="BOOK A TRACTOR" step={progress} total={3} />}
       {children}
@@ -672,14 +672,23 @@ function ChoiceCard({ icon, title, description, selected, onPress }: { icon: key
 }
 function TextInput({ value, onChange, placeholder, keyboardType = 'default', error }: { value: string; onChange: (value: string) => void; placeholder: string; keyboardType?: 'default' | 'number-pad'; error?: string }) { return <View><TextField value={value} onChangeText={onChange} placeholder={placeholder} keyboardType={keyboardType} /><FieldError>{error}</FieldError></View>; }
 function DropdownField({ label, value, options, onSelect, open, onToggle, error }: { label: string; value: string; options: Array<{ label: string; value: string }>; onSelect: (value: string) => void; open: boolean; onToggle: () => void; error?: string }) {
+  const renderOption = (option: { value: string; label: string }) => {
+    const checked = option.value === value || option.label === value;
+    return <Pressable key={option.value} style={[styles.dropdownOption, checked && styles.dropdownOptionSelected]}
+      onPress={() => onSelect(option.value)} accessibilityRole="radio" accessibilityState={{ checked }}>
+      <Text style={styles.dropdownOptionText}>{option.label}</Text>
+      {checked && <Ionicons name="checkmark" size={18} color={colors.primary} />}
+    </Pressable>;
+  };
   return <View style={styles.dropdownWrap}>
     <Text style={styles.dropdownLabel}>{label}</Text>
-    <Pressable style={[styles.dropdownButton, Boolean(error) && styles.dropdownError]} onPress={onToggle} accessibilityRole="button" accessibilityState={{ expanded: open }}>
+    <Pressable style={[styles.dropdownButton, Boolean(error) && styles.dropdownError]} onPress={onToggle}
+      accessibilityRole="button" accessibilityLabel={`${label}: ${value}`} accessibilityState={{ expanded: open }}>
       <Text style={styles.dropdownValue}>{value}</Text><Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={18} color={colors.primary} />
     </Pressable>
     {open && <View style={styles.dropdownOptions}>{options.length > 12
-      ? <ScrollView nestedScrollEnabled style={{ maxHeight: 240 }}>{options.map((option) => <Pressable key={option.value} style={styles.dropdownOption} onPress={() => onSelect(option.value)} accessibilityRole="button"><Text style={styles.dropdownOptionText}>{option.label}</Text></Pressable>)}</ScrollView>
-      : options.map((option) => <Pressable key={option.value} style={styles.dropdownOption} onPress={() => onSelect(option.value)} accessibilityRole="button"><Text style={styles.dropdownOptionText}>{option.label}</Text></Pressable>)}</View>}
+      ? <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={{ maxHeight: 240 }}>{options.map(renderOption)}</ScrollView>
+      : options.map(renderOption)}</View>}
     <FieldError>{error}</FieldError>
   </View>;
 }
@@ -729,7 +738,7 @@ const styles = StyleSheet.create({
   radiusHint: { maxWidth: 260, color: colors.muted, fontSize: 12, lineHeight: 17 },
   radiusSelected: { color: colors.primary, fontSize: 14, fontWeight: '800', marginTop: 16 },
   radiusChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
-  radiusChip: { minWidth: 58, minHeight: 38, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, borderRadius: 19, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceMuted },
+  radiusChip: { minWidth: 58, minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, borderRadius: 19, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceMuted },
   radiusChipSelected: { borderColor: colors.primary, backgroundColor: colors.primary },
   radiusChipText: { color: colors.text, fontSize: 12, fontWeight: '800' },
   radiusChipTextSelected: { color: '#FFFFFF' },
@@ -786,7 +795,8 @@ const styles = StyleSheet.create({
   dropdownError: { borderColor: colors.danger, backgroundColor: colors.dangerSoft },
   dropdownValue: { color: colors.text, fontSize: 14, fontWeight: '700', flex: 1, minWidth: 0 },
   dropdownOptions: { marginTop: 4, overflow: 'hidden', borderRadius: 16, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  dropdownOption: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 15, borderBottomWidth: 1, borderBottomColor: colors.border },
+  dropdownOption: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingHorizontal: 15, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.border },
+  dropdownOptionSelected: { backgroundColor: colors.primarySoft },
   dropdownOptionText: { color: colors.text, fontSize: 14 },
 });
 

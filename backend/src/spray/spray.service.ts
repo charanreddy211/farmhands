@@ -9,6 +9,7 @@ import { distanceInKm, Coordinates } from '../common/distance';
 import { CreateSprayBookingDto, SaveSprayProfileDto } from './spray.dto';
 import { SprayBooking, SprayOperatorProfile } from './spray.entity';
 import { parseSpraySlot, spraySlots } from './spray-slots';
+import { legacySprayRates, resolveSprayRate, validateSprayRates } from './spray-pricing';
 import { hasOtherBookingConflict, hasSprayConflict, otherBookingRanges, validSprayDate } from './spray-conflicts';
 
 function coordinates(user: User): Coordinates | null {
@@ -54,6 +55,7 @@ export class SprayService implements OnModuleInit {
     return {
       id: user.id, name: (user.firstName + ' ' + user.lastName).trim() || 'Spray operator',
       area: user.homeAddress?.trim().slice(0, 160) || '', serviceRadiusKm: profile.serviceRadiusKm, ratePerAcre: profile.ratePerAcre,
+      serviceRates: profile.serviceRates ?? legacySprayRates(profile.ratePerAcre, profile.equipment),
       rating: null, reviewCount: 0,
       equipment: profile.equipment, available: profile.available && Boolean(coordinates(user)) && user.roles.includes('sprayer'),
     };
@@ -71,9 +73,37 @@ export class SprayService implements OnModuleInit {
       const user = await manager.getRepository(User).findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
       if (!user?.roles.includes('sprayer')) throw new ForbiddenException('A sprayer profile is required.');
       if (input.available && !coordinates(user)) throw new BadRequestException('Save your home location before going available.');
-      if (!input.equipment.trim()) throw new BadRequestException('Enter your equipment.');
       const repo = manager.getRepository(SprayOperatorProfile);
-      return repo.save(repo.create({ userId: id, ...input, area: user.homeAddress?.trim().slice(0, 160) || '', equipment: input.equipment.trim() }));
+      const existing = await repo.findOneBy({ userId: id });
+      const serviceRadiusKm = input.serviceRadiusKm ?? existing?.serviceRadiusKm;
+      if (serviceRadiusKm === undefined) throw new BadRequestException('Provide a service radius.');
+      const previousRates = existing
+        ? validateSprayRates(existing.serviceRates ?? legacySprayRates(existing.ratePerAcre, existing.equipment)) : undefined;
+      const legacyUnchanged = existing
+        && (input.ratePerAcre === undefined || input.ratePerAcre === existing.ratePerAcre)
+        && (input.equipment === undefined || input.equipment.trim() === existing.equipment);
+      let serviceRates;
+      let equipment;
+      if (input.serviceRates !== undefined) {
+        serviceRates = validateSprayRates(input.serviceRates);
+        equipment = input.equipment?.trim()
+          || [serviceRates.drone !== undefined ? 'Drone' : null, serviceRates.petrolPump !== undefined ? 'Petrol pump' : null].filter(Boolean).join(', ');
+      } else if (legacyUnchanged && previousRates) {
+        // An older client may only change availability or radius.
+        serviceRates = previousRates;
+        equipment = existing.equipment;
+      } else {
+        if (previousRates && Object.keys(previousRates).length > 1) {
+          throw new ConflictException('Update separate service rates to change a multi-service profile.');
+        }
+        equipment = input.equipment?.trim() ?? existing?.equipment;
+        const legacyRate = input.ratePerAcre ?? existing?.ratePerAcre;
+        if (!equipment || legacyRate === undefined) throw new BadRequestException('Provide equipment and a rate, or service rates.');
+        serviceRates = validateSprayRates(legacySprayRates(legacyRate, equipment));
+      }
+      const ratePerAcre = serviceRates.drone ?? serviceRates.petrolPump!;
+      return repo.save(repo.create({ userId: id, serviceRadiusKm, available: input.available,
+        area: user.homeAddress?.trim().slice(0, 160) || '', equipment, ratePerAcre, serviceRates }));
     });
     return this.operator(profile, await this.requireRole(id, 'sprayer'));
   }
@@ -143,6 +173,8 @@ export class SprayService implements OnModuleInit {
       input.operatorId, input.slotId, input.areaAcres, input.location.address,
       input.location.latitude, input.location.longitude, input.crop, input.notes ?? '',
       ...(input.durationMinutes === undefined ? [] : [input.durationMinutes]),
+      ...(input.serviceType === undefined ? [] : [['serviceType', input.serviceType]]),
+      ...(input.expectedRatePerAcre === undefined ? [] : [['expectedRatePerAcre', input.expectedRatePerAcre]]),
     ])).digest('hex');
     return this.db.transaction(async (manager) => {
       await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['spray-key:' + farmerId + ':' + normalizedKey]);
@@ -174,6 +206,11 @@ export class SprayService implements OnModuleInit {
       if (!operator?.roles.includes('sprayer') || !profile?.available || !coordinates(operator)) {
         throw new ConflictException('This spray operator is unavailable.');
       }
+      const { serviceType, ratePerAcre } = resolveSprayRate(
+        profile.serviceRates ?? legacySprayRates(profile.ratePerAcre, profile.equipment), input.serviceType);
+      if (input.expectedRatePerAcre !== undefined && input.expectedRatePerAcre !== ratePerAcre) {
+        throw new ConflictException('The spray service rate has changed. Review the updated price.');
+      }
       if (distanceInKm(coordinates(operator)!, input.location) > profile.serviceRadiusKm) {
         throw new BadRequestException('The farm is outside the operator service radius.');
       }
@@ -187,7 +224,7 @@ export class SprayService implements OnModuleInit {
         operatorId: operator.id, farmerId, farmerName: (farmer.firstName + ' ' + farmer.lastName).trim() || 'Farmer',
         startAt: start, endAt: end, areaAcres: input.areaAcres,
         location: { ...input.location, address: input.location.address.trim() }, crop: input.crop.trim(),
-        notes: input.notes?.trim() ?? '', ratePerAcre: profile.ratePerAcre, status: 'pending',
+        notes: input.notes?.trim() ?? '', serviceType, ratePerAcre, status: 'pending',
         expiresAt: new Date(Math.min(Date.now() + 15 * 60000, start.getTime())), respondedAt: null,
         cancelledAt: null, cancelledBy: null, idempotencyKey: normalizedKey, requestHash: hash,
       }));
@@ -323,8 +360,8 @@ export class SprayService implements OnModuleInit {
   }
 
   private response(booking: SprayBooking) {
-    const { id, operatorId, farmerId, farmerName, startAt, endAt, areaAcres, status, location, crop, notes, ratePerAcre, expiresAt, respondedAt } = booking;
-    return { id, operatorId, farmerId, farmerName, startAt, endAt, areaAcres, status, location, crop, notes, ratePerAcre, expiresAt, respondedAt };
+    const { id, operatorId, farmerId, farmerName, startAt, endAt, areaAcres, status, location, crop, notes, ratePerAcre, serviceType, expiresAt, respondedAt } = booking;
+    return { id, operatorId, farmerId, farmerName, startAt, endAt, areaAcres, status, location, crop, notes, ratePerAcre, serviceType: serviceType ?? undefined, expiresAt, respondedAt };
   }
 }
 

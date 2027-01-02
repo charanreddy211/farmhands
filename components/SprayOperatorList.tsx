@@ -8,6 +8,7 @@ import { fetchSprayOperators, fetchSpraySlots, type SprayLocation, type SprayOpe
 import { userFacingError } from '../api/http';
 import { colors, spacing } from '../theme';
 import { serviceResultStyles as cardStyles } from './servicePresentation';
+import { sprayServiceLabel, sprayServiceRates } from './sprayServiceRates';
 
 type SlotResult = { state: 'ready'; slots: SpraySlot[] } | { state: 'error' };
 type SlotResults = { operators: SprayOperator[]; date: string; values: Record<string, SlotResult> };
@@ -76,7 +77,9 @@ export default function SprayOperatorList({ location, radiusKm, scheduledDate, q
 
   const search = query?.trim().toLocaleLowerCase() ?? '';
   const filtered = operators.filter((operator) => (
-    (!search || [operator.name, operator.area, operator.equipment].some((value) => value.toLocaleLowerCase().includes(search)))
+    (!search || [operator.name, operator.area, operator.equipment,
+      ...sprayServiceRates(operator).map((rate) => sprayServiceLabel(rate.serviceType))]
+      .some((value) => value.toLocaleLowerCase().includes(search)))
     && (minRating == null || (operator.rating !== null && operator.rating >= minRating))
   ));
   if (loading) return <EmptyState loading title="Loading" message="Checking spray operators near your farm." />;
@@ -90,6 +93,7 @@ export default function SprayOperatorList({ location, radiusKm, scheduledDate, q
       <Text style={styles.dateLabel}>{filtered.length} spray operator{filtered.length === 1 ? '' : 's'} · {sprayDateLabel(date)}</Text>
     </View>
     {filtered.map((operator) => {
+      const rates = sprayServiceRates(operator);
       const times = slotResults?.operators === operators && slotResults.date === date ? slotResults.values[operator.id] : undefined;
       const firstSlot = times?.state === 'ready' ? times.slots[0] : undefined;
       return <View key={operator.id} style={[cardStyles.workerCard, cardStyles.tractorCard]}>
@@ -113,7 +117,10 @@ export default function SprayOperatorList({ location, radiusKm, scheduledDate, q
             {times?.state === 'ready' && !firstSlot && <Text style={cardStyles.workerMeta}>No free times on this date</Text>}
             {times?.state === 'error' && <Text style={cardStyles.workerMeta}>Times unavailable</Text>}
             <Text style={cardStyles.workerMeta}>{operator.rating === null ? 'No ratings yet' : `★ ${operator.rating.toFixed(1)} · ${operator.reviewCount} reviews`} · {operator.area}</Text>
-            <Text style={cardStyles.workerRate}>{sprayMoney(operator.ratePerAcre)} / acre · Spraying</Text>
+            {rates.map((rate) => <Text key={rate.serviceType ?? 'legacy'} style={cardStyles.workerRate}>
+              {sprayServiceLabel(rate.serviceType)} · {sprayMoney(rate.ratePerAcre)} / acre
+            </Text>)}
+            {!rates.length && <Text style={cardStyles.workerMeta}>Rates unavailable</Text>}
             <Text style={cardStyles.workerMeta}>{operator.equipment}</Text>
             <View style={cardStyles.workerProfileHintRow}><Text style={cardStyles.workerProfileHint}>View profile</Text>
               <Ionicons name="arrow-forward" size={12} color={colors.primary} /></View>
@@ -121,8 +128,9 @@ export default function SprayOperatorList({ location, radiusKm, scheduledDate, q
         </MotionPressable>
         {times?.state === 'error' ? <MotionPressable style={cardStyles.tractorTimesButton} onPress={() => setSlotRetry((n) => n + 1)} accessibilityRole="button">
           <Ionicons name="refresh-outline" size={17} color={colors.primary} /><Text style={cardStyles.workerProfileHint}>Retry times</Text>
-        </MotionPressable> : <MotionPressable style={cardStyles.tractorTimesButton} onPress={() => onSelect(operator, 'time')}
-          accessibilityRole="button" accessibilityLabel={`View free times for ${operator.name}`}>
+        </MotionPressable> : <MotionPressable style={cardStyles.tractorTimesButton} disabled={!rates.length || !operator.available}
+          onPress={() => onSelect(operator, 'time')} accessibilityRole="button" accessibilityState={{ disabled: !rates.length || !operator.available }}
+          accessibilityLabel={`View free times for ${operator.name}`}>
           <Ionicons name="calendar-outline" size={17} color={colors.primary} />
           <Text style={cardStyles.workerProfileHint}>View free times</Text><Ionicons name="arrow-forward" size={16} color={colors.primary} />
         </MotionPressable>}

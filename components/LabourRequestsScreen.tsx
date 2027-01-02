@@ -56,7 +56,7 @@ type Props = {
   onReportUser: (target: ReportTarget) => void;
 };
 
-const requestBuckets: WorkerRequestBucket[] = ['new'];
+const requestBuckets: WorkerRequestBucket[] = ['new', 'past'];
 const buckets: WorkerRequestBucket[] = ['new', 'accepted', 'past'];
 const bookingBuckets: WorkerRequestBucket[] = ['accepted', 'past'];
 const labourDeclineReasons: Array<{ value: RequestDeclineReason; label: string }> = [
@@ -106,12 +106,16 @@ function formatDateRange(start: string, end: string): string {
 
 function formatTractorStart(value: string | null | undefined): string {
   return value
-    ? new Date(value).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })
+    ? new Date(value).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })
     : 'Start time unavailable';
 }
 
 function farmDateKey(value: Date): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(value);
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(value);
+  const part = (type: string) => parts.find((item) => item.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
 }
 
 function isBeforeTractorBookingDate(value: string | null | undefined): boolean {
@@ -267,7 +271,7 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
     setDetailsLoading(false);
     setDetailsLoadFailed(false);
     setError('');
-    setBucket(bookingsMode ? 'accepted' : 'new');
+    setBucket((current) => bookingsMode ? current === 'past' ? 'past' : 'accepted' : 'new');
   }
 
   useEffect(() => {
@@ -454,7 +458,7 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
       setCancelReason(null);
       setSelectedRequest(null);
       setBookingDetails(null);
-      setBucket('past');
+      setBucket(bookingsMode ? 'past' : 'new');
       await loadRequests();
     } catch (cancelError) {
       setError(cancelError instanceof Error ? cancelError.message : 'Could not cancel this booking.');
@@ -542,7 +546,6 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
   }
 
   function canRespond(request: WorkerRequest) {
-    if (request.request.serviceType === 'tractor') return true;
     const latest = requests.new.find((item) => item.request.id === request.request.id);
     return Boolean(latest && latest.responseStatus === 'pending' && latest.request.status === 'open'
       && new Date(latest.expiresAt).getTime() > Date.now());
@@ -581,7 +584,7 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
       setAcceptOpen(false);
       setDeclineOpen(false);
       setDeclineReason(null);
-      setBucket(status === 'accepted' ? 'accepted' : 'past');
+      setBucket(bookingsMode ? status === 'accepted' ? 'accepted' : 'past' : 'new');
       await loadRequests();
       if (acceptedTractorRequest) {
         const acceptedRequests = await fetchWorkerRequests(workerId, 'accepted');
@@ -787,10 +790,11 @@ export default function LabourRequestsScreen({ workerId, initialRequestId, booki
           style={[styles.tab, compactLayout && styles.compactTab, stackTabs && styles.stackedTab, bucket === value && styles.tabSelected]}
           onPress={() => { setBucket(value); setError(''); }}
           accessibilityRole="tab"
+          aria-selected={bucket === value}
           accessibilityState={{ selected: bucket === value }}
         >
           <Text style={[styles.tabText, bucket === value && styles.tabTextSelected]}>
-            {bookingsMode ? value === 'accepted' ? 'Upcoming' : 'Past' : value === 'new' ? 'New' : value === 'accepted' ? 'Accepted' : 'Past'}
+            {bookingsMode ? value === 'accepted' ? 'Upcoming' : 'Past' : value === 'new' ? 'Awaiting' : value === 'accepted' ? 'Accepted' : 'Past'}
           </Text>
           <View style={[styles.countBadge, bucket === value && styles.countBadgeSelected]}>
             <Text style={[styles.countText, bucket === value && styles.countTextSelected]}>{visibleRequests[value].length}</Text>
